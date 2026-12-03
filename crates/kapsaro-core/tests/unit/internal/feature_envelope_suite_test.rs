@@ -25,7 +25,7 @@ fn test_mixed_recipients_name_the_x25519_handles_in_wrap_order() {
     let assessment = assess_wrap_suites(None, &after, MasterKeyContinuity::Rotated);
     let mixed = assessment.mixed.unwrap();
     assert_eq!(mixed.x25519_recipients, vec!["b", "d"]);
-    assert!(!mixed.history_exposure);
+    assert!(!assessment.history_exposure);
 }
 
 #[test]
@@ -53,7 +53,20 @@ fn test_x25519_added_to_fully_hybrid_artifact_with_kept_mk_exposes_history() {
     let assessment = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Kept);
     let mixed = assessment.mixed.unwrap();
     assert_eq!(mixed.x25519_recipients, vec!["c"]);
-    assert!(mixed.history_exposure);
+    assert!(assessment.history_exposure);
+}
+
+#[test]
+fn test_fully_hybrid_artifact_rewritten_for_x25519_only_recipients_exposes_history() {
+    let before = suites(&[("a", H), ("b", H)]);
+    let after = suites(&[("a", X), ("b", X)]);
+    let kept = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Kept);
+    assert_eq!(kept.mixed, None);
+    assert!(kept.history_exposure);
+    assert!(!kept.rotation_advised);
+
+    let rotated = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Rotated);
+    assert!(!rotated.history_exposure);
 }
 
 #[test]
@@ -111,6 +124,6 @@ fn test_x25519_added_without_keeping_a_hybrid_only_mk_does_not_expose_history() 
 
     for (name, before, after, continuity) in cases {
         let assessment = assess_wrap_suites(Some(&before), &after, continuity);
-        assert!(!assessment.mixed.unwrap().history_exposure, "{name}");
+        assert!(!assessment.history_exposure, "{name}");
     }
 }

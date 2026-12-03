@@ -197,6 +197,7 @@ fn test_rewrap_root_parent_binding_uses_fixed_directory() {
 fn quiet_suite_assessment() -> SuiteNotice {
     SuiteNotice {
         mixed: None,
+        history_exposure: false,
         rotation_advised: false,
     }
 }
@@ -1101,7 +1102,7 @@ fn test_encrypt_operations_return_the_suites_they_leave_recipients_on() {
     for notice in [file_notice, kv_notice] {
         let mixed = notice.mixed.unwrap();
         assert_eq!(mixed.x25519_recipients, vec![ALICE.to_string()]);
-        assert!(!mixed.history_exposure);
+        assert!(!notice.history_exposure);
         assert!(!notice.rotation_advised);
     }
 }
@@ -1115,8 +1116,32 @@ fn test_rewrap_suite_assessment_warns_about_the_remaining_x25519_recipient() {
 
     let mixed = assessment.mixed.unwrap();
     assert_eq!(mixed.x25519_recipients, vec![ALICE.to_string()]);
-    assert!(!mixed.history_exposure);
+    assert!(!assessment.history_exposure);
     assert!(!assessment.rotation_advised);
+}
+
+#[test]
+fn test_rewrap_suite_assessment_warns_when_a_hybrid_artifact_moves_to_x25519_only() {
+    use crate::service::artifact::verified::VerifiedEncArtifact;
+
+    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
+    let x25519 = replace_keys_with_x_wing(temp.path(), &store, &[]);
+    let hybrid = replace_keys_with_x_wing(temp.path(), &store, &[ALICE, BOB]);
+    let wrap_items = FileEncArtifact::encrypt_bytes(b"secret", &hybrid, &key_ctx)
+        .unwrap()
+        .0
+        .verify(OperationOptions::default())
+        .unwrap()
+        .wrap_items()
+        .to_vec();
+
+    let assessment =
+        super::assess_rewrap_suites(&wrap_items, &x25519, RewrapOptions::new()).unwrap();
+
+    assert_eq!(assessment.mixed, None);
+    assert!(assessment.history_exposure);
 }
 
 #[test]

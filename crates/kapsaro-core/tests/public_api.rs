@@ -386,8 +386,8 @@ fn suite_notice_is_the_single_representation_of_write_suites() {
     let _notice = SuiteNotice {
         mixed: Some(MixedSuiteWarning {
             x25519_recipients: vec!["bob@example.com".to_string()],
-            history_exposure: true,
         }),
+        history_exposure: true,
         rotation_advised: true,
     };
     let _command_notice = |command: &EncryptFileCommand<'_>| command.suite_notice.clone();

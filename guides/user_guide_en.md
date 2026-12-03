@@ -787,7 +787,7 @@ Writes keep working while members are mid-migration. A file then holds both kind
 Warning: secrets/app.kvenc is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com, carol@example.com
 ```
 
-If you add a recipient with an X25519 key to a file whose wraps are all hybrid, the warning also states that the current content key is kept, so earlier versions of the file become decryptable through the new X25519 wrap.
+If a write keeps the content key of a file whose wraps were all hybrid and leaves an X25519 wrap in it, Kapsaro also warns that earlier versions of the file become decryptable through the new X25519 wrap. This includes the case where every recipient now uses an X25519 key, where the mixed-recipient warning does not appear.
 
 When a `rewrap` leaves a file with no X25519 wrap while keeping its content key, Kapsaro prints this note:
 
@@ -795,7 +795,7 @@ When a `rewrap` leaves a file with no X25519 wrap while keeping its content key,
 Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
 ```
 
-These messages go to standard error, and `--quiet` does not suppress them. `rewrap` prints the note right after it saves the file, so a later interruption in the same batch does not lose it. The command in the note names the file by its absolute path, quoted as a single shell word, so you can paste it from any directory. If the path cannot be shown safely, the note leaves the command out and asks you to name the file with `--target` yourself.
+These messages go to standard error, and `--quiet` does not suppress them. `rewrap` prints the note right after it saves the file, so a later interruption in the same batch does not lose it. The command in the note names the file by its absolute path, quoted as a single shell word. `rewrap` takes its workspace from where it runs or from `--workspace` and `--global`, not from `--target`, so run the command in the same workspace as the original `rewrap`: from the same directory, or with the same `--workspace` or `--global` option. If the path cannot be shown safely, the note leaves the command out and asks you to name the file with `--target` yourself.
 
 > [!IMPORTANT]
 > Git history keeps the earlier versions of each file, and their X25519 wraps open the same content key. Migrating does not give past contents post-quantum protection. Rotating the content key protects later versions, not the old ones. Change the value of any secret that you do not want a future quantum computer to reveal at its issuing service after the migration.
@@ -1228,7 +1228,7 @@ The operation that synchronizes encrypted files' recipients after membership or 
 
 ### Hybrid Post-Quantum Key
 
-A key whose public-key encryption part is MLKEM768-X25519 (X-Wing), a combination of ML-KEM-768 and X25519. It protects content keys against a future quantum computer as long as either component stays secure. It is the default for new keys; `--no-pqc` creates an X25519 key. Ed25519 signatures are unchanged.
+A key whose public-key encryption part is MLKEM768-X25519 (X-Wing), a combination of ML-KEM-768 and X25519. ML-KEM-768 protects content keys against a future quantum computer, and X25519 keeps classical-strength protection if a weakness is found in ML-KEM. It is the default for new keys; `--no-pqc` creates an X25519 key. Ed25519 signatures are unchanged.
 
 ### Member Handle
 

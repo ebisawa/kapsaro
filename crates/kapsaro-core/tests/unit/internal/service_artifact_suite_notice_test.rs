@@ -11,14 +11,21 @@ const PATH: &str = "/nonexistent/app.kvenc";
 fn notice(mixed: Option<MixedSuiteWarning>, rotation_advised: bool) -> SuiteNotice {
     SuiteNotice {
         mixed,
+        history_exposure: false,
         rotation_advised,
     }
 }
 
-fn mixed(handles: &[&str], history_exposure: bool) -> MixedSuiteWarning {
+fn mixed(handles: &[&str]) -> MixedSuiteWarning {
     MixedSuiteWarning {
         x25519_recipients: handles.iter().map(|handle| handle.to_string()).collect(),
-        history_exposure,
+    }
+}
+
+fn exposed_notice(mixed: Option<MixedSuiteWarning>) -> SuiteNotice {
+    SuiteNotice {
+        history_exposure: true,
+        ..notice(mixed, false)
     }
 }
 
@@ -30,7 +37,7 @@ fn test_no_mixed_warning_produces_no_text() {
 #[test]
 fn test_mixed_warning_names_every_x25519_recipient() {
     let warnings = notice(
-        Some(mixed(&["bob@example.com", "carol@example.com"], false)),
+        Some(mixed(&["bob@example.com", "carol@example.com"])),
         false,
     )
     .warnings(Path::new(PATH));
@@ -44,7 +51,7 @@ fn test_mixed_warning_names_every_x25519_recipient() {
 
 #[test]
 fn test_history_exposure_adds_the_second_sentence() {
-    let warnings = notice(Some(mixed(&["bob@example.com"], true)), false).warnings(Path::new(PATH));
+    let warnings = exposed_notice(Some(mixed(&["bob@example.com"]))).warnings(Path::new(PATH));
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[1],
@@ -53,9 +60,18 @@ fn test_history_exposure_adds_the_second_sentence() {
 }
 
 #[test]
+fn test_history_exposure_without_a_mixed_warning_produces_only_the_history_line() {
+    let warnings = exposed_notice(None).warnings(Path::new(PATH));
+    assert_eq!(
+        warnings,
+        vec!["Adding X25519 recipients keeps the current content key, so earlier versions of /nonexistent/app.kvenc become decryptable through the new X25519 wraps."]
+    );
+}
+
+#[test]
 fn test_warning_paths_spell_out_control_characters() {
     let hostile = Path::new("/nonexistent/a\nWarning: forged\u{1b}[2J.kvenc");
-    let warnings = notice(Some(mixed(&["bob@example.com"], true)), false).warnings(hostile);
+    let warnings = exposed_notice(Some(mixed(&["bob@example.com"]))).warnings(hostile);
     for warning in &warnings {
         assert!(!warning.contains('\n') && !warning.contains('\u{1b}'));
         assert!(warning.contains("/nonexistent/a\\nWarning: forged?[2J.kvenc"));

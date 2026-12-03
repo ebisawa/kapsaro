@@ -93,8 +93,6 @@ pub(crate) enum MasterKeyContinuity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MixedSuiteWarning {
     pub x25519_recipients: Vec<String>,
-    /// X25519 wraps were added to a fully hybrid artifact under the same master key.
-    pub history_exposure: bool,
 }
 
 /// What a write tells its caller about the suites of its output.
@@ -105,6 +103,8 @@ pub struct MixedSuiteWarning {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuiteNotice {
     pub mixed: Option<MixedSuiteWarning>,
+    /// X25519 wraps were added to a fully hybrid artifact under the same master key.
+    pub history_exposure: bool,
     /// The artifact became fully hybrid but earlier versions still hold the master key under X25519.
     pub rotation_advised: bool,
 }
@@ -120,10 +120,10 @@ pub(crate) fn assess_wrap_suites(
     let before_had_x25519 = before.is_some_and(WrapSuiteSet::has_x25519);
     let mixed = (!after.is_fully_hybrid() && after.has_xwing()).then(|| MixedSuiteWarning {
         x25519_recipients: after.x25519_recipients(),
-        history_exposure: kept && before_hybrid && after.has_x25519(),
     });
     SuiteNotice {
         mixed,
+        history_exposure: kept && before_hybrid && after.has_x25519(),
         rotation_advised: kept && before_had_x25519 && after.is_fully_hybrid(),
     }
 }

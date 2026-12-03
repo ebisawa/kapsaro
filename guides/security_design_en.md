@@ -1635,7 +1635,7 @@ Plaintext compression is intentionally omitted prior to encryption to eliminate 
 
 The hybrid KEM (§2.2.5) protects key delivery against collection of ciphertext for later decryption. It does not change the following:
 
-- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts, and the `inspect` display shows both states, so that operators can see them.
+- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts and any write that keeps the MK of a fully hybrid artifact while adding an X25519 wrap, including one that leaves only X25519 wraps. The `inspect` display shows both states, so that operators can see them.
 - Git history: Earlier versions of a fully hybrid artifact can still hold X25519 wraps of the current MK, because adding recipients and replacing keys keep the MK. `rewrap --rotate-key` replaces it, and the operator chooses whether to run it. It cannot protect old versions already copied by an adversary, so secrets that must not fall to a future quantum computer need their values replaced at the issuing service after migration.
 - Signatures: Ed25519 artifact signatures, public key self-signatures, and SSH attestations are not post-quantum. A collected signature gives an adversary nothing to attack later, but once a quantum computer exists, an adversary could forge a public key statement or attestation and have it approved as a recipient. Post-quantum signatures are separate future work.
 - Symmetric primitives: XChaCha20-Poly1305, HKDF-SHA256, and HMAC-SHA256 use 256-bit keys and are not changed.

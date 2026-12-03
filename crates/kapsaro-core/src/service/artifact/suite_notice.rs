@@ -49,16 +49,16 @@ impl SuiteNotice {
     /// The path is shown the way findings show paths, so a name carrying
     /// control characters cannot forge a line on a terminal.
     pub fn warnings(&self, path: &Path) -> Vec<String> {
-        let Some(mixed) = &self.mixed else {
-            return Vec::new();
-        };
         let path = format_finding_path(path);
-        let mut warnings = vec![format!(
-            "{} is not protected against future quantum attacks because these recipients still use X25519 keys: {}",
-            path,
-            mixed.x25519_recipients.join(", ")
-        )];
-        if mixed.history_exposure {
+        let mut warnings = Vec::new();
+        if let Some(mixed) = &self.mixed {
+            warnings.push(format!(
+                "{} is not protected against future quantum attacks because these recipients still use X25519 keys: {}",
+                path,
+                mixed.x25519_recipients.join(", ")
+            ));
+        }
+        if self.history_exposure {
             warnings.push(format!(
                 "Adding X25519 recipients keeps the current content key, so earlier versions of {path} become decryptable through the new X25519 wraps."
             ));

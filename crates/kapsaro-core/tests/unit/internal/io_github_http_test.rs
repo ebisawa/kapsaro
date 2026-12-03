@@ -152,7 +152,7 @@ async fn test_parse_github_user_response_non_success_error() {
     .unwrap_err();
 
     assert_eq!(error.kind(), crate::ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_USER_NOT_FOUND"));
     assert!(
         error
             .format_user_message()
@@ -165,6 +165,22 @@ async fn test_parse_github_user_response_non_success_error() {
         "unexpected: {}",
         error.format_user_message()
     );
+}
+
+#[tokio::test]
+async fn test_parse_github_user_response_server_error_is_api_error() {
+    let error = parse_github_user_response(
+        response(500, r#"{"message":"boom"}"#),
+        "login 'alice'",
+        |user| GithubAccount {
+            id: user.id,
+            login: user.login,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
 }
 
 #[tokio::test]
@@ -181,7 +197,7 @@ async fn test_parse_github_user_response_invalid_json_error() {
     .unwrap_err();
 
     assert_eq!(error.kind(), crate::ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert!(
         error
             .format_user_message()
@@ -213,7 +229,7 @@ async fn test_parse_github_keys_response_non_success_error() {
         .unwrap_err();
 
     assert_eq!(error.kind(), crate::ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert!(
         error.format_user_message().contains("404 Not Found"),
         "unexpected: {}",
@@ -228,7 +244,7 @@ async fn test_parse_github_keys_response_invalid_json_error() {
         .unwrap_err();
 
     assert_eq!(error.kind(), crate::ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert!(
         error
             .format_user_message()

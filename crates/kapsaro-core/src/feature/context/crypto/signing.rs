@@ -8,6 +8,7 @@ use std::ops::Deref;
 
 use ed25519_dalek::SigningKey;
 
+use crate::error::PRIVATE_KEY_MISMATCH_RULE;
 use crate::feature::verify::private_key::verify_private_kem_matches_public_key;
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,
@@ -93,7 +94,7 @@ fn ensure_signer_public_key_matches_signing_key(
         return Ok(());
     }
     Err(Error::build_verification_error(
-        "V-SIGNER-KEY-BINDING".to_string(),
+        PRIVATE_KEY_MISMATCH_RULE.to_string(),
         format!(
             "Stored signer public key '{}' is not the public half of the key loaded for '{}' as '{}'",
             signer_pub.protected.kid,

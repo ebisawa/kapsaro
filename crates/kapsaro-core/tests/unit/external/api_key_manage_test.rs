@@ -235,11 +235,7 @@ fn test_export_private_key_command_refuses_a_kem_key_that_does_not_match_the_pub
     .err()
     .unwrap();
 
-    assert_eq!(
-        error.rule(),
-        Some("V-PRIVATEKEY-PUBKEY-MISMATCH"),
-        "{error}"
-    );
+    assert_eq!(error.rule(), Some("E_PRIVATE_KEY_MISMATCH"), "{error}");
 }
 
 #[test]

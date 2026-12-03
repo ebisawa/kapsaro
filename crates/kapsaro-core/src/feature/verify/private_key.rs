@@ -6,6 +6,7 @@
 //! PrivateKey is authenticated via AEAD with AAD derived from `protected`.
 //! This module also checks the local keystore PublicKey/PrivateKey pairing.
 
+use crate::error::PRIVATE_KEY_MISMATCH_RULE;
 use crate::format::kem_key::{decode_kem_private_key, decode_kem_public_key};
 use crate::model::private_key::{PrivateKey, PrivateKeyPlaintext};
 use crate::model::public_key::PublicKey;
@@ -21,7 +22,7 @@ pub fn verify_private_key_matches_public_key(
 ) -> Result<()> {
     if private_key.protected.subject_handle != public_key.protected.subject_handle {
         return Err(Error::build_verification_error(
-            "V-PRIVATEKEY-PUBKEY-MISMATCH",
+            PRIVATE_KEY_MISMATCH_RULE,
             format!(
                 "PrivateKey subject does not match PublicKey subject.\n\
                  Private subject: {}\n\
@@ -33,7 +34,7 @@ pub fn verify_private_key_matches_public_key(
 
     if private_key.protected.kid != public_key.protected.kid {
         return Err(Error::build_verification_error(
-            "V-PRIVATEKEY-PUBKEY-MISMATCH",
+            PRIVATE_KEY_MISMATCH_RULE,
             format!(
                 "kid mismatch: private.protected.kid '{}' != public.protected.kid '{}'",
                 format_kid_display_lossy(&private_key.protected.kid),
@@ -63,7 +64,7 @@ pub(crate) fn verify_private_kem_matches_public_key(
         return Ok(());
     }
     Err(Error::build_verification_error(
-        "V-PRIVATEKEY-PUBKEY-MISMATCH",
+        PRIVATE_KEY_MISMATCH_RULE,
         "PrivateKey KEM public key does not match the KEM public key of its PublicKey",
     ))
 }

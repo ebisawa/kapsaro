@@ -7,6 +7,7 @@
 //! before key generation. Does not require a PublicKey model.
 
 use super::{GitHubVerificationApi, GitHubVerificationApiClient};
+use crate::error::ONLINE_KEY_MISMATCH_RULE;
 use crate::io::ssh::protocol::fingerprint;
 use crate::io::verify_online::VerificationStatus;
 use crate::model::public_key::GithubAccount;
@@ -58,7 +59,7 @@ pub async fn verify_ssh_key_on_github_with_api(
     }
 
     Err(Error::build_verification_error(
-        "V-GITHUB-KEY-NEW".to_string(),
+        ONLINE_KEY_MISMATCH_RULE.to_string(),
         format!(
             "SSH key not found on GitHub user '{}' (id={}, checked {} key(s), fingerprint={})",
             account.login,

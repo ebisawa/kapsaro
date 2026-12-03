@@ -37,6 +37,12 @@ pub(crate) const KV_KEY_NOT_FOUND_RECOVERY: &str = "E_KV_KEY_NOT_FOUND";
 pub(crate) const MEMBER_HANDLE_INVALID_RULE: &str = "E_MEMBER_HANDLE_INVALID";
 pub(crate) const KID_INVALID_RULE: &str = "E_KID_INVALID";
 
+// Verification rule codes carried on `Error::build_verification_error`.
+pub(crate) const PRIVATE_KEY_MISMATCH_RULE: &str = "E_PRIVATE_KEY_MISMATCH";
+pub(crate) const ONLINE_KEY_MISMATCH_RULE: &str = "E_ONLINE_KEY_MISMATCH";
+pub(crate) const ONLINE_USER_NOT_FOUND_RULE: &str = "E_ONLINE_USER_NOT_FOUND";
+pub(crate) const ONLINE_API_ERROR_RULE: &str = "E_ONLINE_API_ERROR";
+
 // Diagnostic codes. Reported on a check the diagnostic command emits, never on
 // an `Error`.
 pub(crate) const LOCAL_STATE_PERMISSIONS_RULE: &str = "W_LOCAL_STATE_PERMISSIONS";

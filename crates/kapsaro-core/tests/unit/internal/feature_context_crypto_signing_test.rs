@@ -107,7 +107,7 @@ fn test_signing_context_rejects_signer_public_key_of_another_key() {
 
     let message = error.to_string();
     assert!(
-        message.contains("V-KID-DERIVED") || message.contains("derived kid"),
+        message.contains("E_KID_INVALID") || message.contains("derived kid"),
         "unexpected error: {message}"
     );
 }

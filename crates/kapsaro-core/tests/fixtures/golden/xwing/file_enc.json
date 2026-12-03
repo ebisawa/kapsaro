@@ -1,0 +1,63 @@
+{
+  "protected": {
+    "format": "kapsaro:format:file-enc@1",
+    "sid": "98798068-bbdb-461a-b84f-d59f564ddd06",
+    "wrap": [
+      {
+        "rh": "alice@example.com",
+        "kid": "DEHRXZ92ZA6TD9CHSDKYW1VZM85B4C3R",
+        "alg": "hpke-25722-1-3",
+        "enc": "oqcQNngNkIZ4GT00EMz4Od3fugkDbaqfMVZ9xk7JLVwkSLASiig3HM5_AZpNWMCc1VmU8eaYIMsUpON6XQkyHfMquFdfFVf_dnYD5Kcljr_x2d8VfmyQjdYT6NYBVH9tXwBUzz4NDvgu4hYWy9Anr-bBvToRk6rUdpO1AhSxM6oBYAuWc-JVDoyxJC5l5tquvJGvQeIhTY4cPhCTRYXqXsezmW8TY7ndtOsucpfKzvR8J2FPp4FpOYFoxPzKOu1JAO3wqHuGq8FGWTvoqEs8WlUzS0LLbpS5_WFeFUJzLsTU-3aCXb3HuFPdnCfaSOUCiOk--DYqzGM6W00IGB0nuuI0jeMzs_icOaGt2aO1B9cGlCswNsAdKpwWuK2vxG6gsQCXUg6nKe5FwWR0YUVp-SjbluxDJhO38tWP_dyM1ZZ-fR2kZk52m3nC-5ayNzGX6hFznrBdQVfPVLkfb1lAoyNsPHrT85eg0TiCxxmDiLlyCPBYrzXxr7TTqx39yPWBzYAKz6QtOPRKPN0iABrSF_C13MMZncHMuCZXnj8OtYj04s1p_KU3-Q4g0nKe8TAStRA5CMwlY-oG6AvjTpxyVsCLIpuxfDGjZo0lzkc3dmJMCZXjMcSrHI8cfoxyIbqM95suAMAOBqAPPwyycMNnxBrW_6o-0HsGnquLTaApU4fCMx0Am02qbUggqQMaFQSFkbjgRVROfKUXMazXXLxI_8_41FlWOwlZDrE6oW7Hk_MvU0UU5wtXe4UmZ0gtZytOQna5au_yI8PSo-e-0z6yGJFwvqyJcmpyjUSr1aDmIH0scvq1dvGWjbUtGkh7EXswXS-jnh6lOSxVgz8KF5ZKWKtzm-y4S7IXpi54-h7Tci-swi4NHC5sjZkfxR4SyM3Pkd1BPdlEpKmV4qdbTZAuCJcoFglsLbTyAXlqrPhPlVFoW15ygOXFFKMGtJDAoZKjFLCJGG8-m_09Td-QarwUqu3Li1PIJ3uO1upRhwWn_iwGez1S6YruXi--XCA6vpoR0-I7-YlnZRMOZw2bZ4j5koYxZZ0_w601Cd2grSZcrCNUQCcGYAtnpFabLut9O5nsjCfdamD3yonT8xRGOaf3R-g6j_usKtpqMyeFiaP5DNPz94aHvPFK6lOTqs7fcimoO1JxVZwLX6gAFG5vszVCk0WF8KHNoY2lRlsfn6kwdwtVG4kfnzWCHHNIlNbUDcA2HZYuvmIFcUoE2uysDApHE4TDV-x8SbTa7bFNVRDMVjTBbiSSxhLa9z4xRLa5ITBAMmv7n7K--KjBfcZrqi00CVjD7AypXxL48sxGKfkkx5-epkOJuopAkC4ULa8KhFBUyDoJZrPx31y9dtfnLcH176ldPqkFBdNy4sJlnebWS8w_40CLb6gw2VSiO29pBnIjjlkSd5JOl0z3V6fVP7oABjrhfCJowK51q-cTTrfE96HGfMsd8LaI-bjiYdDCARZqm54arqEAxnYog4-IeRH5Rw",
+        "ct": "H-vEGU4Gb5RGMFmWo3yYJp8-T6jidRkJh9QIxH6UYU5y5a6lTL9yvRdUmVLOyVLa"
+      }
+    ],
+    "payload": {
+      "protected": {
+        "format": "kapsaro:format:file-enc:payload@1",
+        "sid": "98798068-bbdb-461a-b84f-d59f564ddd06",
+        "alg": {
+          "aead": "xchacha20-poly1305"
+        }
+      },
+      "encrypted": {
+        "nonce": "YwfhTipciRHRW5IgtOBvghdeQKIDN46q",
+        "ct": "8NVW4DE5fwKLo73Fcp-YRowHy7RQ8hfr9X3hheKm_lEjgbjtnjiTCIA"
+      }
+    },
+    "created_at": "2026-12-03T14:59:51Z",
+    "updated_at": "2026-12-03T14:59:51Z"
+  },
+  "signature": {
+    "alg": "eddsa-ed25519",
+    "kid": "DEHRXZ92ZA6TD9CHSDKYW1VZM85B4C3R",
+    "signer_pub": {
+      "protected": {
+        "format": "kapsaro:format:public-key@1",
+        "subject_handle": "alice@example.com",
+        "kid": "DEHRXZ92ZA6TD9CHSDKYW1VZM85B4C3R",
+        "keys": {
+          "kem": {
+            "kty": "AKP",
+            "alg": "MLKEM768-X25519",
+            "pub": "fbImIRmdoDKmlquFAxscInxBSHakl9VhguWxMLFGO1Et8yd-VXJHjzJtzrGep4k-JZlOxPoPITK4VQjHg0jNKjIhBDUgDxm6rZUJo3NoMMonJZRgXYpOlusRJFsm8QyZnis_Qrat21lHDvNCAfWuJxIsT4JV81ZRSkAtIOI1HFGAuhJbEvBIU-caKBiQxja8YDSeKHhzmSV_ZUxzW5J4yBC9CxWuAxasvVh5S1qoTJaYXHhPtApfSSMpHjafL5ykq3i6mpytdKOR_CXIkTsZvUFMB3edFfdQl6OegJYK4UC6xYqesKBIoCefU-a75eyxwHFf2zIHI9fMF1MshGwc9KJjj7mrjnuNoKckRRi7IlNkYDzK9gAS_GJ6SMu_Ohlt2mhbErjFmDlSDGxtt5JgRzM4_HW0E3bLLYJFbTRla9tPohK9B4orwZnIe6auLGQ3I-yHRYyhtRBBwrzB0FRD1cQ03TZ_09Ievpos63BRS8g_syWqKAKYnxVd8GOkwmYf6YpDvZwv8Jgo43WFkPmABnUXIsJHJPsRZtpLtdovr8wwiWu_Nwm1opgNpNDKLQrMnAi8_hBGMTEDTylzeIk5wOJ5XYFwwmLJGOzAgjlhDkNKIKMNFBI-noqh8dxuAYm0uCnLkPCUvfFnQXrDBxlpNpObo0rJGTsgrLhB6NI_o_W3ZdMM52WRvRWT3sVBv5G74KDP8FmYBxHMhqoUWAwXSfKSaym8BplKCPNXSUh_-DBPRtW3G9A12obPPsm78hgfEKS-f9HAPOhYzFi2AlZaaTGa8ZmO9bgOraJdkLVe3Ee_epU7ylpvIEfKNZhM2bBxEbx4C7KgcESfkbyM0DO4Bkwn2SR_8ByghVJZFoMxvzZsOJIY7lupa5Kqtqkkz3kTDRsYy-gsEMSnHuZSTrxzz3CkvkxAUVjJZBFxSzPNUch2OTKDF0ATuJEBPEgadHAhNYR2U1fOk7Y6jBpuvpc4X7AK6QRre5YIygA0n8WNwyBTJ6qz-MomXwkevboMJbVlFvRQIbxnCMk7eQQmbPg-YtAdfVYrFrd3QaoyDwtF2GyYg_wz5YCraRlJgQEAfGJI33K9bTmFzIOAbGDCpSIzoWFQJFxIAckpztHE1-UtkrLLuTxmdQBr5mGXq0J-fTZtJ1OQjQB1A4JWpPvKfsmOdvcSs8UjIGbNRlKQBNBnkFcJePBBLQYBWQmXn9TDiHplS4exdFZ-vXqYDELC_Sq7-abAhHFhnYIV4iAmOoKyGIBNR3smmnWmJQxa5XB_SYwRcmBljBpjNamiv1Qr_4o-jyPN0ZmvMbh77PkKDxGI5hwnVHog8RhCg7UCAEaKzzhneQOaj-mpo5sDc9apaMWNYeVtC6eKele7xxvEFcCQnzA8ZiJl1PyQ5IQF2YaElpJJDGzN6OSTxiesqhcIwiShiyeI5jxllHtvCCNkdtzI3olhv2oDYNs-qlJAVoAcomp_LbzDG5tyirQu69NW0iyIxqWWLjyAN6KFZsGJg4qY7mG5vokoepbHbeBgXmc6qky0AEyQjiQWA5bGTQDIXk6KbY8V9N6h4NY0YZKg0Uqj1Hq-dUvOeTGMJ7PrjJ1Kj_UMBk6reRihd_eOFp20axiDAg"
+          },
+          "sig": {
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "cLRhW4BmLWfHgIlvCuZnNOy1D_NhmHB_8zIdKQ_v5ks"
+          }
+        },
+        "attestation": {
+          "method": "ssh-sign",
+          "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJhsUQOYcxOpIqDlh/n9r+rDke1EI5a0bJ9RsrHSQJXe kapsaro-golden-fixture-do-not-use",
+          "sig": "IuLvb9NCJiTDNUaG5WSMhkSbVC5XRl712l20H-K-7KQZAFlK8S4bRVwDIuNhziFgXEfGSKWXVca64WuH7I5XCA"
+        },
+        "expires_at": "2126-01-01T00:00:00Z",
+        "created_at": "2026-12-03T14:59:51Z"
+      },
+      "signature": "OIEQrfO5S7yoeMsZr5FVEqZHsxRA-djyFwIbIH58WNr2OYJZzOPZTkTJBj5eWKBlttjTILPZp1Iy8zCspm4xAw"
+    },
+    "mac": "hmac-sha256:N9VTQdwyCiLiGumf-KguRv5DyCvztJTbBceWPB0P9kE",
+    "sig": "p_6QIGVimIG4wEU0fkvx1YOb_4LA60_JYTdpApguvnaw-MBzcWes-OmCkq_gmfvBeG58SPig3BU4cdDWuRCmAQ"
+  }
+}

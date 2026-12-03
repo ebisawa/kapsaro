@@ -1,0 +1,11 @@
+{
+  "kapsaro_version": "0.99.3-beta",
+  "member_handle": "alice@example.com",
+  "kid": "DEHRXZ92ZA6TD9CHSDKYW1VZM85B4C3R",
+  "ssh_key_fingerprint": "SHA256:gaqOytn3/iVpbDPyP9SBc//RKFtrPA8vmjUijYO82qE",
+  "file_enc_plaintext": "GOLDEN_FIXTURE_PLAINTEXT\n",
+  "kv_entries": {
+    "API_KEY": "sk-golden-fixture-value",
+    "DATABASE_URL": "postgres://user:pw@localhost/golden"
+  }
+}

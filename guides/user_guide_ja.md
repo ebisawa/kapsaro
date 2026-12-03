@@ -131,6 +131,19 @@ Ed25519 SSH 鍵は、手元の Kapsaro 秘密鍵を保護し、Kapsaro 公開鍵
 
 GitHub を使ったオンライン検証では、証明情報内の SSH 公開鍵である `attestation.pub` が、現在も対象の GitHub アカウントに登録されているかを確認します。GitHub から削除した鍵は、その後のオンライン照合で失敗します。ただし、ワークスペースの既存のアクセス権や手元の承認記録は残ります。
 
+### 将来の量子計算機への備え
+
+暗号化されたファイルは Git の履歴に長く残ります。今のうちに複製しておき、数年後に量子計算機で復号を試みる攻撃が考えられます。このリスクを下げるため、新しい鍵は、各ファイルの内容鍵を守る公開鍵暗号に MLKEM768-X25519（X-Wing）を使います。ML-KEM-768 と X25519 を組み合わせたハイブリッド方式です。
+
+- `key new`、`init`、`join` は既定でハイブリッドの鍵を作ります。`--no-pqc` を付けると、従来の X25519 の鍵を作ります。
+- ほかのコマンドは、各メンバーがすでに持っている鍵の種類に従います。鍵の種類を切り替える設定値や環境変数はありません。
+- 既存の X25519 の鍵と、その鍵宛てに暗号化したファイルは、そのまま使えます。
+- ファイルや KV ストアがこの保護を得るのは、全受信者がハイブリッドの鍵を持つときだけです。書き込みの結果がこの条件を満たさない場合は、警告が表示されます。
+- 電子署名は引き続き Ed25519 を使い、変更はありません。
+- この機能に対応する前の Kapsaro は、ハイブリッドの鍵とハイブリッドの wrap を含むファイルを読めません。ハイブリッドの鍵を誰かが作る前に、全メンバーと CI の実行環境を更新してください。
+
+手順は [ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。
+
 ### 迷ったときの運用原則
 
 - 見知らぬ公開鍵を含む PR は絶対にマージしない
@@ -260,6 +273,7 @@ Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
 SSH signature determinism: OK
 Generated and activated key for 'alice@example.com':
   Key ID:   7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
+  KEM:      MLKEM768-X25519
   Expires:  2027-03-19T00:00:00Z
 Added 'alice@example.com' to members/active/
 ```
@@ -267,7 +281,7 @@ Added 'alice@example.com' to members/active/
 `kapsaro init` は以下の処理を自動で実行します。
 
 - `.kapsaro/` ディレクトリ構造の作成
-- 手元の鍵ペアの利用、または必要に応じた `~/.config/kapsaro/keys/` 内での生成
+- 手元の鍵ペアの利用、または必要に応じた `~/.config/kapsaro/keys/` 内での生成。新しい鍵はハイブリッド耐量子の鍵になります。X25519 の鍵にするには `--no-pqc` を付けます
 - `.kapsaro/members/active/alice@example.com.json` への初期公開鍵の登録
 
 すでにワークスペースに有効なメンバーが存在する場合、init は不足した構造だけを補完します。構造がそろっていれば変更せず終了します。既存ワークスペースへの鍵登録には kapsaro join を使用してください。
@@ -332,13 +346,14 @@ kapsaro join --member-handle bob@example.com
 Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
 Generated and activated key for 'bob@example.com':
   Key ID:   9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
+  KEM:      MLKEM768-X25519
   Expires:  2027-03-19T00:00:00Z
 Added 'bob@example.com' to members/incoming/
 
 Ready! Create a PR to share your public key with the team.
 ```
 
-`join` は既存ワークスペースへの参加申請です。利用できる自分の鍵があればその公開鍵を使い、なければ鍵ペアを生成して、公開鍵を `members/incoming/` に配置します。既存メンバーの鍵更新にも使います。
+`join` は既存ワークスペースへの参加申請です。利用できる自分の鍵があればその公開鍵を使い、なければ鍵ペアを生成して、公開鍵を `members/incoming/` に配置します。新しく生成する鍵は、`--no-pqc` を付けない限りハイブリッド耐量子の鍵です。既存の鍵は種類が変わりません。既存メンバーの鍵更新にも使います。
 
 #### ステップ 3: PR を作成して提出
 
@@ -533,7 +548,8 @@ kapsaro inspect ca.pem.encrypted
 
 - 受信者一覧（メンバーハンドルおよび `kid`）
 - 署名者および署名キーの `kid`
-- 暗号化アルゴリズム
+- 暗号化アルゴリズム（各 wrap の HPKE スイートを含む）
+- 全 wrap が耐量子かどうか（`Post-quantum: yes`、または `Post-quantum: no` に続けて X25519 の鍵を持つ受信者）
 - 作成日時および更新日時
 - 開示履歴（除外された受信者の記録）
 
@@ -731,12 +747,14 @@ kapsaro rewrap
 | available | その鍵宛てのファイルを復号できる旧世代の有効鍵 |
 | expired | 有効期限を過ぎた鍵。緊急復旧には明示的な許可が必要 |
 
+<a id="regular-key-rotation"></a>
+
 ### 定期的な鍵ローテーション手順
 
 鍵の有効期間は既定で生成から 1 年間です。期限の 30 日前から警告が表示されます。
 
 ```bash
-# 新しいローカル鍵を生成（自動的に active に設定されます）
+# 新しいローカル鍵を生成（自動的に active に設定され、既定でハイブリッド）
 kapsaro key new
 
 # 新しい公開鍵をワークスペースの incoming へ申請
@@ -749,6 +767,39 @@ git push
 ```
 
 マージ後、[共通完了手順](#membership-completion) に従って `rewrap` を実行し、完了コミットを共有します。
+
+`key new --no-pqc` は X25519 の鍵を作ります。更新できていない Kapsaro が残っていて、ハイブリッドの鍵を読めない場合にだけ使ってください。
+
+<a id="migrating-to-hybrid-keys"></a>
+
+### ハイブリッドの鍵への移行
+
+移行は任意です。X25519 の鍵と、その鍵宛てに暗号化したファイルは、そのまま使えます。ワークスペースをハイブリッドの鍵へ移す場合は、次の順に進めます。
+
+1. 全メンバーと CI の実行環境で Kapsaro を更新します。古い版はハイブリッドの鍵と、ハイブリッドの wrap を含むファイルを読めません。誰かが新しい鍵を作る前に済ませてください。
+2. 各メンバーが [定期的な鍵ローテーション手順](#regular-key-rotation) で鍵を交換します。`key new` は既定でハイブリッドの鍵を作ります。CI 用メンバーの鍵も同じ手順で交換し、CI 用の保護付き秘密鍵を書き出し直します。
+3. 最後の X25519 の鍵が `rewrap` で置き換わると、ファイル内の wrap がすべてハイブリッドになり、`rewrap` が `rewrap --rotate-key` を勧める案内を表示します。
+4. 耐量子の保護が必要なファイルは、`kapsaro rewrap --rotate-key` でマスター鍵を作り直します。実行するかどうかは利用者が判断します。
+5. `kapsaro doctor` と `kapsaro inspect` で、X25519 の鍵を持つメンバーと X25519 の wrap が残っていないことを確認します。
+
+移行の途中でも書き込みは止まりません。この間のファイルには両方の wrap が入り、`encrypt`、`set`、`unset`、`import`、`rewrap` は、X25519 の鍵を持つ受信者を示す警告を表示します。
+
+```
+Warning: secrets/app.kvenc is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com, carol@example.com
+```
+
+wrap がすべてハイブリッドのファイルに X25519 の鍵を持つ受信者を加える場合は、現在の内容鍵が維持されるため、新しい X25519 の wrap から旧版のファイルも復号できるようになることが、警告に追加されます。
+
+`set`、`unset`、`import`、`rewrap` の結果、ファイルに X25519 の wrap が残らなくなると、次の案内が表示されます。
+
+```
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.
+```
+
+これらのメッセージは標準エラー出力に出力され、`--quiet` でも抑制されません。
+
+> [!IMPORTANT]
+> Git の履歴には各ファイルの旧版が残り、その X25519 の wrap から同じ内容鍵を取り出せます。移行しても、過去の内容は耐量子の保護を得られません。内容鍵を更新して保護されるのは以降の版で、旧版は対象になりません。将来の量子計算機に明かされたくない secret は、移行後に発行元サービスで値そのものを更新してください。
 
 <a id="new-key-verification"></a>
 
@@ -794,7 +845,7 @@ kapsaro key remove <old_kid>
 kapsaro rewrap --rotate-key
 ```
 
-別の場所の暗号化ファイルは `--target` で指定し、[共通の検証・コミット手順](#membership-completion) を完了させます。受信者の削除時にも MK は自動で更新されます。鍵更新では平文の値を維持するため、発行元サービスのパスワードやトークンは別途再発行します。
+別の場所の暗号化ファイルは `--target` で指定し、[共通の検証・コミット手順](#membership-completion) を完了させます。受信者の削除時にも MK は自動で更新されます。ハイブリッドの鍵へ移行した後、Git 履歴に残る旧い X25519 の wrap で開けてしまう内容鍵を置き換える手段が、この更新です（[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照）。鍵更新では平文の値を維持するため、発行元サービスのパスワードやトークンは別途再発行します。
 
 ---
 
@@ -948,6 +999,7 @@ kapsaro doctor --workspace .kapsaro --home ~/.config/kapsaro
 
 - ワークスペース構造と Git との対応
 - active と incoming のメンバー情報、鍵の有効期限、重複する `kid`、GitHub 検証状態
+- active メンバーの KEM 鍵の種類と、暗号化ファイルが全 wrap ハイブリッドかどうか。X25519 の鍵を持つ受信者は参考情報として報告し、WARN や FAIL にはしません。これらについて `doctor` は内容鍵のローテーションを勧めません
 - ローカルキーストアの利用可否と有効な秘密鍵の読み取り
 - ローカル信頼ストアの承認状態
 - `<KAPSARO_HOME>` 配下の権限と所有者
@@ -1000,6 +1052,14 @@ kapsaro doctor
 #### Q: SSH エージェントはなぜ必要ですか？
 
 SSH エージェントは、SSH 秘密鍵ファイルを Kapsaro に渡さずに署名するために使います。その署名から手元の Kapsaro 鍵を保護・復号します。直接署名する場合は `--ssh-keygen --ssh-identity ~/.ssh/id_ed25519` を指定するか、グローバル設定に `ssh_signing_method = "ssh-keygen"` を保存してください。Windows 側の SSH エージェントを使う場合は [WSL ガイド](wsl_user_guide_ja.md) を参照してください。
+
+#### Q: 将来の量子攻撃に対して保護されていないという警告が出るのはなぜですか？
+
+ファイルに、X25519 の鍵を持つ受信者向けの wrap が残っているためです。X25519 の wrap が 1 つあれば、将来の量子計算機を持つ攻撃者が内容鍵を取り出せます。このため、全受信者がハイブリッドの鍵を持って初めてファイルが保護されます。警告には該当する受信者が表示されます。その受信者に鍵の交換を依頼してください。[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。
+
+#### Q: 古い Kapsaro でファイルや鍵を読めないのはなぜですか？
+
+ハイブリッドの鍵に対応する前の版は、ハイブリッドの公開鍵と `hpke-25722-1-3` の wrap を読めません。全端末と CI の実行環境で Kapsaro を更新してください。ハイブリッドの wrap が 1 つでもあるファイルは、それらの版では読めなくなります。ワークスペースで最初のハイブリッドの鍵を使う前に、全員を更新してください。
 
 <a id="git-conflict-resolution"></a>
 
@@ -1078,8 +1138,8 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 
 | カテゴリ | コマンド | 説明 |
 | :--- | :--- | :--- |
-| 初期設定 | `kapsaro init` | ワークスペースを初期化し、初期メンバーを登録 |
-| | `kapsaro join` | 既存ワークスペースへの参加申請を作成 |
+| 初期設定 | `kapsaro init [--no-pqc]` | ワークスペースを初期化し、初期メンバーを登録。`--no-pqc` で新規生成する鍵を X25519 にする |
+| | `kapsaro join [--no-pqc]` | 既存ワークスペースへの参加申請を作成。`--no-pqc` で新規生成する鍵を X25519 にする |
 | KV 操作 | `kapsaro set <KEY> <VALUE>` | シークレットを追加または更新 |
 | | `kapsaro set <KEY> --stdin` | 標準入力からシークレットを入力 |
 | | `kapsaro get <KEY>` | 特定のシークレットを復号して表示 |
@@ -1102,7 +1162,7 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 | | `kapsaro trust keys remove <kid>` | 特定の承認記録を削除 |
 | | `kapsaro trust recipients list` | レビュー済み受信者セットを表示 |
 | | `kapsaro trust resign` | 信頼ストアの署名を現在の有効鍵で再署名 |
-| 鍵管理 | `kapsaro key new` | 新しいローカル鍵ペアを生成 |
+| 鍵管理 | `kapsaro key new [--no-pqc]` | 新しいローカル鍵ペアを生成（既定はハイブリッド耐量子。`--no-pqc` で X25519） |
 | | `kapsaro key list` | 手元の鍵一覧とステータスを表示 |
 | | `kapsaro key activate <kid>` | 現在の有効鍵を切り替え |
 | | `kapsaro key remove <kid>` | ローカル鍵を削除 |
@@ -1170,6 +1230,10 @@ allow_non_member = "no"
 ### `rewrap`
 
 メンバーや鍵の変更に合わせて暗号化ファイルの受信者を同期し、承認した incoming の鍵を active に昇格する操作です。受信者の削除時、または `--rotate-key` 指定時には、内容の暗号化に使うマスター鍵も生成し直して全内容を再暗号化します。
+
+### ハイブリッド耐量子の鍵
+
+公開鍵暗号の部分に MLKEM768-X25519（X-Wing）を使う鍵です。ML-KEM-768 と X25519 を組み合わせており、どちらか一方が安全であれば、将来の量子計算機に対して内容鍵を保護できます。新しい鍵の既定で、`--no-pqc` を付けると X25519 の鍵を作ります。Ed25519 の署名は変わりません。
 
 ### メンバーハンドル
 

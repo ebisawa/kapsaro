@@ -12,6 +12,7 @@ use crate::feature::key::protection::key_derivation::{build_sign_message, derive
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::io::ssh::backend::SignatureBackend;
 use crate::io::ssh::protocol::fingerprint::build_sha256_fingerprint;
+use crate::io::ssh::protocol::sshsig::build_sshsig_signed_data;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::model::private_key::{
     IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKey, PrivateKeyAlgorithm, PrivateKeyEncData,
@@ -20,10 +21,11 @@ use crate::model::private_key::{
 use crate::model::wire::{
     algorithm, context::SSHSIG_MESSAGE_PREFIX_PRIVATE_KEY_PROTECTION_V1, format,
 };
+use ed25519_dalek::{Signer, SigningKey};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
-const TEST_SSH_PUBKEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl user@example.com";
+const TEST_SSH_PUBKEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP0XJDhaoMdbZPt4zWAvodmR/ev3axPFjtcC6sg16fYY user@example.com";
 const OTHER_SSH_PUBKEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGkB6jid+Y/7wt0S+9jTJGX1UytxIHOO3GXVPZPY1OYT test-key-1";
 
@@ -47,16 +49,33 @@ fn build_test_plaintext() -> PrivateKeyPlaintext {
     }
 }
 
-struct FixedSignature([u8; 64]);
+/// Signs with a fixed Ed25519 key whose public half is TEST_SSH_PUBKEY.
+struct RealSigner {
+    key: SigningKey,
+    calls: Cell<u32>,
+}
 
-impl SignatureBackend for FixedSignature {
+impl RealSigner {
+    fn new() -> Self {
+        Self {
+            key: SigningKey::from_bytes(&[9u8; 32]),
+            calls: Cell::new(0),
+        }
+    }
+}
+
+impl SignatureBackend for RealSigner {
     fn sign_sshsig(
         &self,
-        _namespace: &str,
+        namespace: &str,
         _pubkey: &str,
-        _challenge: &[u8],
+        challenge: &[u8],
     ) -> kapsaro_core::Result<Ed25519RawSignature> {
-        Ok(Ed25519RawSignature::new(self.0))
+        self.calls.set(self.calls.get() + 1);
+        let signed_data = build_sshsig_signed_data(challenge, namespace)?;
+        Ok(Ed25519RawSignature::new(
+            self.key.sign(&signed_data).to_bytes(),
+        ))
     }
 }
 
@@ -88,7 +107,7 @@ fn build_ssh_private_key_with_plaintext_json(plaintext_json: &[u8]) -> PrivateKe
         kid,
         &encode_base64url_nopad(ikm_salt.as_bytes()),
         &hkdf_salt,
-        &FixedSignature([0xAB; 64]),
+        &RealSigner::new(),
         TEST_SSH_PUBKEY,
     )
     .unwrap();
@@ -137,14 +156,7 @@ fn test_ssh_key_derivation_length_determinism_and_kid_binding() {
     let salt = HkdfSalt::new([1; 32]);
     let ikm_salt = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let derive = |kid| {
-        derive_key_from_ssh(
-            kid,
-            ikm_salt,
-            &salt,
-            &FixedSignature([0; 64]),
-            TEST_SSH_PUBKEY,
-        )
-        .unwrap()
+        derive_key_from_ssh(kid, ikm_salt, &salt, &RealSigner::new(), TEST_SSH_PUBKEY).unwrap()
     };
     let first = derive("7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD");
     let repeated = derive("7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD");
@@ -156,22 +168,6 @@ fn test_ssh_key_derivation_length_determinism_and_kid_binding() {
 
 #[test]
 fn test_encrypt_decrypt_private_key_roundtrip_with_deterministic_backend() {
-    struct CountingBackend {
-        calls: Cell<u32>,
-    }
-
-    impl SignatureBackend for CountingBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            self.calls.set(self.calls.get() + 1);
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
 
     let member_handle = "alice";
@@ -181,9 +177,7 @@ fn test_encrypt_decrypt_private_key_roundtrip_with_deterministic_backend() {
     let created_at = "2026-01-01T00:00:00Z";
     let expires_at = "2027-01-01T00:00:00Z";
 
-    let backend = CountingBackend {
-        calls: Cell::new(0),
-    };
+    let backend = RealSigner::new();
 
     let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
@@ -210,26 +204,13 @@ fn test_encrypt_decrypt_private_key_roundtrip_with_deterministic_backend() {
 
 #[test]
 fn test_encrypt_private_key_protected_algorithm_shape() {
-    struct DeterministicBackend;
-
-    impl SignatureBackend for DeterministicBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
     let ssh_fpr = build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap();
     let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
         kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &DeterministicBackend,
+        backend: &RealSigner::new(),
         ssh_pubkey: TEST_SSH_PUBKEY,
         ssh_fpr: ssh_fpr.clone(),
         created_at: "2026-01-01T00:00:00Z".to_string(),
@@ -252,27 +233,9 @@ fn test_encrypt_private_key_protected_algorithm_shape() {
 
 #[test]
 fn test_decrypt_private_key_rejects_fingerprint_mismatch_before_kdf() {
-    struct CountingBackend {
-        calls: Cell<u32>,
-    }
-
-    impl SignatureBackend for CountingBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            self.calls.set(self.calls.get() + 1);
-            Ok(Ed25519RawSignature::new([0xCD; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
 
-    let backend = CountingBackend {
-        calls: Cell::new(0),
-    };
+    let backend = RealSigner::new();
     let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
@@ -312,26 +275,8 @@ fn test_decrypt_private_key_rejects_fingerprint_mismatch_before_kdf() {
 
 #[test]
 fn test_decrypt_private_key_rejects_unsupported_aead_before_kdf() {
-    struct CountingBackend {
-        calls: Cell<u32>,
-    }
-
-    impl SignatureBackend for CountingBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            self.calls.set(self.calls.get() + 1);
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
-    let backend = CountingBackend {
-        calls: Cell::new(0),
-    };
+    let backend = RealSigner::new();
     let mut encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
@@ -374,21 +319,9 @@ fn test_decrypt_private_key_rejects_unsupported_aead_before_kdf() {
 
 #[test]
 fn test_decrypt_private_key_accepts_lowercase_fpr_prefix_roundtrip() {
-    struct DeterministicBackend;
-    impl SignatureBackend for DeterministicBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
 
-    let backend = DeterministicBackend;
+    let backend = RealSigner::new();
     let ssh_fpr = build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap().replacen(
         "SHA256:",
         &"SHA256:".to_ascii_lowercase(),
@@ -412,26 +345,8 @@ fn test_decrypt_private_key_accepts_lowercase_fpr_prefix_roundtrip() {
 
 #[test]
 fn test_decrypt_private_key_retries_signature_only_after_failure() {
-    struct CountingBackend {
-        calls: Cell<u32>,
-    }
-
-    impl SignatureBackend for CountingBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            self.calls.set(self.calls.get() + 1);
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     let plaintext = build_test_plaintext();
-    let backend = CountingBackend {
-        calls: Cell::new(0),
-    };
+    let backend = RealSigner::new();
     let mut encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
@@ -461,20 +376,7 @@ fn test_decrypt_private_key_retries_signature_only_after_failure() {
 
 #[test]
 fn test_decrypt_private_key_sanitizes_plaintext_deserialize_error() {
-    struct DeterministicBackend;
-
-    impl SignatureBackend for DeterministicBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
-    let backend = DeterministicBackend;
+    let backend = RealSigner::new();
     let private_key = build_ssh_private_key_with_plaintext_json(b"{");
 
     let err = decrypt_private_key(&private_key, &backend, TEST_SSH_PUBKEY)
@@ -492,19 +394,6 @@ fn test_decrypt_private_key_sanitizes_plaintext_deserialize_error() {
 
 #[test]
 fn test_decrypt_private_key_reports_non_deterministic_after_failed_retry() {
-    struct EncryptBackend;
-
-    impl SignatureBackend for EncryptBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     struct RetryDiagnosticBackend {
         calls: Cell<u32>,
     }
@@ -527,7 +416,7 @@ fn test_decrypt_private_key_reports_non_deterministic_after_failed_retry() {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
         kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &EncryptBackend,
+        backend: &RealSigner::new(),
         ssh_pubkey: TEST_SSH_PUBKEY,
         ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
         created_at: "2026-01-01T00:00:00Z".to_string(),
@@ -554,19 +443,6 @@ fn test_decrypt_private_key_reports_non_deterministic_after_failed_retry() {
 
 #[test]
 fn test_decrypt_private_key_preserves_initial_ssh_error_without_retry() {
-    struct EncryptBackend;
-
-    impl SignatureBackend for EncryptBackend {
-        fn sign_sshsig(
-            &self,
-            _namespace: &str,
-            _pubkey: &str,
-            _challenge: &[u8],
-        ) -> kapsaro_core::Result<Ed25519RawSignature> {
-            Ok(Ed25519RawSignature::new([0xAB; 64]))
-        }
-    }
-
     struct FailingBackend {
         calls: Cell<u32>,
     }
@@ -590,7 +466,7 @@ fn test_decrypt_private_key_preserves_initial_ssh_error_without_retry() {
         plaintext: &plaintext,
         member_handle: "alice".to_string(),
         kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &EncryptBackend,
+        backend: &RealSigner::new(),
         ssh_pubkey: TEST_SSH_PUBKEY,
         ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
         created_at: "2026-01-01T00:00:00Z".to_string(),
@@ -612,4 +488,66 @@ fn test_decrypt_private_key_preserves_initial_ssh_error_without_retry() {
         1,
         "initial ssh signing failure must not retry"
     );
+}
+
+/// Produces the raw signature bytes for a namespace and challenge.
+type SignatureForgery = Box<dyn Fn(&str, &[u8]) -> [u8; 64]>;
+
+struct ForgedSignatureBackend(SignatureForgery);
+
+impl SignatureBackend for ForgedSignatureBackend {
+    fn sign_sshsig(
+        &self,
+        namespace: &str,
+        _pubkey: &str,
+        challenge: &[u8],
+    ) -> kapsaro_core::Result<Ed25519RawSignature> {
+        Ok(Ed25519RawSignature::new((self.0)(namespace, challenge)))
+    }
+}
+
+fn encrypt_with_backend(backend: &dyn SignatureBackend) -> kapsaro_core::Result<PrivateKey> {
+    encrypt_private_key(&PrivateKeyEncryptionParams {
+        plaintext: &build_test_plaintext(),
+        member_handle: "alice".to_string(),
+        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
+        backend,
+        ssh_pubkey: TEST_SSH_PUBKEY,
+        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        expires_at: "2027-01-01T00:00:00Z".to_string(),
+    })
+}
+
+#[test]
+fn test_encrypt_private_key_rejects_deterministic_non_signature() {
+    let backend = ForgedSignatureBackend(Box::new(|_, _| [0xAB; 64]));
+
+    let err = encrypt_with_backend(&backend).unwrap_err();
+
+    assert!(
+        err.to_string().contains("not a valid signature"),
+        "a deterministic value that is not a signature must be rejected: {err}"
+    );
+}
+
+#[test]
+fn test_encrypt_private_key_rejects_signature_by_other_key() {
+    let other_key = SigningKey::from_bytes(&[7u8; 32]);
+    let backend = ForgedSignatureBackend(Box::new(move |namespace, challenge| {
+        let signed_data = build_sshsig_signed_data(challenge, namespace).unwrap();
+        other_key.sign(&signed_data).to_bytes()
+    }));
+
+    let err = encrypt_with_backend(&backend).unwrap_err();
+
+    assert!(
+        err.to_string().contains("not a valid signature"),
+        "a signature by a different key must be rejected: {err}"
+    );
+}
+
+#[test]
+fn test_encrypt_private_key_accepts_valid_signature() {
+    encrypt_with_backend(&RealSigner::new()).expect("a genuine signature must be accepted");
 }

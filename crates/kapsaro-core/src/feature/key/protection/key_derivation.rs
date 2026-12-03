@@ -10,6 +10,7 @@ use crate::crypto::types::primitives::HkdfSalt;
 use crate::io::ssh::backend::SignatureBackend;
 use crate::io::ssh::protocol::constants as ssh;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
+use crate::io::ssh::verify::verify_sshsig_raw_signature;
 use crate::model::wire::context;
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::Result;
@@ -91,9 +92,12 @@ fn sign_for_private_key_encryption(
         "[CRYPTO] SSH: sign_sshsig x2 determinism check (kid: {})",
         format_kid_half_display_lossy(kid)
     );
-    backend
+    let raw_sig = backend
         .sign_sshsig_deterministic(ssh::KEY_PROTECTION_NAMESPACE, ssh_pubkey, message)
-        .map_err(build_determinism_error)
+        .map_err(build_determinism_error)?;
+    verify_sshsig_raw_signature(ssh_pubkey, ssh::KEY_PROTECTION_NAMESPACE, message, &raw_sig)
+        .map_err(build_invalid_signature_error)?;
+    Ok(raw_sig)
 }
 
 fn sign_for_private_key_use(
@@ -133,6 +137,13 @@ fn derive_key_from_raw_signature(
 
 fn non_deterministic_signature_error() -> crate::Error {
     crate::Error::build_crypto_error("W_SSH_NONDETERMINISTIC: SSH signature is non-deterministic")
+}
+
+fn build_invalid_signature_error(error: crate::Error) -> crate::Error {
+    crate::Error::build_crypto_error(format!(
+        "SSH signature is not a valid signature by the protection key: {}",
+        error
+    ))
 }
 
 fn build_determinism_error(error: crate::Error) -> crate::Error {

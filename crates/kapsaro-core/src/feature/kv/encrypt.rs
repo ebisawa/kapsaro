@@ -21,28 +21,54 @@ use uuid::Uuid;
 
 use super::entry_codec::encode_kv_entries_to_tokens;
 
+/// Where the identity of an encrypted document comes from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum KvDocumentIdentity<'a> {
+    /// A new document: a fresh sid and the current time as creation time.
+    New,
+    /// A re-encryption of an existing document: its sid and creation time stay.
+    Inherit(&'a KvHeader),
+}
+
+impl KvDocumentIdentity<'_> {
+    fn sid(&self) -> Uuid {
+        match self {
+            Self::New => Uuid::new_v4(),
+            Self::Inherit(head) => head.sid,
+        }
+    }
+
+    fn created_at(&self, now: &str) -> String {
+        match self {
+            Self::New => now.to_string(),
+            Self::Inherit(head) => head.created_at.clone(),
+        }
+    }
+}
+
 /// Build KV encryption context: generate master key, create HEAD/WRAP structures
 pub(crate) fn build_kv_encryption(
     members: &[VerifiedRecipientKey],
-    sid: &Uuid,
+    identity: KvDocumentIdentity<'_>,
     timestamp: &str,
 ) -> Result<(MasterKey, KvHeader, KvWrap)> {
+    let sid = identity.sid();
     // Generate master key
     let master_key_bytes = generate_secret_array::<32>()?;
     let master_key = MasterKey::from_zeroizing(master_key_bytes);
 
     // Create HEAD token
     let head_data = KvHeader {
-        sid: *sid,
+        sid,
         alg: KvFileAlgorithm {
             aead: algorithm::AEAD_XCHACHA20_POLY1305.to_string(),
         },
-        created_at: timestamp.to_string(),
+        created_at: identity.created_at(timestamp),
         updated_at: timestamp.to_string(),
     };
 
     // Create WRAP items for all recipients
-    let wrap_items = build_wraps_for_recipients(members, sid, &master_key, WrapFormat::Kv)?;
+    let wrap_items = build_wraps_for_recipients(members, &sid, &master_key, WrapFormat::Kv)?;
 
     let wrap_data = KvWrap {
         wrap: wrap_items,
@@ -52,12 +78,37 @@ pub(crate) fn build_kv_encryption(
     Ok((master_key, head_data, wrap_data))
 }
 
+/// How the disclosed flag of each encrypted entry is decided.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EntryDisclosure<'a> {
+    /// Every entry gets the same value.
+    Uniform(bool),
+    /// Each entry keeps the value it had, looked up by entry key.
+    PerEntry(&'a HashMap<String, bool>),
+}
+
+impl From<bool> for EntryDisclosure<'_> {
+    fn from(disclosed: bool) -> Self {
+        Self::Uniform(disclosed)
+    }
+}
+
+impl EntryDisclosure<'_> {
+    /// An entry with no recorded value is treated as disclosed, the safe side.
+    fn of(&self, key: &str) -> bool {
+        match self {
+            Self::Uniform(disclosed) => *disclosed,
+            Self::PerEntry(flags) => flags.get(key).copied().unwrap_or(true),
+        }
+    }
+}
+
 /// Encrypt all KV entries
 pub(crate) fn encrypt_kv_entries<V>(
     kv_map: &HashMap<String, V>,
     master_key: &MasterKey,
     sid: &Uuid,
-    disclosed: bool,
+    disclosure: EntryDisclosure<'_>,
 ) -> Result<Vec<(String, KvEntryValue)>>
 where
     V: AsRef<str>,
@@ -72,7 +123,7 @@ where
                 &key_schedule,
                 sid,
                 "encrypt_kv_entries",
-                disclosed,
+                disclosure.of(key),
             )
             .map(|entry| (key.clone(), entry))
         })
@@ -84,24 +135,53 @@ where
     Ok(entries)
 }
 
-/// Encrypt a KV map to kv-enc v1 format, letting the caller adjust the WRAP.
+/// Encrypt a KV map as a new kv-enc v1 document, letting the caller adjust the WRAP.
+///
+/// Tests build their fixtures through this entry; production code states the
+/// document identity itself.
 ///
 /// # Arguments
 /// * `kv_map` - Key-value map to encrypt
 /// * `members` - Verified public keys with attested identity for recipients
 /// * `signing` - Signing context (signing_key, signer_kid, signer_pub)
 /// * `token_codec` - Token codec to use (JSON/JCS or CBOR)
-/// * `disclosed` - Whether entry values are stored disclosed
+/// * `disclosure` - Whether entry values are stored disclosed, for all entries or per entry
 /// * `mutate_wrap` - Applied to the freshly built WRAP before entries are encrypted
 ///
 /// # Returns
 /// kv-enc v1 format string with SIG line
-pub fn encrypt_kv_map_with_wrap_mutation<V, F>(
+#[cfg(test)]
+pub(crate) fn encrypt_kv_map_with_wrap_mutation<'d, V, F>(
     kv_map: &HashMap<String, V>,
     members: &[VerifiedRecipientKey],
     signing: &SigningContext<'_>,
     token_codec: TokenCodec,
-    disclosed: bool,
+    disclosure: impl Into<EntryDisclosure<'d>>,
+    mutate_wrap: F,
+) -> Result<String>
+where
+    V: AsRef<str>,
+    F: FnOnce(&mut KvWrap) -> Result<()>,
+{
+    encrypt_kv_map_with_identity(
+        kv_map,
+        members,
+        signing,
+        token_codec,
+        KvDocumentIdentity::New,
+        disclosure.into(),
+        mutate_wrap,
+    )
+}
+
+/// Encrypt a KV map under a fresh master key and the given document identity.
+pub(crate) fn encrypt_kv_map_with_identity<V, F>(
+    kv_map: &HashMap<String, V>,
+    members: &[VerifiedRecipientKey],
+    signing: &SigningContext<'_>,
+    token_codec: TokenCodec,
+    identity: KvDocumentIdentity<'_>,
+    disclosure: EntryDisclosure<'_>,
     mutate_wrap: F,
 ) -> Result<String>
 where
@@ -109,11 +189,11 @@ where
     F: FnOnce(&mut KvWrap) -> Result<()>,
 {
     let timestamp = crate::support::time::generate_current_timestamp()?;
-    let sid = Uuid::new_v4();
-    let (master_key, head_data, mut wrap_data) = build_kv_encryption(members, &sid, &timestamp)?;
+    let (master_key, head_data, mut wrap_data) =
+        build_kv_encryption(members, identity, &timestamp)?;
     mutate_wrap(&mut wrap_data)?;
 
-    let entries = encrypt_kv_entries(kv_map, &master_key, &sid, disclosed)?;
+    let entries = encrypt_kv_entries(kv_map, &master_key, &head_data.sid, disclosure)?;
     let encoded = encode_kv_entries_to_tokens(&entries, token_codec)?;
 
     let unsigned = KvDocumentBuilder::new(head_data, wrap_data, token_codec)

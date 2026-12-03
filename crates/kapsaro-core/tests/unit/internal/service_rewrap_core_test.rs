@@ -22,6 +22,7 @@ use crate::api::trust::{
     TrustDecision, TrustPolicyEvaluator,
 };
 use crate::feature::envelope::suite::SuiteNotice;
+use crate::service::artifact::verified::EncArtifactKind;
 use crate::support::fs::relative::set_pre_publish_hook;
 use crate::test_utils::{setup_member_key_context, setup_test_workspace_from_fixtures};
 
@@ -1111,8 +1112,13 @@ fn test_encrypt_operations_return_the_suites_they_leave_recipients_on() {
 fn test_rewrap_suite_assessment_warns_about_the_remaining_x25519_recipient() {
     let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(&[BOB]);
 
-    let assessment =
-        super::assess_rewrap_suites(&wrap_items, &after, RewrapOptions::new()).unwrap();
+    let assessment = super::assess_rewrap_suites(
+        EncArtifactKind::File,
+        &wrap_items,
+        &after,
+        RewrapOptions::new(),
+    )
+    .unwrap();
 
     let mixed = assessment.mixed.unwrap();
     assert_eq!(mixed.x25519_recipients, vec![ALICE.to_string()]);
@@ -1137,10 +1143,57 @@ fn test_rewrap_suite_assessment_warns_when_a_hybrid_artifact_moves_to_x25519_onl
         .wrap_items()
         .to_vec();
 
-    let assessment =
-        super::assess_rewrap_suites(&wrap_items, &x25519, RewrapOptions::new()).unwrap();
+    let assessment = super::assess_rewrap_suites(
+        EncArtifactKind::File,
+        &wrap_items,
+        &x25519,
+        RewrapOptions::new(),
+    )
+    .unwrap();
 
     assert_eq!(assessment.mixed, None);
+    assert!(assessment.history_exposure);
+}
+
+fn kv_wrap_items_for(
+    recipients: &RecipientKeys,
+    key_ctx: &KeyContext,
+) -> Vec<crate::model::common::WrapItem> {
+    use crate::service::artifact::verified::VerifiedEncArtifact;
+
+    KvEncArtifact::encrypt_entries(
+        vec![KvInputEntry::new(
+            "SECRET",
+            SecretString::new("value".to_string()),
+        )],
+        recipients,
+        key_ctx,
+    )
+    .unwrap()
+    .0
+    .verify(OperationOptions::default())
+    .unwrap()
+    .wrap_items()
+    .to_vec()
+}
+
+#[test]
+fn test_rewrap_suite_assessment_keeps_history_exposure_for_a_kv_key_replacement() {
+    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
+    let x25519 = replace_keys_with_x_wing(temp.path(), &store, &[]);
+    let hybrid = replace_keys_with_x_wing(temp.path(), &store, &[ALICE, BOB]);
+    let wrap_items = kv_wrap_items_for(&hybrid, &key_ctx);
+
+    let assessment = super::assess_rewrap_suites(
+        EncArtifactKind::Kv,
+        &wrap_items,
+        &x25519,
+        RewrapOptions::new(),
+    )
+    .unwrap();
+
     assert!(assessment.history_exposure);
 }
 
@@ -1148,8 +1201,13 @@ fn test_rewrap_suite_assessment_warns_when_a_hybrid_artifact_moves_to_x25519_onl
 fn test_rewrap_suite_assessment_stays_quiet_without_an_x_wing_recipient() {
     let (wrap_items, before, _) = encrypt_then_replace_keys_with_x_wing(&[BOB]);
 
-    let assessment =
-        super::assess_rewrap_suites(&wrap_items, &before, RewrapOptions::new()).unwrap();
+    let assessment = super::assess_rewrap_suites(
+        EncArtifactKind::File,
+        &wrap_items,
+        &before,
+        RewrapOptions::new(),
+    )
+    .unwrap();
 
     assert_eq!(assessment.mixed, None);
     assert!(!assessment.rotation_advised);
@@ -1159,11 +1217,18 @@ fn test_rewrap_suite_assessment_stays_quiet_without_an_x_wing_recipient() {
 fn test_rewrap_suite_assessment_advises_rotation_once_every_key_is_x_wing() {
     let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(&[ALICE, BOB]);
 
-    let kept = super::assess_rewrap_suites(&wrap_items, &after, RewrapOptions::new()).unwrap();
+    let kept = super::assess_rewrap_suites(
+        EncArtifactKind::File,
+        &wrap_items,
+        &after,
+        RewrapOptions::new(),
+    )
+    .unwrap();
     assert_eq!(kept.mixed, None);
     assert!(kept.rotation_advised);
 
     let rotated = super::assess_rewrap_suites(
+        EncArtifactKind::File,
         &wrap_items,
         &after,
         RewrapOptions::new().with_rotate_key(true),
@@ -1181,11 +1246,67 @@ fn test_rewrap_suite_assessment_treats_a_removed_recipient_as_a_new_content_key(
     )
     .unwrap();
 
-    let assessment =
-        super::assess_rewrap_suites(&wrap_items, &alice_only, RewrapOptions::new()).unwrap();
+    let assessment = super::assess_rewrap_suites(
+        EncArtifactKind::File,
+        &wrap_items,
+        &alice_only,
+        RewrapOptions::new(),
+    )
+    .unwrap();
 
     assert_eq!(assessment.mixed, None);
     assert!(!assessment.rotation_advised);
+}
+
+fn key_replacement_of(
+    kind: crate::service::artifact::verified::EncArtifactKind,
+    replaced: &[&str],
+    options: RewrapOptions,
+) -> Option<crate::service::artifact::key_replacement_notice::KeyReplacementNotice> {
+    use crate::service::artifact::key_replacement_notice::KeyReplacementNotice;
+
+    let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(replaced);
+    let suite = super::assess_rewrap_suites(kind, &wrap_items, &after, options).unwrap();
+    KeyReplacementNotice::assess(kind, &wrap_items, after.keys(), options.rotate_key, &suite)
+}
+
+#[test]
+fn test_key_replacement_notice_names_the_replaced_recipients_of_a_kv_artifact() {
+    use crate::service::artifact::verified::EncArtifactKind;
+
+    let notice = key_replacement_of(EncArtifactKind::Kv, &[BOB], RewrapOptions::new()).unwrap();
+
+    assert_eq!(notice.replaced_recipients, vec![BOB.to_string()]);
+}
+
+#[test]
+fn test_key_replacement_notice_is_not_owed_for_a_file_artifact() {
+    use crate::service::artifact::verified::EncArtifactKind;
+
+    assert_eq!(
+        key_replacement_of(EncArtifactKind::File, &[BOB], RewrapOptions::new()),
+        None
+    );
+}
+
+#[test]
+fn test_key_replacement_notice_is_not_owed_when_the_content_key_is_regenerated() {
+    use crate::service::artifact::verified::EncArtifactKind;
+
+    let options = RewrapOptions::new().with_rotate_key(true);
+    assert_eq!(
+        key_replacement_of(EncArtifactKind::Kv, &[BOB], options),
+        None
+    );
+}
+
+#[test]
+fn test_key_replacement_notice_yields_to_the_suite_rotation_advice() {
+    use crate::service::artifact::verified::EncArtifactKind;
+
+    let notice = key_replacement_of(EncArtifactKind::Kv, &[ALICE, BOB], RewrapOptions::new());
+
+    assert_eq!(notice, None);
 }
 
 const BIG_ENTRY_VALUE_LEN: usize = 400_000;

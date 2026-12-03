@@ -22,8 +22,8 @@ use crate::support::time;
 use crate::{Error, Result};
 
 use super::{
-    rewrap_document_with_common_skeleton, RewrapContext, RewrapDocumentAdapter, RewrapExecutor,
-    RewrapOptions, VerifiedRewrapDocument,
+    rewrap_document_with_common_skeleton, RecipientAdditionRule, RewrapContext,
+    RewrapDocumentAdapter, RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
 };
 
 /// Executor for file-enc rewrap operations.
@@ -166,6 +166,11 @@ impl FileContentKeyState {
     }
 }
 
+/// The payload of a file-enc document cannot change, so earlier versions are
+/// separate artifacts under their own keys and adding a recipient keeps the key.
+pub(crate) const FILE_RECIPIENT_ADDITION: RecipientAdditionRule =
+    RecipientAdditionRule::KeepsMasterKey;
+
 struct FileRewrapAdapter;
 
 impl VerifiedRewrapDocument for VerifiedFileEncDocument {
@@ -175,6 +180,8 @@ impl VerifiedRewrapDocument for VerifiedFileEncDocument {
 }
 
 impl RewrapDocumentAdapter for FileRewrapAdapter {
+    const RECIPIENT_ADDITION: RecipientAdditionRule = FILE_RECIPIENT_ADDITION;
+
     type Content = FileEncContent;
     type Verified = VerifiedFileEncDocument;
     type Executor<'ctx> = FileRewrapExecutor<'ctx>;

@@ -20,9 +20,11 @@ const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
 const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
 
-fn rotate_bob_to_xwing(fixture: &Fixture) {
+fn replace_bob_key(fixture: &Fixture, key_new_args: &[&str]) {
     cmd()
-        .args(["key", "new", "--member-handle", BOB_MEMBER_HANDLE, "-i"])
+        .args(["key", "new"])
+        .args(key_new_args)
+        .args(["--member-handle", BOB_MEMBER_HANDLE, "-i"])
         .arg(&fixture.ssh_priv)
         .env("KAPSARO_HOME", fixture.home.path())
         .assert()
@@ -61,15 +63,11 @@ fn rewrap_output(fixture: &Fixture, extra_args: &[&str]) -> Output {
 }
 
 #[test]
-fn test_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
+fn test_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_the_mixed_suites_e2e() {
     let (fixture, rewrap_output) = setup_workspace_with_x25519_member();
 
     assert!(
         rewrap_output.contains(MIXED_WARNING_TAIL),
-        "{rewrap_output}"
-    );
-    assert!(
-        rewrap_output.contains(HISTORY_EXPOSURE_SENTENCE),
         "{rewrap_output}"
     );
     assert!(
@@ -126,7 +124,7 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
 #[test]
 fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_once_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    rotate_bob_to_xwing(&fixture);
+    replace_bob_key(&fixture, &[]);
 
     let migration_output = rewrap_with_promotion(&fixture, &[]);
     assert!(
@@ -176,7 +174,7 @@ fn test_quiet_rewrap_keeps_warnings_and_json_rewrap_keeps_stdout_clean_e2e() {
 #[test]
 fn test_quiet_rewrap_still_prints_the_rotation_note_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    rotate_bob_to_xwing(&fixture);
+    replace_bob_key(&fixture, &[]);
 
     let output = rewrap_with_promotion(&fixture, &["--quiet"]);
 
@@ -383,4 +381,71 @@ fn test_json_import_keeps_stdout_a_single_json_document_e2e() {
     serde_json::from_slice::<Value>(&output.stdout).expect("stdout is one JSON document");
     assert!(stderr.contains(MIXED_WARNING_TAIL), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("quantum"));
+}
+
+const KEY_REPLACEMENT_NOTE_HEAD: &str =
+    "keeps its content key (MK) although the keys of these recipients were replaced";
+const KEY_REPLACEMENT_NOTE_TAIL: &str = "replaced: bob@example.com.";
+
+#[test]
+fn test_rewrap_after_an_x25519_key_is_replaced_by_x25519_prints_the_key_replacement_note_e2e() {
+    let (fixture, _) = setup_workspace_with_x25519_member();
+    replace_bob_key(&fixture, &["--no-pqc"]);
+
+    let output = rewrap_with_promotion(&fixture, &[]);
+
+    assert_eq!(
+        output.matches(KEY_REPLACEMENT_NOTE_HEAD).count(),
+        1,
+        "{output}"
+    );
+    assert!(output.contains(KEY_REPLACEMENT_NOTE_TAIL), "{output}");
+    assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
+}
+
+#[test]
+fn test_rewrap_after_the_migration_to_x_wing_prints_only_the_rotation_note_e2e() {
+    let (fixture, _) = setup_workspace_with_x25519_member();
+    replace_bob_key(&fixture, &[]);
+
+    let output = rewrap_with_promotion(&fixture, &[]);
+
+    assert!(output.contains(ROTATION_NOTE_HEAD), "{output}");
+    assert!(!output.contains(KEY_REPLACEMENT_NOTE_HEAD), "{output}");
+}
+
+fn entry_tokens(path: &std::path::Path) -> Vec<(String, String)> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with(':'))
+        .filter_map(|line| line.split_once(' '))
+        .map(|(key, token)| (key.to_string(), token.to_string()))
+        .collect()
+}
+
+#[test]
+fn test_rewrap_adding_a_member_encrypts_every_kv_entry_again_e2e() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let before = entry_tokens(&fixture.secrets_file());
+    assert!(!before.is_empty());
+    let bob_public_key = fixture.home.path().join("bob-public.json");
+    add_bob_to_incoming(
+        &fixture.workspace,
+        &fixture.home,
+        &fixture.ssh_priv,
+        &bob_public_key,
+        &["--no-pqc"],
+    );
+    approve_rewrap_with_new_member(&fixture.workspace, &fixture.home, &fixture.ssh_priv, &[]);
+
+    let after = entry_tokens(&fixture.secrets_file());
+
+    assert_eq!(
+        before.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        after.iter().map(|(key, _)| key).collect::<Vec<_>>()
+    );
+    for ((key, old), (_, new)) in before.iter().zip(&after) {
+        assert_ne!(old, new, "entry {key} must be encrypted under a new key");
+    }
 }

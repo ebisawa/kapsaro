@@ -8,7 +8,8 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
-use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
+use crate::feature::kv::encrypt::{encrypt_kv_map_with_wrap_mutation, EntryDisclosure};
+use crate::feature::rewrap::kv::KV_RECIPIENT_ADDITION;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::feature::verify::kv::signature::verify_kv_content;
 use crate::format::content::{EncContent, KvEncContent};
@@ -743,11 +744,15 @@ fn test_rewrap_kv_clear_disclosure_history_resets_disclosed_flags() {
 
 /// The content key a remaining recipient opens, read off its own wrap.
 fn open_master_key(content: &str, key_ctx: &CryptoContext) -> Vec<u8> {
+    open_master_key_as(content, ALICE_MEMBER_HANDLE, key_ctx)
+}
+
+fn open_master_key_as(content: &str, member_handle: &str, key_ctx: &CryptoContext) -> Vec<u8> {
     let document = parse_kv_document(content).unwrap();
     unwrap_master_key_for_kv_with_context(
         &document.head().sid,
         &document.wrap().wrap,
-        ALICE_MEMBER_HANDLE,
+        member_handle,
         key_ctx,
     )
     .unwrap()
@@ -769,7 +774,12 @@ fn assert_plan_master_key_matches_rewrap(
         token_codec: Some(TokenCodec::JsonJcs),
     };
     let wraps = parse_wrap_from_content(before).wrap;
-    let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
+    let plan = plan_rewrap_for_wraps(
+        &wraps,
+        &request.target_members,
+        KV_RECIPIENT_ADDITION,
+        &options,
+    );
     assert_eq!(plan.master_key(), expected);
 
     let key_ctx = request.key_ctx;
@@ -792,10 +802,216 @@ fn test_rewrap_kv_master_key_follows_the_plan() {
         assert_plan_master_key_matches_rewrap(original, &rewrapped, &request, expected);
     };
 
-    rewrap_and_check(&alice_only, false, MasterKeyContinuity::Kept);
+    rewrap_and_check(&alice_only, false, MasterKeyContinuity::Rotated);
     rewrap_and_check(&alice_only, true, MasterKeyContinuity::Rotated);
     rewrap_and_check(&alice_and_bob, false, MasterKeyContinuity::Kept);
 
     fs::remove_file(temp_dir.path().join("members/active/bob@example.com.json")).unwrap();
     rewrap_and_check(&alice_and_bob, false, MasterKeyContinuity::Rotated);
+}
+
+/// A document for alice whose entries carry the given disclosed flags.
+fn encrypt_kv_for_alice_with_flags(
+    temp_dir: &TempDir,
+    alice_kid: &str,
+    key_ctx: &CryptoContext,
+    flags: &HashMap<String, bool>,
+) -> String {
+    let keystore_root = temp_dir.path().join("keys");
+    let alice_pub = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, alice_kid).unwrap();
+    let members = build_verified_recipient_keys(std::slice::from_ref(&alice_pub));
+    let kv_map = parse_dotenv("OPEN_ENTRY=one\nCLOSED_ENTRY=two\n").unwrap();
+    encrypt_kv_map_with_wrap_mutation(
+        &kv_map,
+        &members,
+        &SigningContext {
+            signing_key: key_ctx.signing_key(),
+            signer_kid: alice_kid,
+            signer_pub: alice_pub,
+        },
+        TokenCodec::JsonJcs,
+        EntryDisclosure::PerEntry(flags),
+        |_| Ok(()),
+    )
+    .unwrap()
+}
+
+/// A document in which bob was removed once and both members are active again.
+fn setup_removed_then_readdable() -> (TempDir, String, String, CryptoContext, String) {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let both = encrypt_kv_for_alice_and_bob(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+    let removed = rewrap_kv_content(&KvEncContent::new_unchecked(both), &request).unwrap();
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    (temp_dir, alice_kid, bob_kid, key_ctx, removed)
+}
+
+#[test]
+fn test_rewrap_kv_add_recipient_gives_the_new_member_only_a_new_master_key() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before.clone()), &request).unwrap();
+
+    let bob_key_ctx = setup_member_key_context(&temp_dir, BOB_MEMBER_HANDLE, Some(&bob_kid));
+    let values = decrypt_kv_values_as(&after, BOB_MEMBER_HANDLE, &bob_key_ctx);
+    assert_eq!(
+        values.get("DATABASE_URL").map(String::as_str),
+        Some("postgres://localhost")
+    );
+    assert_ne!(
+        open_master_key(&before, &key_ctx),
+        open_master_key_as(&after, BOB_MEMBER_HANDLE, &bob_key_ctx),
+        "the master key bob receives must differ from the one earlier versions use"
+    );
+}
+
+#[test]
+fn test_rewrap_kv_add_recipient_rewrites_wraps_under_the_current_kids() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before), &request).unwrap();
+
+    let wrap = parse_wrap_from_content(&after);
+    let kid_of = |handle: &str| {
+        wrap.wrap
+            .iter()
+            .find(|item| item.recipient_handle == handle)
+            .map(|item| item.kid.to_string())
+    };
+    assert_eq!(kid_of(ALICE_MEMBER_HANDLE), Some(alice_kid));
+    assert_eq!(kid_of(BOB_MEMBER_HANDLE), Some(bob_kid));
+}
+
+#[test]
+fn test_rewrap_kv_add_recipient_keeps_removed_recipients() {
+    let (temp_dir, _alice_kid, _bob_kid, key_ctx, removed) = setup_removed_then_readdable();
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let added = rewrap_kv_content(&KvEncContent::new_unchecked(removed), &request).unwrap();
+
+    let wrap = parse_wrap_from_content(&added);
+    assert_eq!(
+        removed_recipient_handles_from_wrap(&wrap),
+        [BOB_MEMBER_HANDLE]
+    );
+    assert!(recipient_handles_from_wrap(&wrap).contains(&BOB_MEMBER_HANDLE));
+}
+
+#[test]
+fn test_rewrap_kv_rotate_key_alone_keeps_removed_recipients() {
+    let (temp_dir, _alice_kid, _bob_kid, key_ctx, removed) = setup_removed_then_readdable();
+    fs::remove_file(temp_dir.path().join("members/active/bob@example.com.json")).unwrap();
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), true, false);
+
+    let rotated = rewrap_kv_content(&KvEncContent::new_unchecked(removed), &request).unwrap();
+
+    let wrap = parse_wrap_from_content(&rotated);
+    assert_eq!(
+        removed_recipient_handles_from_wrap(&wrap),
+        [BOB_MEMBER_HANDLE]
+    );
+}
+
+fn mixed_flags() -> HashMap<String, bool> {
+    [
+        ("OPEN_ENTRY".to_string(), true),
+        ("CLOSED_ENTRY".to_string(), false),
+    ]
+    .into()
+}
+
+fn flags_of(content: &str) -> HashMap<String, bool> {
+    extract_disclosed_flags(content).into_iter().collect()
+}
+
+#[test]
+fn test_rewrap_kv_add_recipient_keeps_each_entry_disclosed_flag() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice_with_flags(&temp_dir, &alice_kid, &key_ctx, &mixed_flags());
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before), &request).unwrap();
+
+    assert_eq!(flags_of(&after), mixed_flags());
+}
+
+#[test]
+fn test_rewrap_kv_rotate_key_alone_keeps_each_entry_disclosed_flag() {
+    let (temp_dir, alice_kid, _bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice_with_flags(&temp_dir, &alice_kid, &key_ctx, &mixed_flags());
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), true, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before), &request).unwrap();
+
+    assert_eq!(flags_of(&after), mixed_flags());
+}
+
+/// The identity a rewrap keeps: sid and creation time stay, the update time does not go back.
+fn assert_identity_kept(before: &str, after: &str) {
+    let before = parse_kv_document(before).unwrap().head().clone();
+    let after = parse_kv_document(after).unwrap().head().clone();
+    assert_eq!(after.sid, before.sid);
+    assert_eq!(after.created_at, before.created_at);
+    assert!(after.updated_at >= before.updated_at);
+}
+
+#[test]
+fn test_rewrap_kv_regeneration_keeps_sid_and_created_at_when_adding() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before.clone()), &request).unwrap();
+
+    assert_identity_kept(&before, &after);
+}
+
+#[test]
+fn test_rewrap_kv_regeneration_keeps_sid_and_created_at_when_removing() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice_and_bob(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before.clone()), &request).unwrap();
+
+    assert_identity_kept(&before, &after);
+}
+
+#[test]
+fn test_rewrap_kv_regeneration_keeps_sid_and_created_at_when_rotating() {
+    let (temp_dir, alice_kid, _bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let before = encrypt_kv_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), true, false);
+
+    let after = rewrap_kv_content(&KvEncContent::new_unchecked(before.clone()), &request).unwrap();
+
+    assert_identity_kept(&before, &after);
+    assert_ne!(
+        open_master_key(&before, &key_ctx),
+        open_master_key(&after, &key_ctx)
+    );
 }

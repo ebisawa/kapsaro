@@ -5,6 +5,7 @@
 
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::envelope::wrap::{build_wraps_for_recipients, WrapFormat};
+use crate::feature::kv::encrypt::{EntryDisclosure, KvDocumentIdentity};
 use crate::feature::kv::error::build_key_not_found_error;
 use crate::format::content::KvEncContent;
 use crate::format::kv::document::KvDocumentDraft;
@@ -85,7 +86,8 @@ fn set_kv_new_file(
         &recipients.verified_members,
         ctx.key_ctx,
         codec,
-        false,
+        KvDocumentIdentity::New,
+        EntryDisclosure::Uniform(false),
         |_| Ok(()),
     )?;
     Ok(KvEncContent::new_unchecked(encrypted))

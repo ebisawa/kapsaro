@@ -9,4 +9,4 @@ mod session;
 mod unsigned;
 
 pub(crate) use encrypt::encrypt_kv_map_with_key_context;
-pub(crate) use session::{KvRecipientRewriteRequest, VerifiedKvRewriteSession};
+pub(crate) use session::{KvRecipientRewriteRequest, RewriteDisclosure, VerifiedKvRewriteSession};

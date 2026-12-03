@@ -8,6 +8,7 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::encrypt::file::encrypt_file_document;
 use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_file_with_context;
+use crate::feature::rewrap::file::FILE_RECIPIENT_ADDITION;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::feature::verify::file::verify_file_document;
 use crate::format::content::{EncContent, FileEncContent};
@@ -318,7 +319,12 @@ fn assert_plan_master_key_matches_rewrap(
         token_codec: None,
     };
     let wraps = parse_file_document(before).protected.wrap;
-    let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
+    let plan = plan_rewrap_for_wraps(
+        &wraps,
+        &request.target_members,
+        FILE_RECIPIENT_ADDITION,
+        &options,
+    );
     assert_eq!(plan.master_key(), expected);
 
     let key_ctx = request.key_ctx;

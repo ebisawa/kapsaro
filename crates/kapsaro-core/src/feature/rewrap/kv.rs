@@ -4,7 +4,9 @@
 //! Rewrap operations for kv-enc v1 format.
 
 use crate::feature::context::crypto::CryptoContext;
-use crate::feature::kv::rewrite_session::{KvRecipientRewriteRequest, VerifiedKvRewriteSession};
+use crate::feature::kv::rewrite_session::{
+    KvRecipientRewriteRequest, RewriteDisclosure, VerifiedKvRewriteSession,
+};
 use crate::feature::recipient::{check_recipient_exists, validate_not_empty_recipients};
 use crate::feature::rewrap::kv_op::recipients::{add_kv_recipients, rewrite_kv_recipient_wraps};
 use crate::feature::verify::kv::signature::verify_kv_content;
@@ -19,8 +21,8 @@ use crate::Result;
 use tracing::warn;
 
 use super::{
-    rewrap_document_with_common_skeleton, RewrapContext, RewrapDocumentAdapter, RewrapExecutor,
-    RewrapOptions, VerifiedRewrapDocument,
+    rewrap_document_with_common_skeleton, RecipientAdditionRule, RewrapContext,
+    RewrapDocumentAdapter, RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
 };
 
 /// Executor for kv-enc rewrap operations.
@@ -83,8 +85,7 @@ impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
             KvRecipientRewriteRequest {
                 new_recipients: &current_recipients,
                 removed_recipients: recipients,
-                disclosed: true,
-                preserve_removed_history: true,
+                disclosure: RewriteDisclosure::MarkAll,
             },
         )?;
 
@@ -102,8 +103,7 @@ impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
             KvRecipientRewriteRequest {
                 new_recipients: &current_recipients,
                 removed_recipients: &[],
-                disclosed: self.session.disclosed(),
-                preserve_removed_history: false,
+                disclosure: RewriteDisclosure::KeepPerEntry,
             },
         )?;
 
@@ -174,6 +174,11 @@ impl<'a> KvRewrapExecutor<'a> {
     }
 }
 
+/// A new recipient of a kv-enc document must not be able to read the entries
+/// that earlier versions of it hold, so adding one regenerates the master key.
+pub(crate) const KV_RECIPIENT_ADDITION: RecipientAdditionRule =
+    RecipientAdditionRule::RegeneratesMasterKey;
+
 struct KvRewrapAdapter;
 
 impl VerifiedRewrapDocument for VerifiedKvEncDocument {
@@ -183,6 +188,8 @@ impl VerifiedRewrapDocument for VerifiedKvEncDocument {
 }
 
 impl RewrapDocumentAdapter for KvRewrapAdapter {
+    const RECIPIENT_ADDITION: RecipientAdditionRule = KV_RECIPIENT_ADDITION;
+
     type Content = KvEncContent;
     type Verified = VerifiedKvEncDocument;
     type Executor<'ctx> = KvRewrapExecutor<'ctx>;

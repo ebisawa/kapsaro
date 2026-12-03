@@ -105,6 +105,9 @@ pub(crate) trait VerifiedRewrapDocument {
 }
 
 pub(crate) trait RewrapDocumentAdapter {
+    /// What adding a recipient does to the master key of this format.
+    const RECIPIENT_ADDITION: RecipientAdditionRule;
+
     type Content;
     type Verified: VerifiedRewrapDocument;
     type Executor<'ctx>: RewrapExecutor;
@@ -117,8 +120,19 @@ pub(crate) trait RewrapDocumentAdapter {
     ) -> Result<Self::Executor<'ctx>>;
 }
 
+/// What adding a recipient does to the master key of an artifact format.
+///
+/// A format whose earlier versions stay readable with the old master key
+/// regenerates it, so a new recipient never receives the old one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecipientAdditionRule {
+    KeepsMasterKey,
+    RegeneratesMasterKey,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RewrapOperationPlan {
+    recipient_addition: RecipientAdditionRule,
     remove_recipients: Vec<String>,
     stale_recipient_handles: Vec<String>,
     add_recipients: Vec<String>,
@@ -131,6 +145,7 @@ pub(crate) fn build_rewrap_operation_plan(
     current_recipients: &[String],
     target_recipients: &[String],
     stale_recipients: &[String],
+    recipient_addition: RecipientAdditionRule,
     options: &RewrapOptions,
 ) -> RewrapOperationPlan {
     let remove_recipients: Vec<String> = current_recipients
@@ -145,6 +160,7 @@ pub(crate) fn build_rewrap_operation_plan(
         .collect();
 
     RewrapOperationPlan {
+        recipient_addition,
         remove_recipients,
         stale_recipient_handles: stale_recipients.to_vec(),
         add_recipients,
@@ -156,13 +172,27 @@ pub(crate) fn build_rewrap_operation_plan(
 impl RewrapOperationPlan {
     /// Whether applying the plan regenerates the master key.
     ///
-    /// Removing a recipient and an explicit key rotation both do; adding a
-    /// recipient or rewriting a stale wrap keeps the key.
+    /// Removing a recipient and an explicit key rotation both do, and so does
+    /// adding one in a format that regenerates the key for it. Rewriting a
+    /// stale wrap keeps the key.
     pub(crate) fn master_key(&self) -> MasterKeyContinuity {
-        if self.rotate_key || !self.remove_recipients.is_empty() {
+        let regenerated_for_addition = !self.add_recipients.is_empty()
+            && self.recipient_addition == RecipientAdditionRule::RegeneratesMasterKey;
+        if self.rotate_key || !self.remove_recipients.is_empty() || regenerated_for_addition {
             MasterKeyContinuity::Rotated
         } else {
             MasterKeyContinuity::Kept
+        }
+    }
+
+    /// Handles whose key was replaced under the same handle while the master key is kept.
+    ///
+    /// Empty when the master key is regenerated, as nothing of the old key
+    /// then reaches the new content.
+    pub(crate) fn replaced_key_handles(&self) -> &[String] {
+        match self.master_key() {
+            MasterKeyContinuity::Kept => &self.stale_recipient_handles,
+            MasterKeyContinuity::Rotated => &[],
         }
     }
 }
@@ -171,6 +201,7 @@ impl RewrapOperationPlan {
 pub(crate) fn plan_rewrap_for_wraps(
     current_wrap: &[WrapItem],
     target_members: &[VerifiedRecipientKey],
+    recipient_addition: RecipientAdditionRule,
     options: &RewrapOptions,
 ) -> RewrapOperationPlan {
     let current_recipients = current_wrap
@@ -181,6 +212,7 @@ pub(crate) fn plan_rewrap_for_wraps(
         &current_recipients,
         &collect_target_member_handles(target_members),
         &collect_stale_recipient_handles(current_wrap, target_members),
+        recipient_addition,
         options,
     )
 }
@@ -189,14 +221,36 @@ pub(crate) fn plan_rewrap_for_wraps(
 pub(crate) fn rewrap_master_key_continuity(
     current_wrap: &[WrapItem],
     target_members: &[VerifiedRecipientKey],
+    recipient_addition: RecipientAdditionRule,
     rotate_key: bool,
 ) -> MasterKeyContinuity {
+    plan_for_assessment(current_wrap, target_members, recipient_addition, rotate_key).master_key()
+}
+
+/// Handles of recipients whose key a rewrap replaces while keeping the master key.
+pub(crate) fn rewrap_replaced_key_handles(
+    current_wrap: &[WrapItem],
+    target_members: &[VerifiedRecipientKey],
+    recipient_addition: RecipientAdditionRule,
+    rotate_key: bool,
+) -> Vec<String> {
+    plan_for_assessment(current_wrap, target_members, recipient_addition, rotate_key)
+        .replaced_key_handles()
+        .to_vec()
+}
+
+fn plan_for_assessment(
+    current_wrap: &[WrapItem],
+    target_members: &[VerifiedRecipientKey],
+    recipient_addition: RecipientAdditionRule,
+    rotate_key: bool,
+) -> RewrapOperationPlan {
     let options = RewrapOptions {
         rotate_key,
         clear_disclosure_history: false,
         token_codec: None,
     };
-    plan_rewrap_for_wraps(current_wrap, target_members, &options).master_key()
+    plan_rewrap_for_wraps(current_wrap, target_members, recipient_addition, &options)
 }
 
 /// Apply a rewrap operation plan and return the signed rewritten content.
@@ -220,24 +274,37 @@ fn apply_rewrap_operation_plan<E: RewrapExecutor>(
         "remove recipients",
         RewrapExecutor::remove_recipients,
     )?;
-    apply_recipient_step(
-        executor,
-        &plan.stale_recipient_handles,
-        "rewrite stale recipient wraps",
-        RewrapExecutor::rewrite_recipient_wraps,
-    )?;
+    apply_key_step(executor, plan)?;
     apply_recipient_step(
         executor,
         &plan.add_recipients,
         "add recipients",
         RewrapExecutor::add_recipients,
     )?;
-    apply_flag_step(plan.rotate_key, "rotate key", || executor.rotate_key())?;
     apply_flag_step(
         plan.clear_disclosure_history,
         "clear disclosure history",
         || executor.clear_disclosure_history(),
     )
+}
+
+/// Regenerate the master key when the plan calls for it, before any recipient is added.
+///
+/// The regeneration wraps the new key for every target member under its
+/// current key, so rewriting stale wraps is needed only while the key is kept.
+fn apply_key_step<E: RewrapExecutor>(executor: &mut E, plan: &RewrapOperationPlan) -> Result<()> {
+    match plan.master_key() {
+        MasterKeyContinuity::Rotated => {
+            log_rewrap_plan_step("rotate key");
+            executor.rotate_key()
+        }
+        MasterKeyContinuity::Kept => apply_recipient_step(
+            executor,
+            &plan.stale_recipient_handles,
+            "rewrite stale recipient wraps",
+            RewrapExecutor::rewrite_recipient_wraps,
+        ),
+    }
 }
 
 fn apply_recipient_step<E, Apply>(
@@ -315,7 +382,12 @@ where
     A: RewrapDocumentAdapter,
 {
     let verified = A::verify_content(content)?;
-    let plan = plan_rewrap_for_wraps(verified.current_wrap_items(), target_members, options);
+    let plan = plan_rewrap_for_wraps(
+        verified.current_wrap_items(),
+        target_members,
+        A::RECIPIENT_ADDITION,
+        options,
+    );
 
     let ctx = RewrapContext::new(options, member_handle, key_ctx, target_members);
     let executor = A::build_executor(verified, &ctx)?;

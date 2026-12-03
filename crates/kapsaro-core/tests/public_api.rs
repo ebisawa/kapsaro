@@ -34,7 +34,8 @@ use kapsaro_core::api::online::{
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::process::remove_parent_kapsaro_env_vars;
 use kapsaro_core::api::rewrap::{
-    AuthorizedRewrapInput, RewrapOptions, RewrapReview, RewrapSession, RewrapTarget,
+    AuthorizedRewrapInput, KeyReplacementNotice, RewrapOptions, RewrapReview, RewrapSession,
+    RewrapTarget,
 };
 use kapsaro_core::api::secret::{SecretBytes, SecretString};
 use kapsaro_core::api::ssh::{
@@ -472,6 +473,14 @@ fn trust_evaluator_exposes_operation_bound_decisions() {
     let _publish = |input: AuthorizedRewrapInput<'_>| -> Result<SuiteNotice> { input.publish() };
     let _suite_notice = |input: &AuthorizedRewrapInput<'_>| input.suite_notice().clone();
     let _review_suite_notice = |review: &RewrapReview| review.suite_notice().clone();
+    let _key_replacement_notice =
+        |input: &AuthorizedRewrapInput<'_>| -> Option<KeyReplacementNotice> {
+            input.key_replacement_notice().cloned()
+        };
+    let _key_replacement_note = |notice: &KeyReplacementNotice, path: &std::path::Path| -> String {
+        let _replaced: &Vec<String> = &notice.replaced_recipients;
+        notice.note(path)
+    };
     let _rewrap_options = RewrapOptions::new();
     let _open_rewrap_session = open_rewrap_session;
     let _open_rewrap_with_trust = open_rewrap_with_trust;

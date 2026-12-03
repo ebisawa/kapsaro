@@ -2005,6 +2005,7 @@ This diagram illustrates key derivation relationships, showing which secret mate
 | RFC 2119 - Key words for use in RFCs to Indicate Requirement Levels | Conformance requirement keywords |
 | OpenSSH PROTOCOL.sshsig | SSH signature format and namespaced verification |
 | draft-ietf-hpke-pq - Post-Quantum and Post-Quantum/Traditional Hybrid Algorithms for HPKE | MLKEM768-X25519 (X-Wing) KEM for HPKE |
+| draft-irtf-cfrg-concrete-hybrid-kems - Concrete Hybrid PQ/T Key Encapsulation Mechanisms | Definition of MLKEM768-X25519, identical to the X-Wing construction |
 | draft-reddy-cose-jose-pqc-hybrid-hpke - Post-Quantum Hybrid HPKE for JOSE and COSE | JWK `AKP` key representation for the hybrid KEM key |
 | IANA HPKE Registry | Standardized HPKE algorithm suite identifiers |
 

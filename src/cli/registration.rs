@@ -8,11 +8,13 @@ mod output;
 
 use crate::cli::common::command::require_member_handle;
 use crate::cli::common::context::CliContext;
+use crate::cli::common::output::text::print_warning_line;
 use crate::cli::common::output::text::registration::print_init_noop_summary;
 use crate::cli::common::presentation::tty;
 use crate::cli::common::ssh::resolve_ssh_context;
 use crate::cli::identity_prompt;
 use crate::cli::options::ToCommonOptions;
+use kapsaro_core::api::registration::command::KemKeyKind;
 use kapsaro_core::api::registration::command::{
     evaluate_registration_decision, execute_registration_decision, resolve_registration_command,
     RegistrationDecision,
@@ -31,6 +33,7 @@ pub(crate) fn run_registration_command(
     force: bool,
     github_user: Option<String>,
     member_handle: Option<String>,
+    kem_kind: KemKeyKind,
     mode: RegistrationMode,
 ) -> Result<(), Error> {
     let context = CliContext::resolve(&common)?;
@@ -45,6 +48,7 @@ pub(crate) fn run_registration_command(
         workspace,
         member_handle,
         github_user,
+        kem_kind,
         mode,
     )?;
     let outcome =
@@ -104,6 +108,7 @@ fn resolve_registration_command_from_local_state(
     workspace: &WorkspaceCreationTarget,
     member_handle: Option<String>,
     github_user: Option<String>,
+    kem_kind: KemKeyKind,
     mode: RegistrationMode,
 ) -> Result<RegistrationCommand, Error> {
     // One opened local state directory answers both the member handle fallback
@@ -114,6 +119,8 @@ fn resolve_registration_command_from_local_state(
     let needs_new_key = key_plan.needs_new_key();
     if needs_new_key {
         print_missing_key_notice(&member_handle);
+    } else {
+        warn_unapplied_kem_kind(kem_kind);
     }
     let github_user = identity_prompt::resolve_cli_key_generation_github_user(
         needs_new_key,
@@ -127,8 +134,16 @@ fn resolve_registration_command_from_local_state(
         github_user,
         key_plan,
         mode,
+        kem_kind,
         ssh_ctx,
     )
+}
+
+/// An existing key keeps its KEM suite, so a request for X25519 cannot apply.
+fn warn_unapplied_kem_kind(kem_kind: KemKeyKind) {
+    if kem_kind == KemKeyKind::X25519 {
+        print_warning_line("Warning: --no-pqc was not applied because an existing key is used");
+    }
 }
 
 fn resolve_registration_decision(

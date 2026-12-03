@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::feature::key::generate::{generate_key, KeyGenerationOptions};
+use crate::feature::key::generate::{generate_key, KemKeyKind, KeyGenerationOptions};
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::io::ssh::backend::ssh_keygen::SshKeygenBackend;
 use crate::io::ssh::backend::SignatureBackend;
@@ -79,6 +79,7 @@ fn generate_github_bound_member(home: &Path) -> PublicKey {
             id: 42,
             login: "stored-login".to_string(),
         }),
+        kem_kind: KemKeyKind::XWing,
         ssh_binding: build_verified_ssh_binding(home),
     })
     .unwrap()

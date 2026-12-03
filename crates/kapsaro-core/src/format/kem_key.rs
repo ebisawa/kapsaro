@@ -5,8 +5,8 @@
 //! Checks the key type identifiers and fixed lengths of both supported suites.
 
 use crate::crypto::kem::{
-    derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519PublicKey, X25519SecretKey,
-    XWingPublicKey, XWingSecretKey, XWING_PUBLIC_KEY_SIZE,
+    derive_public_key_from_secret, KemKeyKind, KemPublicKey, KemSecretKey, X25519PublicKey,
+    X25519SecretKey, XWingPublicKey, XWingSecretKey, XWING_PUBLIC_KEY_SIZE,
 };
 use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
 use crate::format::codec::base64_secret::{
@@ -22,6 +22,14 @@ use crate::{Error, Result};
 
 const KEM_PUBLIC_LABEL: &str = "KEM public key";
 const KEM_PRIVATE_LABEL: &str = "KEM private key";
+
+/// The KEM suite a public key JWK is written for.
+pub(crate) fn kem_public_key_kind(jwk: &JwkKemPublicKey) -> KemKeyKind {
+    match jwk {
+        JwkKemPublicKey::Okp(_) => KemKeyKind::X25519,
+        JwkKemPublicKey::Akp(_) => KemKeyKind::XWing,
+    }
+}
 
 /// Decode a KEM public key JWK into the crypto key of its suite.
 pub(crate) fn decode_kem_public_key(jwk: &JwkKemPublicKey) -> Result<KemPublicKey> {

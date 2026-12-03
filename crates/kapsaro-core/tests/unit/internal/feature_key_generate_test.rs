@@ -649,6 +649,7 @@ fn test_generate_key_rejects_skipped_determinism() {
         created_at,
         expires_at,
         github_account: None,
+        kem_kind: KemKeyKind::XWing,
         ssh_binding,
     });
 

@@ -4,6 +4,7 @@
 //! Result types returned by the key service operations.
 //! Keeps caller-facing result data separate from reusable feature key generation data.
 
+use crate::feature::key::generate::KemKeyKind;
 use crate::feature::key::portable_export::PortableExportOutput;
 use crate::model::public_key::PublicKey;
 use crate::model::ssh::SshDeterminismStatus;
@@ -17,6 +18,7 @@ pub struct KeyGenerationResult {
     pub kid: String,
     pub expires_at: String,
     pub activated: bool,
+    pub kem_kind: KemKeyKind,
     pub ssh_fingerprint: String,
     pub ssh_determinism: SshDeterminismStatus,
     pub github_verification: OnlineVerificationStatus,

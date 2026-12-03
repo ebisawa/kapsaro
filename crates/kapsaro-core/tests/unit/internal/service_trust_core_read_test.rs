@@ -16,12 +16,17 @@ use crate::api::trust::{
     LocalTrustStore, ReadSessionDecision, ReadTrustExceptions, TrustApproval, TrustDecision,
     TrustPolicyEvaluator, TrustReviewKind, WorkspaceReadSession,
 };
-use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
+use crate::feature::trust::recipient_sets::{collect_wrap_algs, ArtifactRecipientSet};
 use crate::feature::trust::signature::sign_trust_store;
+use crate::format::kem_key::encode_kem_public_key;
+use crate::format::kem_key::kem_public_key_kind;
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::io::workspace::members::load_active_member_files;
 use crate::io::workspace::members::test_support::remove_active_member as remove_member;
+use crate::model::common::WrapItem;
 use crate::model::trust_store::{RecipientHandleHint, TrustStoreProtected};
+use crate::model::wire::algorithm;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::test_support::storage::keystore::active::set_active_kid;
@@ -1054,6 +1059,71 @@ fn test_preflight_read_keeps_unresolved_recipient_kids_when_review_is_skipped() 
     assert_eq!(review.unresolved_recipient_kids(), &[bob_kid]);
 }
 
+/// Turn the KEM key of every current member into the other suite, so the wrap
+/// algorithms a genuine artifact carries no longer match the keys they address.
+fn flip_member_kem_kinds(members: &mut CurrentMemberSnapshot) {
+    for key in members.members_by_kid.values_mut() {
+        let (_, other) = generate_keypair(match kem_public_key_kind(&key.protected.keys.kem) {
+            KemKeyKind::XWing => KemKeyKind::X25519,
+            KemKeyKind::X25519 => KemKeyKind::XWing,
+        })
+        .unwrap();
+        key.protected.keys.kem = encode_kem_public_key(&other);
+    }
+}
+
+fn assert_read_rejects_flipped_member_kem(
+    home: &tempfile::TempDir,
+    workspace: &std::path::Path,
+    artifact: &impl crate::service::trust::core::VerifiedEncArtifact,
+) {
+    let decrypt_ctx = load_key_context(home, ALICE_MEMBER_HANDLE);
+    let mut members = CurrentMemberSnapshot::load(&open_test_workspace(workspace)).unwrap();
+    flip_member_kem_kinds(&mut members);
+    let evaluator = TrustPolicyEvaluator::new(members, None);
+
+    let review = evaluator
+        .preflight_read(artifact, &decrypt_ctx, KnownKeyReview::Skipped, false)
+        .unwrap();
+    let error = review
+        .into_recipient_requests()
+        .expect_err("a wrap suite the member key cannot open must be rejected before decryption");
+
+    assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"));
+}
+
+#[test]
+fn test_preflight_read_rejects_file_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let (artifact, _signer_ctx) =
+        load_file_artifact(&home, ALICE_MEMBER_HANDLE, &[ALICE_MEMBER_HANDLE]);
+    let verified = artifact.verify(OperationOptions::default()).unwrap();
+
+    assert_read_rejects_flipped_member_kem(&home, &workspace, &verified);
+}
+
+#[test]
+fn test_preflight_read_rejects_kv_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let key_store = LocalKeyStore::open(home.path().join("keys")).unwrap();
+    let signer_ctx = load_key_context(&home, ALICE_MEMBER_HANDLE);
+    let recipients = key_store
+        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
+        .unwrap();
+    let artifact = KvEncArtifact::encrypt_entries(
+        vec![KvInputEntry::new(
+            "SECRET",
+            SecretString::new("value".to_string()),
+        )],
+        &recipients,
+        &signer_ctx,
+    )
+    .unwrap();
+    let verified = artifact.verify(OperationOptions::default()).unwrap();
+
+    assert_read_rejects_flipped_member_kem(&home, &workspace, &verified);
+}
+
 #[test]
 fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
@@ -1073,7 +1143,7 @@ fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
         }],
     )
     .unwrap();
-    let subject = super::RecipientSetSubject::from_inner(recipient_set).unwrap();
+    let subject = super::RecipientSetSubject::from_inner(recipient_set, Vec::new()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(
         CurrentMemberSnapshot::load(&open_test_workspace(&workspace)).expect("load members"),
         None,
@@ -1084,6 +1154,47 @@ fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
         .expect_err("an active kid with a different handle must be rejected");
 
     assert_eq!(error.rule(), Some("E_RECIPIENT_SET_HANDLE_MISMATCH"));
+}
+
+#[test]
+fn test_active_recipient_kid_rejects_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let key_store = LocalKeyStore::open(home.path().join("keys")).unwrap();
+    let alice_kid = key_store
+        .list_kids(&member_handle(ALICE_MEMBER_HANDLE))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let members = CurrentMemberSnapshot::load(&open_test_workspace(&workspace)).unwrap();
+    let member_kind = kem_public_key_kind(
+        &members.members_by_kid[alice_kid.as_str()]
+            .protected
+            .keys
+            .kem,
+    );
+    let other_alg = match member_kind {
+        KemKeyKind::XWing => algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305,
+        KemKeyKind::X25519 => algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305,
+    };
+    let wrap_algs = collect_wrap_algs(&[WrapItem {
+        recipient_handle: ALICE_MEMBER_HANDLE.to_string(),
+        kid: alice_kid.to_string(),
+        alg: other_alg.to_string(),
+        enc: String::new(),
+        ct: String::new(),
+    }])
+    .unwrap();
+    let recipient_set =
+        ArtifactRecipientSet::new(uuid::Uuid::new_v4(), vec![alice_kid.to_string()]).unwrap();
+    let subject = super::RecipientSetSubject::from_inner(recipient_set, wrap_algs).unwrap();
+    let evaluator = TrustPolicyEvaluator::new(members, None);
+
+    let error = evaluator
+        .enforce_artifact_recipients_current(&subject)
+        .expect_err("a wrap suite the member key cannot open must be rejected");
+
+    assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::io::keystore::access::KeystoreAccess;
 use crate::io::workspace::members::{MemberStatus, MemberWriteStore};
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::ssh::SshDeterminismStatus;
-use crate::service::key::generate::KeyGenerationHome;
+use crate::service::key::generate::{KemKeyKind, KeyGenerationHome};
 
 pub use crate::service::online::OnlineVerificationStatus;
 
@@ -141,7 +141,8 @@ impl MemberSetupResult {
 #[derive(Debug, Clone)]
 pub struct MemberKeySetupResult {
     pub kid: Kid,
-    pub created: bool,
+    /// KEM suite of the key this setup generated; absent when an existing key is used.
+    pub kem_kind: Option<KemKeyKind>,
     pub expires_at: String,
     pub ssh_fingerprint: Option<String>,
     pub ssh_determinism: Option<SshDeterminismStatus>,

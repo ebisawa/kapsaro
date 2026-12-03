@@ -112,7 +112,7 @@ fn test_user_safe_member_add_offboarding_and_secret_rotation_e2e() {
     );
 
     let bob_public_key = home_dir.path().join("bob-public.json");
-    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key);
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
     approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv);
     approve_member_key(
         &workspace_dir,
@@ -188,6 +188,109 @@ fn test_user_safe_member_add_offboarding_and_secret_rotation_e2e() {
         .success();
 }
 
+/// An X-Wing member and an X25519 member share one workspace: each artifact
+/// carries one wrap per member in that member's own suite, and both can read it.
+#[cfg(unix)]
+#[test]
+fn test_mixed_kem_suite_workspace_serves_both_members_e2e() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_workspace();
+    set_value_with_member_set_review(
+        workspace_dir.path(),
+        home_dir.path(),
+        &ssh_priv,
+        "SERVICE_TOKEN",
+        "mixed-suite-token",
+        Some(TEST_MEMBER_HANDLE),
+        None,
+    );
+
+    let bob_public_key = home_dir.path().join("bob-public.json");
+    add_bob_to_incoming(
+        &workspace_dir,
+        &home_dir,
+        &ssh_priv,
+        &bob_public_key,
+        &["--no-pqc"],
+    );
+    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv);
+    approve_member_key(
+        &workspace_dir,
+        &home_dir,
+        &ssh_priv,
+        BOB_MEMBER_HANDLE,
+        TEST_MEMBER_HANDLE,
+    );
+
+    for member in [TEST_MEMBER_HANDLE, BOB_MEMBER_HANDLE] {
+        assert_get_as_member_contains(
+            &workspace_dir,
+            &home_dir,
+            &ssh_priv,
+            member,
+            "SERVICE_TOKEN",
+            "mixed-suite-token",
+        );
+    }
+    assert_inspect_shows_both_wrap_suites(&workspace_dir.path().join("secrets"));
+    assert_file_roundtrip_for_both_members(&workspace_dir, &home_dir, &ssh_priv);
+}
+
+fn assert_file_roundtrip_for_both_members(
+    workspace_dir: &TempDir,
+    home_dir: &TempDir,
+    ssh_priv: &Path,
+) {
+    let plain_file = home_dir.path().join("mixed.env.plain");
+    let encrypted_file = home_dir.path().join("mixed.env.encrypted");
+    fs::write(&plain_file, b"MIXED_FILE_TOKEN=file-token\n").unwrap();
+    encrypt_file_with_member_set_review(
+        workspace_dir.path(),
+        home_dir.path(),
+        ssh_priv,
+        &plain_file,
+        &encrypted_file,
+        TEST_MEMBER_HANDLE,
+    );
+    assert_inspect_shows_both_wrap_suites_in_file(&encrypted_file);
+
+    for member in [TEST_MEMBER_HANDLE, BOB_MEMBER_HANDLE] {
+        let decrypted_file = home_dir.path().join(format!("mixed-{member}.env"));
+        let mut command = kapsaro_std_cmd();
+        command
+            .arg("decrypt")
+            .arg(&encrypted_file)
+            .arg("--out")
+            .arg(&decrypted_file)
+            .arg("--member-handle")
+            .arg(member)
+            .arg("--workspace")
+            .arg(workspace_dir.path())
+            .env("KAPSARO_HOME", home_dir.path())
+            .env("KAPSARO_SSH_IDENTITY", ssh_priv);
+        assert_member_set_review_success(&mut command);
+        assert_eq!(
+            fs::read_to_string(&decrypted_file).unwrap(),
+            "MIXED_FILE_TOKEN=file-token\n"
+        );
+    }
+}
+
+fn assert_inspect_shows_both_wrap_suites(secrets_dir: &Path) {
+    let kv_file = fs::read_dir(secrets_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .expect("the workspace holds one kv-enc file");
+
+    assert_inspect_shows_both_wrap_suites_in_file(&kv_file);
+}
+
+fn assert_inspect_shows_both_wrap_suites_in_file(path: &Path) {
+    cmd().arg("inspect").arg(path).assert().success().stdout(
+        predicate::str::contains("hpke-25722-1-3").and(predicate::str::contains("hpke-32-1-3")),
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn test_user_safe_key_rotation_backup_restore_and_trusted_ci_e2e() {
@@ -254,10 +357,12 @@ fn add_bob_to_incoming(
     home_dir: &TempDir,
     ssh_priv: &Path,
     bob_public_key: &Path,
+    key_new_args: &[&str],
 ) {
     cmd()
         .arg("key")
         .arg("new")
+        .args(key_new_args)
         .arg("--member-handle")
         .arg(BOB_MEMBER_HANDLE)
         .arg("-i")

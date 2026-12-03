@@ -13,7 +13,7 @@ pub use crate::service::key::{
 
 pub mod generate {
     pub use crate::service::key::generate::{
-        generate_key_command, KeyExpiryRequest, KeyGenerationHome,
+        generate_key_command, KemKeyKind, KeyExpiryRequest, KeyGenerationHome,
     };
 }
 

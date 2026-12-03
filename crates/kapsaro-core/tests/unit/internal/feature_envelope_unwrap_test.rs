@@ -621,7 +621,7 @@ fn test_unwrap_rejects_wrap_whose_alg_does_not_match_secret_key_kind() {
             .err()
             .expect("mismatched wrap must be rejected");
 
-        assert!(error.to_string().contains("does not match"), "got: {error}");
+        assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"), "got: {error}");
     }
 }
 

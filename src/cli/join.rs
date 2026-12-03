@@ -11,7 +11,7 @@
 
 use clap::Args;
 
-use crate::cli::options::{ForceOption, MemberHandleOption, SigningOptions};
+use crate::cli::options::{ForceOption, MemberHandleOption, NoPqcOption, SigningOptions};
 use crate::cli::registration::run_registration_command;
 use kapsaro_core::api::registration::types::RegistrationMode;
 use kapsaro_core::Error;
@@ -31,6 +31,9 @@ pub(crate) struct JoinArgs {
 
     #[command(flatten)]
     pub member: MemberHandleOption,
+
+    #[command(flatten)]
+    pub no_pqc: NoPqcOption,
 }
 
 /// Join an existing workspace
@@ -40,6 +43,7 @@ pub(crate) fn run(args: JoinArgs) -> Result<(), Error> {
         args.force.force,
         args.github_user,
         args.member.member_handle,
+        args.no_pqc.kem_kind(),
         RegistrationMode::Join,
     )
 }

@@ -956,7 +956,7 @@ mod every_public_name {
         SignerPublicKeyProtectedMetadata as _, WrapDataMetadata as _, WrapItemMetadata as _,
     };
     use kapsaro_core::api::key::generate::{
-        generate_key_command as _, KeyExpiryRequest as _, KeyGenerationHome as _,
+        generate_key_command as _, KemKeyKind as _, KeyExpiryRequest as _, KeyGenerationHome as _,
     };
     use kapsaro_core::api::key::manage::{
         activate_key_command as _, export_key_command as _, export_private_key_command as _,
@@ -1009,7 +1009,7 @@ mod every_public_name {
     use kapsaro_core::api::process::remove_parent_kapsaro_env_vars as _;
     use kapsaro_core::api::registration::command::{
         evaluate_registration_decision as _, execute_registration_decision as _,
-        resolve_registration_command as _, RegistrationDecision as _,
+        resolve_registration_command as _, KemKeyKind as _, RegistrationDecision as _,
     };
     use kapsaro_core::api::registration::key_plan::{
         open_registration_local_state as _, RegistrationLocalState as _,
@@ -1088,4 +1088,14 @@ mod every_public_name {
         WorkspaceCreationTarget as _, WorkspaceKind as _, WorkspaceWriteDirectories as _,
         SECRETS_DIR_NAME as _,
     };
+}
+
+#[test]
+fn key_generation_and_registration_share_one_kem_kind_type() {
+    use kapsaro_core::api::key::generate::KemKeyKind as KeyGenerationKind;
+    use kapsaro_core::api::registration::command::KemKeyKind as RegistrationKind;
+
+    let kind: RegistrationKind = KeyGenerationKind::XWing;
+
+    assert_ne!(kind, KeyGenerationKind::X25519);
 }

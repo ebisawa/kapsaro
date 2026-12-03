@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use crate::cli::options::{
     ForceOption, LocalOptions, LocalOutputOptions, LocalSigningOptions, MemberHandleOption,
-    SigningOptions,
+    NoPqcOption, SigningOptions,
 };
 use kapsaro_core::Result;
 
@@ -75,6 +75,9 @@ pub(crate) struct NewArgs {
     /// Do not activate the generated key
     #[arg(long)]
     pub no_activate: bool,
+
+    #[command(flatten)]
+    pub no_pqc: NoPqcOption,
 
     /// Validity period (e.g., 1y, 365d, 6m)
     #[arg(long)]

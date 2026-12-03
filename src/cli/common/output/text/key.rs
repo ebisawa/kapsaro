@@ -9,6 +9,7 @@ use crate::cli::common::output::key::view::{KeyInfoView, KeyListView};
 use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::{KidDisplayFallback, LabelAlignment, LineTarget};
 use crate::cli::common::presentation::format_path_relative_to_cwd;
+use kapsaro_core::api::key::generate::KemKeyKind;
 use kapsaro_core::api::online::OnlineVerificationStatus;
 use kapsaro_core::api::ssh::SshDeterminismStatus;
 use kapsaro_core::{Error, Result};
@@ -105,6 +106,7 @@ fn format_key_remove_active_note_lines() -> Vec<String> {
 pub(crate) fn print_generated_key_summary(
     member_handle: &str,
     kid: &str,
+    kem_kind: KemKeyKind,
     expires_at: &str,
     activated: bool,
 ) {
@@ -128,9 +130,20 @@ pub(crate) fn print_generated_key_summary(
         LineTarget::Stderr,
     );
     layout::print_lines(
+        format_summary_field_lines("KEM", format_kem_suite_name(kem_kind)),
+        LineTarget::Stderr,
+    );
+    layout::print_lines(
         format_summary_field_lines("Expires", expires_at),
         LineTarget::Stderr,
     );
+}
+
+fn format_kem_suite_name(kem_kind: KemKeyKind) -> &'static str {
+    match kem_kind {
+        KemKeyKind::XWing => "MLKEM768-X25519",
+        KemKeyKind::X25519 => "X25519",
+    }
 }
 
 pub(crate) fn print_key_generation_binding_info(

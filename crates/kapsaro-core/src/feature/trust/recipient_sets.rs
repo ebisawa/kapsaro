@@ -7,6 +7,7 @@
 mod evidence;
 mod mutation;
 mod record;
+mod wrap_alg;
 
 pub(crate) use evidence::{
     encrypted_content_recipient_evidence, file_recipient_evidence, kv_recipient_evidence,
@@ -18,6 +19,7 @@ pub use record::{
     judge_recipient_set, validate_recipient_set_record, ArtifactRecipientSet,
     RecipientHandleMismatch, RecipientSetJudgment,
 };
+pub(crate) use wrap_alg::{collect_wrap_algs, enforce_wrap_algs_match_members, WrapAlgEntry};
 // Crate code computes the hash inside `record`; this re-export exists so the
 // first-party test harness can reach it through the `cli-test-support`
 // allow-list, which is the only build where it has a caller.

@@ -12,7 +12,7 @@
 
 use clap::Args;
 
-use crate::cli::options::{MemberHandleOption, SigningOptions};
+use crate::cli::options::{MemberHandleOption, NoPqcOption, SigningOptions};
 use crate::cli::registration::run_registration_command;
 use kapsaro_core::api::registration::types::RegistrationMode;
 use kapsaro_core::Error;
@@ -29,6 +29,9 @@ pub(crate) struct InitArgs {
 
     #[command(flatten)]
     pub member: MemberHandleOption,
+
+    #[command(flatten)]
+    pub no_pqc: NoPqcOption,
 }
 
 /// Initialize workspace structure and register member
@@ -38,6 +41,7 @@ pub(crate) fn run(args: InitArgs) -> Result<(), Error> {
         false,
         args.github_user,
         args.member.member_handle,
+        args.no_pqc.kem_kind(),
         RegistrationMode::Init,
     )
 }

@@ -9,7 +9,7 @@ use crate::io::workspace::members::MemberWriteStore;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::GithubAccount;
 use crate::service::key::generate::{
-    generate_and_save_key_with_access, KeyGenerationHome, LocalKeyGenerationOptions,
+    generate_and_save_key_with_access, KemKeyKind, KeyGenerationHome, LocalKeyGenerationOptions,
 };
 use crate::service::key::github::{resolve_github_account, verify_preflight_github_binding};
 use crate::service::key::timestamp::resolve_key_timestamps;
@@ -41,6 +41,7 @@ pub fn resolve_registration_command(
     github_user: Option<String>,
     key_plan: RegistrationKeyPlan,
     mode: RegistrationMode,
+    kem_kind: KemKeyKind,
     ssh_ctx: Option<SshSigningContextResolution>,
 ) -> Result<RegistrationCommand> {
     match mode {
@@ -52,7 +53,7 @@ pub fn resolve_registration_command(
         }
     }
     let (setup, keystore) =
-        ensure_registration_member_setup(member_handle, github_user, key_plan, ssh_ctx)?;
+        ensure_registration_member_setup(member_handle, github_user, key_plan, kem_kind, ssh_ctx)?;
     resolve_registration_context(workspace, mode, setup, keystore)
 }
 
@@ -141,6 +142,7 @@ fn ensure_registration_member_setup(
     member_handle: String,
     github_user: Option<String>,
     key_plan: RegistrationKeyPlan,
+    kem_kind: KemKeyKind,
     ssh_ctx: Option<SshSigningContextResolution>,
 ) -> Result<(MemberSetupResult, KeystoreAccess)> {
     let member_handle = MemberHandle::try_from(member_handle)?;
@@ -157,6 +159,7 @@ fn ensure_registration_member_setup(
             home,
             member_handle,
             github_user,
+            kem_kind,
             require_generation_ssh_context(ssh_ctx)?,
         ),
     }
@@ -166,6 +169,7 @@ fn resolve_generated_member_setup(
     home: KeyGenerationHome,
     member_handle: MemberHandle,
     github_user: Option<String>,
+    kem_kind: KemKeyKind,
     ssh_ctx: SshSigningContextResolution,
 ) -> Result<(MemberSetupResult, KeystoreAccess)> {
     let github_account = resolve_github_account(github_user)?;
@@ -176,6 +180,7 @@ fn resolve_generated_member_setup(
         member_handle.as_str(),
         github_account.map(|account| account.to_inner()),
         github_verification,
+        kem_kind,
         ssh_ctx,
     )?;
 
@@ -233,6 +238,7 @@ fn generate_member_key_result(
     member_handle: &str,
     github_account: Option<GithubAccount>,
     github_verification: OnlineVerificationStatus,
+    kem_kind: KemKeyKind,
     ssh_ctx: SshSigningContextResolution,
 ) -> Result<(MemberKeySetupResult, KeystoreAccess)> {
     let (created_at, expires_at) = resolve_key_timestamps(&None, &None)?;
@@ -242,13 +248,14 @@ fn generate_member_key_result(
         created_at,
         expires_at,
         no_activate: false,
+        kem_kind,
         github_account,
         github_verification,
         ssh_ctx,
     })?;
     let key_result = MemberKeySetupResult {
         kid: Kid::try_from(saved.result.kid)?,
-        created: true,
+        kem_kind: Some(saved.result.kem_kind),
         expires_at: saved.result.expires_at,
         ssh_fingerprint: Some(saved.result.ssh_fingerprint),
         ssh_determinism: Some(saved.result.ssh_determinism),
@@ -270,7 +277,7 @@ fn build_generated_member_setup(
 fn build_existing_member_key_result(kid: Kid, expires_at: String) -> MemberKeySetupResult {
     MemberKeySetupResult {
         kid,
-        created: false,
+        kem_kind: None,
         expires_at,
         ssh_fingerprint: None,
         ssh_determinism: None,

@@ -5,7 +5,7 @@ use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::io::workspace::members::set_post_open_save_dirs_hook;
 use crate::model::ssh::SshDeterminismStatus;
 use crate::service::config::LocalStateSession;
-use crate::service::key::generate::KeyGenerationHome;
+use crate::service::key::generate::{KemKeyKind, KeyGenerationHome};
 use crate::service::registration::command::{
     evaluate_registration_decision, execute_registration_command, execute_registration_decision,
     resolve_registration_command, RegistrationDecision,
@@ -110,6 +110,7 @@ fn global_registration_publishes_to_the_retained_root_after_confirmation() {
         None,
         resolve_test_key_plan(home.path(), "alice@example.com"),
         RegistrationMode::Init,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -155,6 +156,7 @@ fn global_registration_retains_member_directories_across_confirmation() {
         None,
         resolve_test_key_plan(home.path(), "alice@example.com"),
         RegistrationMode::Init,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -223,12 +225,13 @@ fn test_resolve_registration_command_reuses_existing_key_without_github_user() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
 
     assert_eq!(prepared.mode, RegistrationMode::Join);
-    assert!(!prepared.setup.key_result.created);
+    assert!(prepared.setup.key_result.kem_kind.is_none());
     assert_eq!(prepared.setup.member_handle, "alice@example.com");
 }
 
@@ -255,6 +258,7 @@ fn test_resolve_registration_command_reuses_key_plan_keystore_after_path_swap() 
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -290,6 +294,7 @@ fn test_execute_registration_decision_reuses_keystore_after_confirmation_path_sw
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -332,6 +337,7 @@ fn test_generated_registration_writes_the_key_into_the_planned_home() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         Some(ssh_ctx),
     )
     .unwrap();
@@ -371,6 +377,7 @@ fn test_generated_registration_reuses_created_keystore_after_path_swap() {
         None,
         RegistrationKeyPlan::generate_new(KeyGenerationHome::fix(&local_state).unwrap()),
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         Some(ssh_ctx),
     )
     .unwrap();
@@ -404,6 +411,7 @@ fn test_resolve_registration_command_requires_ssh_context_for_generated_key() {
         None,
         RegistrationKeyPlan::generate_new(KeyGenerationHome::fix(&local_state).unwrap()),
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap_err();
@@ -448,6 +456,7 @@ fn test_apply_join_registration_rejects_duplicate_kid_in_workspace() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -486,6 +495,7 @@ fn test_registration_judges_the_kid_against_the_member_set_it_writes_into() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -522,6 +532,7 @@ fn test_registration_reports_a_member_that_appeared_under_the_lock() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -561,6 +572,7 @@ fn test_evaluate_registration_decision_prompts_for_overwrite_when_interactive() 
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -581,6 +593,7 @@ fn test_evaluate_registration_decision_skips_init_conflict_non_interactive() {
         None,
         key_plan,
         RegistrationMode::Init,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -617,6 +630,7 @@ fn test_evaluate_registration_decision_rejects_join_conflict_non_interactive() {
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -645,6 +659,7 @@ fn test_evaluate_registration_decision_allows_join_rotation_when_active_kid_diff
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap();
@@ -674,6 +689,7 @@ fn test_resolve_registration_command_rejects_mismatched_active_member_file_for_j
         None,
         key_plan,
         RegistrationMode::Join,
+        KemKeyKind::XWing,
         None,
     )
     .unwrap_err();
@@ -682,4 +698,40 @@ fn test_resolve_registration_command_rejects_mismatched_active_member_file_for_j
         error.to_string().contains("Member handle mismatch"),
         "unexpected error: {error}"
     );
+}
+
+/// A key generated during registration has the suite the caller requested.
+#[test]
+fn test_generated_registration_key_has_the_requested_kem_suite() {
+    for kem_kind in [KemKeyKind::XWing, KemKeyKind::X25519] {
+        let home_dir = setup_test_keystore_from_fixtures("alice@example.com");
+        let workspace_dir = create_test_workspace_dirs();
+        let common =
+            WorkspaceCreationTarget::open(workspace_dir.path(), WorkspaceKind::Regular).unwrap();
+        let ssh_ctx = build_test_ssh_context(home_dir.path());
+        let key_plan = resolve_test_key_plan(home_dir.path(), "bob@example.com");
+
+        let command = resolve_registration_command(
+            &common,
+            "bob@example.com".to_string(),
+            None,
+            key_plan,
+            RegistrationMode::Join,
+            kem_kind,
+            Some(ssh_ctx),
+        )
+        .unwrap();
+
+        assert_eq!(command.setup.key_result.kem_kind, Some(kem_kind));
+        let public_key = load_public_key(
+            &home_dir.path().join("keys"),
+            "bob@example.com",
+            command.setup.kid().as_str(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem),
+            kem_kind
+        );
+    }
 }

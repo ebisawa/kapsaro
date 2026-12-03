@@ -4,6 +4,7 @@
 //! Verification policy helpers for GitHub binding checks.
 
 use super::{matcher::find_key_by_fingerprint, GitHubVerificationApi};
+use crate::error::ONLINE_API_ERROR_RULE;
 use crate::io::verify_online::VerificationResult;
 use crate::model::public_key::PublicKey;
 use crate::{Error, Result};
@@ -26,7 +27,7 @@ pub(super) async fn resolve_github_identity(
 
     if id_from_api != document_id {
         return Err(Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!(
                 "GitHub user id mismatch: document id {} vs API id {}",
                 document_id, id_from_api

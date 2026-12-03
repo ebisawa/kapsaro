@@ -93,7 +93,7 @@ fn test_review_candidate_for_confirmation_allows_non_member_verifier_error() {
         InteractiveTrustReviewKind::NonMemberAcceptance,
         &mut |_candidate| {
             Err(crate::Error::build_verification_error(
-                "V-GITHUB-API".to_string(),
+                "E_ONLINE_API_ERROR".to_string(),
                 "GitHub API unavailable".to_string(),
             ))
         },
@@ -137,14 +137,14 @@ fn test_review_candidate_for_confirmation_propagates_known_key_verifier_error() 
         InteractiveTrustReviewKind::KnownKeyApproval,
         &mut |_candidate| {
             Err(crate::Error::build_verification_error(
-                "V-GITHUB-API".to_string(),
+                "E_ONLINE_API_ERROR".to_string(),
                 "GitHub API unavailable".to_string(),
             ))
         },
     )
     .unwrap_err();
 
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
 }
 
 #[test]

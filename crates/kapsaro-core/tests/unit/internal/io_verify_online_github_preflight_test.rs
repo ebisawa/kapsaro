@@ -49,7 +49,7 @@ impl GitHubVerificationApi for FakeGitHubApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -89,7 +89,7 @@ async fn test_verify_ssh_key_on_github_no_matching_key() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Verify);
-    assert_eq!(err.rule(), Some("V-GITHUB-KEY-NEW"));
+    assert_eq!(err.rule(), Some("E_ONLINE_KEY_MISMATCH"));
 }
 
 #[tokio::test]
@@ -101,7 +101,7 @@ async fn test_verify_ssh_key_on_github_no_keys_on_github() {
     assert!(result.is_err());
     let err = result.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Verify);
-    assert_eq!(err.rule(), Some("V-GITHUB-KEY-NEW"));
+    assert_eq!(err.rule(), Some("E_ONLINE_KEY_MISMATCH"));
 }
 
 #[tokio::test]
@@ -129,7 +129,7 @@ async fn test_verify_ssh_key_on_github_rejects_invalid_key_before_api_call() {
 #[tokio::test]
 async fn test_verify_ssh_key_on_github_propagates_keys_api_error() {
     let api = FakeGitHubApi::new(Err(Error::build_verification_error(
-        "V-GITHUB-API".to_string(),
+        "E_ONLINE_API_ERROR".to_string(),
         "keys endpoint failed".to_string(),
     )));
 
@@ -137,7 +137,7 @@ async fn test_verify_ssh_key_on_github_propagates_keys_api_error() {
 
     let error = result.expect_err("expected verify error");
     assert_eq!(error.kind(), ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert_eq!(error.format_user_message(), "keys endpoint failed");
     assert_eq!(api.call_count(), 1);
 }

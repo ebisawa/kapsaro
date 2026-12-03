@@ -263,7 +263,8 @@ pub(crate) fn decode_into(
     let full_len = payload_len - (payload_len % 4);
     let mut out_idx = 0usize;
 
-    for chunk in payload[..full_len].chunks_exact(4) {
+    let (blocks, _) = payload[..full_len].as_chunks::<4>();
+    for chunk in blocks {
         decode_full_block(chunk, variant, &mut out[out_idx..out_idx + 3], field_name)?;
         out_idx += 3;
     }

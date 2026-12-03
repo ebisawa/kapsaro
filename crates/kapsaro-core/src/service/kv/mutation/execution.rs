@@ -23,6 +23,8 @@ use crate::feature::kv::mutate::{
 use crate::feature::kv::types::KvInputEntry;
 use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
 use crate::format::content::KvEncContent;
+use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::verified::EncArtifactKind;
 use crate::service::errors::build_kv_key_not_found_error;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::{AuthorizedKvMutation, KvEncArtifact, KvMutationOperation};
@@ -127,7 +129,7 @@ where
         |authorized| {
             authorized
                 .set_internal_entries(&entries)
-                .map(|artifact| artifact.as_str().to_owned())
+                .map(|(artifact, _)| artifact.as_str().to_owned())
         },
         confirm_recipient_set,
     )
@@ -153,7 +155,7 @@ where
         |authorized| {
             authorized
                 .unset_entry(key)
-                .map(|artifact| artifact.as_str().to_owned())
+                .map(|(artifact, _)| artifact.as_str().to_owned())
         },
         confirm_recipient_set,
     )
@@ -200,6 +202,7 @@ where
     with_exclusive_locked_directory(secrets_dir.as_ref(), |locked_secrets_dir| {
         let encrypted =
             commit_kv_mutation(plan, reviewed, authorized_operation, locked_secrets_dir)?;
+        ensure_readable_output(EncArtifactKind::Kv, &encrypted)?;
         plan.review
             .save_replacement_at(&plan.capabilities, locked_secrets_dir, &encrypted)
     })

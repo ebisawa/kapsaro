@@ -7,8 +7,8 @@ mod core;
 
 pub use core::{
     AuthorizedRewrapInput, RewrapAcceptance, RewrapDirectories, RewrapNonMemberReview,
-    RewrapOptions, RewrapOutcome, RewrapPromotionOutcome, RewrapPromotionReview, RewrapReview,
-    RewrapSession, RewrapSessionDecision, RewrapTarget, RewrapTargetListing,
+    RewrapOptions, RewrapPromotionOutcome, RewrapPromotionReview, RewrapReview, RewrapSession,
+    RewrapSessionDecision, RewrapTarget, RewrapTargetListing,
 };
 
 mod plan;

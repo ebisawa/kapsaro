@@ -9,6 +9,7 @@
 use crate::crypto::build_crypto_operation_error;
 use crate::crypto::rng::{generate_secret_array, hpke_sender_setup_rng, BufferedCryptoRng};
 use crate::crypto::types::data::{Aad, Ciphertext, Enc, Info, Plaintext};
+use crate::model::wire::jwk;
 use crate::Result;
 use hpke::{
     aead::ChaCha20Poly1305,
@@ -16,6 +17,7 @@ use hpke::{
     kem::{X25519HkdfSha256, XWing as XWingKem},
     Deserializable, Kem as KemTrait, OpModeR, OpModeS, Serializable,
 };
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// X25519 secret key with Zeroizing memory protection
@@ -27,6 +29,7 @@ impl X25519SecretKey {
         &self.0
     }
 
+    #[cfg(test)]
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
     }
@@ -71,6 +74,16 @@ const XWING_ENCAP_RNG_SIZE: usize = 64;
 pub enum KemKeyKind {
     XWing,
     X25519,
+}
+
+impl KemKeyKind {
+    /// The suite name shown to users and used in key documents.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::XWing => jwk::ALGORITHM_MLKEM768_X25519,
+            Self::X25519 => jwk::CURVE_X25519,
+        }
+    }
 }
 
 /// X-Wing secret key (32-byte seed) with Zeroizing memory protection
@@ -154,6 +167,11 @@ impl KemPublicKey {
             Self::X25519(_) => KemKeyKind::X25519,
             Self::XWing(_) => KemKeyKind::XWing,
         }
+    }
+
+    /// Whether both keys are the same key: same suite and equal bytes, compared in constant time.
+    pub fn ct_matches(&self, other: &Self) -> bool {
+        self.kind() == other.kind() && bool::from(self.as_slice().ct_eq(other.as_slice()))
     }
 }
 
@@ -353,3 +371,7 @@ mod crypto_kem_rfc9180_kat_test;
 #[cfg(test)]
 #[path = "../../tests/unit/internal/crypto_kem_xwing_kat_test.rs"]
 mod crypto_kem_xwing_kat_test;
+
+#[cfg(test)]
+#[path = "../../tests/unit/internal/crypto_kem_identity_test.rs"]
+mod crypto_kem_identity_test;

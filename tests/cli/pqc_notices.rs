@@ -5,78 +5,20 @@
 //! Walks a workspace from X-Wing only, through an X25519 member, to a full migration.
 
 use crate::cli::common::{
-    assert_member_set_review_success, cmd, kapsaro_std_cmd, set_value_with_member_set_review,
-    setup_workspace, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
-};
-use crate::cli::user_safe_operations::{
-    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member, rewrap_std_command,
+    add_bob_to_incoming, approve_rewrap_with_new_member, assert_member_set_review_success, cmd,
+    encrypt_file_with_member_set_review, kapsaro_std_cmd, run_command_with_pty_script,
+    setup_workspace_with_x25519_member, Fixture, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
 };
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
-use tempfile::TempDir;
+use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
 const HISTORY_EXPOSURE_SENTENCE: &str =
     "Adding X25519 recipients keeps the current content key, so earlier versions of";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
-const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.";
-
-struct Fixture {
-    workspace: TempDir,
-    home: TempDir,
-    _ssh: TempDir,
-    ssh_priv: PathBuf,
-}
-
-impl Fixture {
-    fn secrets_file(&self) -> PathBuf {
-        self.workspace.path().join("secrets").join("default.kvenc")
-    }
-}
-
-fn set_alice_value(fixture: &Fixture, key: &str, value: &str) -> String {
-    let mut command = kapsaro_std_cmd();
-    command
-        .args(["set", key, value, "--workspace"])
-        .arg(fixture.workspace.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv);
-    assert_member_set_review_success(&mut command)
-}
-
-/// A workspace whose kv file was written by an X-Wing member, then joined by an
-/// X25519 member. Returns the output of the rewrap that added the new member.
-fn setup_workspace_with_x25519_member() -> (Fixture, String) {
-    let (workspace, home, ssh, ssh_priv) = setup_workspace();
-    set_value_with_member_set_review(
-        workspace.path(),
-        home.path(),
-        &ssh_priv,
-        "SERVICE_TOKEN",
-        "token",
-        Some(TEST_MEMBER_HANDLE),
-        None,
-    );
-    let bob_public_key = home.path().join("bob-public.json");
-    add_bob_to_incoming(&workspace, &home, &ssh_priv, &bob_public_key, &["--no-pqc"]);
-    let rewrap_output = approve_rewrap_with_new_member(&workspace, &home, &ssh_priv);
-    approve_member_key(
-        &workspace,
-        &home,
-        &ssh_priv,
-        BOB_MEMBER_HANDLE,
-        TEST_MEMBER_HANDLE,
-    );
-    let fixture = Fixture {
-        workspace,
-        home,
-        _ssh: ssh,
-        ssh_priv,
-    };
-    (fixture, rewrap_output)
-}
+const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key --target ";
+const ROTATION_NOTE_END: &str = "default.kvenc' to replace it.";
 
 fn rotate_bob_to_xwing(fixture: &Fixture) {
     cmd()
@@ -95,13 +37,8 @@ fn rotate_bob_to_xwing(fixture: &Fixture) {
 }
 
 fn rewrap_with_promotion(fixture: &Fixture, extra_args: &[&str]) -> String {
-    let mut command = rewrap_std_command(
-        fixture.workspace.path(),
-        fixture.home.path(),
-        &fixture.ssh_priv,
-    );
-    command.args(extra_args);
-    let result = crate::cli::common::run_command_with_pty_script(
+    let mut command = fixture.rewrap_command(extra_args);
+    let result = run_command_with_pty_script(
         &mut command,
         &[
             ("Accept?", b"y"),
@@ -116,13 +53,11 @@ fn rewrap_with_promotion(fixture: &Fixture, extra_args: &[&str]) -> String {
 }
 
 fn rewrap_reviewed(fixture: &Fixture, extra_args: &[&str]) -> String {
-    let mut command = rewrap_std_command(
-        fixture.workspace.path(),
-        fixture.home.path(),
-        &fixture.ssh_priv,
-    );
-    command.args(extra_args);
-    assert_member_set_review_success(&mut command)
+    assert_member_set_review_success(&mut fixture.rewrap_command(extra_args))
+}
+
+fn rewrap_output(fixture: &Fixture, extra_args: &[&str]) -> Output {
+    fixture.rewrap_command(extra_args).output().unwrap()
 }
 
 #[test]
@@ -156,7 +91,7 @@ fn test_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
 fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
 
-    let set_output = set_alice_value(&fixture, "OTHER_TOKEN", "other");
+    let set_output = fixture.set_value("OTHER_TOKEN", "other");
     assert!(set_output.contains(MIXED_WARNING_TAIL), "{set_output}");
     assert!(
         !set_output.contains(HISTORY_EXPOSURE_SENTENCE),
@@ -166,7 +101,7 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
     let plain = fixture.home.path().join("mixed.env");
     let encrypted = fixture.home.path().join("mixed.env.encrypted");
     fs::write(&plain, b"A=1\n").unwrap();
-    let encrypt_output = crate::cli::common::encrypt_file_with_member_set_review(
+    let encrypt_output = encrypt_file_with_member_set_review(
         fixture.workspace.path(),
         fixture.home.path(),
         &fixture.ssh_priv,
@@ -200,7 +135,13 @@ fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_on
         "{migration_output}"
     );
     assert!(
-        migration_output.contains(ROTATION_NOTE_TAIL),
+        migration_output.contains(ROTATION_NOTE_TAIL)
+            && migration_output.contains(ROTATION_NOTE_END),
+        "{migration_output}"
+    );
+    assert_eq!(
+        migration_output.matches(ROTATION_NOTE_HEAD).count(),
+        1,
         "{migration_output}"
     );
     assert!(
@@ -219,30 +160,17 @@ fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_on
 fn test_quiet_rewrap_keeps_warnings_and_json_rewrap_keeps_stdout_clean_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
 
-    let quiet = rewrap_command(&fixture, &["--quiet"]).output().unwrap();
+    let quiet = rewrap_output(&fixture, &["--quiet"]);
     let quiet_stderr = String::from_utf8_lossy(&quiet.stderr);
     assert!(quiet.status.success(), "{quiet_stderr}");
     assert!(quiet_stderr.contains(MIXED_WARNING_TAIL), "{quiet_stderr}");
 
-    let json = rewrap_command(&fixture, &["--json"]).output().unwrap();
+    let json = rewrap_output(&fixture, &["--json"]);
     let json_stderr = String::from_utf8_lossy(&json.stderr);
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("stdout is one JSON document");
     assert_eq!(parsed["success"], true);
     assert!(json_stderr.contains(MIXED_WARNING_TAIL), "{json_stderr}");
     assert!(!String::from_utf8_lossy(&json.stdout).contains("quantum"));
-}
-
-fn rewrap_command(fixture: &Fixture, extra_args: &[&str]) -> assert_cmd::Command {
-    let mut command = cmd();
-    command
-        .arg("rewrap")
-        .args(extra_args)
-        .args(["--workspace"])
-        .arg(fixture.workspace.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv);
-    command
 }
 
 #[test]
@@ -290,17 +218,8 @@ fn test_inspect_and_doctor_report_the_suite_state_e2e() {
 
 #[test]
 fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
-    let (workspace, home, ssh, ssh_priv) = setup_workspace();
-    set_value_with_member_set_review(
-        workspace.path(),
-        home.path(),
-        &ssh_priv,
-        "SERVICE_TOKEN",
-        "token",
-        Some(TEST_MEMBER_HANDLE),
-        None,
-    );
-    let kv_file = workspace.path().join("secrets").join("default.kvenc");
+    let fixture = Fixture::with_hybrid_kv_file();
+    let kv_file = fixture.secrets_file();
 
     let inspect_json = cmd()
         .args(["inspect", "--json"])
@@ -316,12 +235,6 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
     let inspect_text = cmd().arg("inspect").arg(&kv_file).output().unwrap();
     assert!(String::from_utf8_lossy(&inspect_text.stdout).contains("Post-quantum: yes"));
 
-    let fixture = Fixture {
-        workspace,
-        home,
-        _ssh: ssh,
-        ssh_priv,
-    };
     let checks = doctor_checks(&fixture);
     for id in ["members.active.kem", "artifact.hpke_suite"] {
         let check = find_check(&checks, id);
@@ -331,13 +244,9 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
 }
 
 fn doctor_checks(fixture: &Fixture) -> Vec<Value> {
-    let output = cmd()
-        .args(["doctor", "--json", "--workspace"])
-        .arg(fixture.workspace.path())
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv)
-        .output()
-        .unwrap();
+    let mut command = kapsaro_std_cmd();
+    command.args(["doctor", "--json"]);
+    let output = fixture.with_context(&mut command).output().unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     value["checks"].as_array().unwrap().clone()
 }
@@ -353,49 +262,32 @@ fn find_check<'a>(checks: &'a [Value], id: &str) -> &'a Value {
 /// and is promoted by a rewrap of the second file only, so the kv file still
 /// holds wraps for the hybrid members alone.
 fn setup_hybrid_kv_file_with_unprocessed_x25519_member() -> Fixture {
-    let (workspace, home, ssh, ssh_priv) = setup_workspace();
-    set_value_with_member_set_review(
-        workspace.path(),
-        home.path(),
-        &ssh_priv,
-        "SERVICE_TOKEN",
-        "token",
-        Some(TEST_MEMBER_HANDLE),
-        None,
-    );
-    let plain = home.path().join("other.env");
-    let other = home.path().join("other.env.encrypted");
+    let fixture = Fixture::with_hybrid_kv_file();
+    let plain = fixture.home.path().join("other.env");
+    let other = fixture.home.path().join("other.env.encrypted");
     fs::write(&plain, b"A=1\n").unwrap();
-    crate::cli::common::encrypt_file_with_member_set_review(
-        workspace.path(),
-        home.path(),
-        &ssh_priv,
+    encrypt_file_with_member_set_review(
+        fixture.workspace.path(),
+        fixture.home.path(),
+        &fixture.ssh_priv,
         &plain,
         &other,
         TEST_MEMBER_HANDLE,
     );
-    let bob_public_key = home.path().join("bob-public.json");
-    add_bob_to_incoming(&workspace, &home, &ssh_priv, &bob_public_key, &["--no-pqc"]);
-    let fixture = Fixture {
-        workspace,
-        home,
-        _ssh: ssh,
-        ssh_priv,
-    };
-    let mut command = rewrap_std_command(
-        fixture.workspace.path(),
-        fixture.home.path(),
+    let bob_public_key = fixture.home.path().join("bob-public.json");
+    add_bob_to_incoming(
+        &fixture.workspace,
+        &fixture.home,
         &fixture.ssh_priv,
+        &bob_public_key,
+        &["--no-pqc"],
     );
-    command.arg("--target").arg(&other);
-    let result = crate::cli::common::run_command_with_pty_script(
-        &mut command,
-        &[
-            ("Accept?", b"y"),
-            ("Trust this member set for this secret? [y/N]", b"y\r"),
-        ],
+    approve_rewrap_with_new_member(
+        &fixture.workspace,
+        &fixture.home,
+        &fixture.ssh_priv,
+        &["--target", other.to_str().unwrap()],
     );
-    assert!(result.status.success(), "rewrap failed:\n{}", result.output);
     fixture
 }
 
@@ -403,7 +295,7 @@ fn setup_hybrid_kv_file_with_unprocessed_x25519_member() -> Fixture {
 fn test_set_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
     let fixture = setup_hybrid_kv_file_with_unprocessed_x25519_member();
 
-    let output = set_alice_value(&fixture, "OTHER_TOKEN", "other");
+    let output = fixture.set_value("OTHER_TOKEN", "other");
 
     assert!(output.contains(MIXED_WARNING_TAIL), "{output}");
     assert!(output.contains(HISTORY_EXPOSURE_SENTENCE), "{output}");
@@ -421,35 +313,25 @@ fn test_set_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e(
     );
 }
 
-fn set_command(fixture: &Fixture, extra_args: &[&str]) -> assert_cmd::Command {
-    let mut command = cmd();
+fn set_command(fixture: &Fixture, extra_args: &[&str]) -> StdCommand {
+    let mut command = kapsaro_std_cmd();
     command
-        .args(["set", "QUIET_TOKEN", "quiet", "--workspace"])
-        .arg(fixture.workspace.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .args(extra_args)
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv);
+        .args(["set", "QUIET_TOKEN", "quiet"])
+        .args(extra_args);
+    fixture.with_context(&mut command);
     command
 }
 
-fn import_command(fixture: &Fixture, extra_args: &[&str]) -> assert_cmd::Command {
+fn import_command(fixture: &Fixture, extra_args: &[&str]) -> StdCommand {
     let dotenv = fixture.home.path().join("import.env");
     fs::write(&dotenv, b"IMPORTED=1\n").unwrap();
-    let mut command = cmd();
-    command
-        .args(["import"])
-        .arg(&dotenv)
-        .args(["--workspace"])
-        .arg(fixture.workspace.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .args(extra_args)
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv);
+    let mut command = kapsaro_std_cmd();
+    command.arg("import").arg(&dotenv).args(extra_args);
+    fixture.with_context(&mut command);
     command
 }
 
-fn encrypt_command(fixture: &Fixture, extra_args: &[&str]) -> std::process::Command {
+fn encrypt_command(fixture: &Fixture, extra_args: &[&str]) -> StdCommand {
     let plain = fixture.home.path().join("quiet.env");
     fs::write(&plain, b"A=1\n").unwrap();
     let mut command = kapsaro_std_cmd();
@@ -458,25 +340,20 @@ fn encrypt_command(fixture: &Fixture, extra_args: &[&str]) -> std::process::Comm
         .arg(&plain)
         .arg("--out")
         .arg(fixture.home.path().join("quiet.env.encrypted"))
-        .args(["--workspace"])
-        .arg(fixture.workspace.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .args(extra_args)
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv);
+        .args(extra_args);
+    fixture.with_context(&mut command);
     command
 }
 
 #[test]
 fn test_quiet_set_and_import_keep_the_mixed_warning_on_stderr_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    set_alice_value(&fixture, "SETTLE_TOKEN", "settle");
+    fixture.set_value("SETTLE_TOKEN", "settle");
 
-    for command in [
+    for mut command in [
         set_command(&fixture, &["--quiet"]),
         import_command(&fixture, &["--quiet"]),
     ] {
-        let mut command = command;
         let output = command.output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
@@ -497,7 +374,7 @@ fn test_quiet_encrypt_keeps_the_mixed_warning_e2e() {
 #[test]
 fn test_json_import_keeps_stdout_a_single_json_document_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    set_alice_value(&fixture, "SETTLE_TOKEN", "settle");
+    fixture.set_value("SETTLE_TOKEN", "settle");
 
     let output = import_command(&fixture, &["--json"]).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);

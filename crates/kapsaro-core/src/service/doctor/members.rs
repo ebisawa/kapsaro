@@ -55,37 +55,41 @@ fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
         "members.active.file",
         DoctorCategory::MembersActive,
     );
-    checks.push(check_active_member_kem(&verified_keys));
+    checks.extend(check_active_member_kem(
+        &verified_keys,
+        documents.names().len(),
+    ));
     checks
 }
 
-/// Report which active members still hold X25519 keys; the answer is information only.
-fn check_active_member_kem(verified_keys: &[PublicKey]) -> DoctorCheck {
-    let suites = match WrapSuiteSet::from_public_keys(verified_keys.iter()) {
-        Ok(suites) => suites,
-        Err(error) => {
-            return DoctorCheck::fail(
-                "members.active.kem",
-                DoctorCategory::MembersActive,
-                DoctorSubject::General("members/active".to_string()),
-                format!("Active member KEM keys are invalid: {error}"),
-            )
-        }
-    };
-    let message = if suites.x25519_recipients().is_empty() {
-        "All active members use hybrid post-quantum (X-Wing) keys".to_string()
-    } else {
+/// Report which verified active members still hold X25519 keys; the answer is information only.
+///
+/// Hybrid is claimed for the whole team only when every member file verified.
+/// The keys were validated while their documents were verified, so the suites
+/// can be read off them; nothing is reported when nothing can be confirmed.
+fn check_active_member_kem(
+    verified_keys: &[PublicKey],
+    member_count: usize,
+) -> Option<DoctorCheck> {
+    let suites = WrapSuiteSet::from_public_keys(verified_keys.iter()).ok()?;
+    let all_verified = verified_keys.len() == member_count;
+    let x25519 = suites.x25519_recipients();
+    let message = if all_verified && suites.is_fully_hybrid() {
+        "All verified active members use hybrid post-quantum (X-Wing) keys".to_string()
+    } else if !x25519.is_empty() {
         format!(
-            "Active members with X25519 keys: {}",
-            suites.x25519_recipients().join(", ")
+            "Verified active members with X25519 keys: {}",
+            x25519.join(", ")
         )
+    } else {
+        return None;
     };
-    DoctorCheck::ok(
+    Some(DoctorCheck::ok(
         "members.active.kem",
         DoctorCategory::MembersActive,
         DoctorSubject::General("members/active".to_string()),
         message,
-    )
+    ))
 }
 
 fn check_missing_active_members(active_dir: &Path) -> DoctorCheck {
@@ -462,3 +466,7 @@ fn check_duplicate_kid(kid: String, previous: &Path, path: &Path) -> DoctorCheck
         "remove or reissue the conflicting member file",
     )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_doctor_members_kem_test.rs"]
+mod service_doctor_members_kem_test;

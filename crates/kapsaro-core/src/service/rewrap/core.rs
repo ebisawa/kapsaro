@@ -8,13 +8,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::feature::envelope::suite::{assess_wrap_suites, SuiteAssessment, WrapSuiteSet};
+use crate::feature::envelope::suite::{assess_wrap_suites, SuiteNotice, WrapSuiteSet};
 use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::model::common::WrapItem;
-use crate::service::artifact::suite_notice::build_suite_warnings;
+use crate::service::artifact::readable_output::ensure_readable_output;
 use crate::service::artifact::verified::{EncArtifactKind, VerifiedEncArtifact};
 use crate::service::artifact::ReviewedTextFile;
 use crate::service::file::output::output_scope;
@@ -84,16 +84,8 @@ pub struct AuthorizedRewrapInput<'a> {
     recipients: RecipientKeys,
     key_ctx: &'a KeyContext,
     options: RewrapOptions,
-    suite: SuiteAssessment,
+    suite: SuiteNotice,
     publish_target: Option<RewrapPublishTarget>,
-}
-
-/// What a published rewrap tells the caller beyond the file it wrote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RewrapOutcome {
-    /// The artifact became fully hybrid under a content key that earlier
-    /// versions still hold under X25519 wraps.
-    pub rotation_advised: bool,
 }
 
 /// Result of a fixed-session rewrap authorization attempt.
@@ -114,7 +106,7 @@ pub struct RewrapReview {
     reviewed: ReviewedTextFile,
     input_state: TrustPolicyEvaluator,
     post_promotion_members: Option<CurrentMemberSnapshot>,
-    suite: SuiteAssessment,
+    suite: SuiteNotice,
 }
 
 /// Fixed workspace and local-state capabilities for pre/post rewrap evaluation.
@@ -219,7 +211,7 @@ struct RewrapReviewInput {
     input_state: TrustPolicyEvaluator,
     input_review: crate::service::trust::ReadTrustReview,
     reviewed: ReviewedTextFile,
-    suite: SuiteAssessment,
+    suite: SuiteNotice,
 }
 
 /// Opaque review state for the exact verified non-member rewrap signer.
@@ -265,7 +257,7 @@ fn assess_rewrap_suites(
     wrap_items: &[WrapItem],
     recipients: &RecipientKeys,
     options: RewrapOptions,
-) -> Result<SuiteAssessment> {
+) -> Result<SuiteNotice> {
     let before = WrapSuiteSet::from_wrap_items(wrap_items)?;
     let after = WrapSuiteSet::from_recipients(recipients.keys())?;
     let master_key =
@@ -295,7 +287,7 @@ impl<'a> AuthorizedRewrapInput<'a> {
         recipients: RecipientKeys,
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
-        suite: SuiteAssessment,
+        suite: SuiteNotice,
     ) -> Result<Self> {
         key_ctx.enforce_decryption_key_not_expired(
             artifact.wrap_items(),
@@ -313,14 +305,18 @@ impl<'a> AuthorizedRewrapInput<'a> {
         })
     }
 
-    /// The warnings the rewrite owes the operator before it is published.
-    pub fn suite_warnings(&self, path: &Path) -> Vec<String> {
-        build_suite_warnings(&self.suite, path)
+    /// The suites the rewrite leaves on the artifact, known before it is published.
+    pub fn suite_notice(&self) -> &SuiteNotice {
+        &self.suite
     }
 
     /// Rewrite the exact artifact and recipient set authorized by trust policy.
-    pub fn rewrite(&self) -> Result<String> {
-        rewrap_content(
+    ///
+    /// The text is refused when it exceeds what a reader accepts, so a rewrap
+    /// that grows the document past the limits never produces a file that
+    /// could not be read back.
+    pub fn rewrite(&self) -> Result<(String, SuiteNotice)> {
+        let rewritten = rewrap_content(
             &self.content,
             &RewrapRequest {
                 member_handle: self.key_ctx.member_handle().as_str(),
@@ -329,21 +325,21 @@ impl<'a> AuthorizedRewrapInput<'a> {
                 rotate_key: self.options.rotate_key,
                 clear_disclosure_history: self.options.clear_disclosure_history,
             },
-        )
+        )?;
+        ensure_readable_output(EncArtifactKind::of(&self.content), &rewritten)?;
+        Ok((rewritten, self.suite.clone()))
     }
 
     /// Rewrite and atomically publish through the reviewed filesystem capability.
-    pub fn publish(self) -> Result<RewrapOutcome> {
-        let rewritten = self.rewrite()?;
+    pub fn publish(self) -> Result<SuiteNotice> {
+        let (rewritten, notice) = self.rewrite()?;
         let target = self.publish_target.ok_or_else(|| {
             crate::Error::build_invalid_operation_error(
                 "This rewrap authorization has no publish target".to_string(),
             )
         })?;
         target.publish(&rewritten)?;
-        Ok(RewrapOutcome {
-            rotation_advised: self.suite.rotation_advised,
-        })
+        Ok(notice)
     }
 
     fn with_publish_target(mut self, target: RewrapPublishTarget) -> Self {
@@ -852,7 +848,7 @@ impl<'a> RewrapSession<'a> {
         &self,
         artifact: &A,
         options: RewrapOptions,
-    ) -> Result<SuiteAssessment> {
+    ) -> Result<SuiteNotice> {
         let snapshot = self.ensure_post_promotion_snapshot()?;
         assess_rewrap_suites(artifact.wrap_items(), snapshot.recipients(), options)
     }
@@ -868,7 +864,7 @@ impl<'a> RewrapSession<'a> {
         target: RewrapTarget,
         reviewed: ReviewedTextFile,
         allow_non_member: bool,
-        suite: SuiteAssessment,
+        suite: SuiteNotice,
     ) -> Result<RewrapReviewPlan> {
         let input = self.load_input_evaluator()?;
         let subject = verified.artifact.recipient_set_subject()?;
@@ -926,7 +922,7 @@ impl<'a> RewrapSession<'a> {
         snapshot: RewrapTrustSnapshot,
         acceptance: Option<RewrapAcceptance>,
         publish_target: RewrapPublishTarget,
-        suite: SuiteAssessment,
+        suite: SuiteNotice,
     ) -> Result<RewrapSessionDecision<AuthorizedRewrapInput<'s>>> {
         let retained_acceptance = acceptance.as_ref().map(RewrapAcceptance::duplicate);
         let binding = DecisionBinding {
@@ -1160,9 +1156,9 @@ impl RewrapReview {
         self.first_request_is_signer
     }
 
-    /// The warnings the rewrite owes the operator, known before any review prompt.
-    pub fn suite_warnings(&self, path: &Path) -> Vec<String> {
-        build_suite_warnings(&self.suite, path)
+    /// The suites the rewrite will leave on the artifact, known before any review prompt.
+    pub fn suite_notice(&self) -> &SuiteNotice {
+        &self.suite
     }
 
     /// Return verified non-member review data for display.
@@ -1224,7 +1220,7 @@ impl RewrapReview {
 struct DecisionBinding {
     digest: [u8; 32],
     operation: RewrapOperationBinding,
-    suite: SuiteAssessment,
+    suite: SuiteNotice,
 }
 
 fn into_session_decision<'a>(

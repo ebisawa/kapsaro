@@ -138,7 +138,7 @@ Encrypted files stay in Git history for a long time. Someone could copy them now
 - `key new`, `init`, and `join` create a hybrid key by default. Add `--no-pqc` to create a classic X25519 key instead.
 - Other commands follow the key type each member already has. No configuration value or environment variable switches it.
 - Existing X25519 keys and the files encrypted for them keep working.
-- A file or KV store gets this protection only when every recipient has a hybrid key. Kapsaro warns you when a write produces a file that does not meet this condition.
+- A file or KV store gets this protection only when every recipient has a hybrid key. Kapsaro warns you when a write produces a file whose recipients mix hybrid and X25519 keys. A file whose recipients all use X25519 keys gets no warning, so use `kapsaro inspect` to check its protection.
 - Digital signatures still use Ed25519 and are not changed.
 - Kapsaro versions that predate this feature cannot read hybrid keys or files that contain hybrid wraps. Upgrade every member and CI runner before anyone creates a hybrid key.
 
@@ -777,9 +777,9 @@ Migration is optional. X25519 keys and the files encrypted for them keep working
 
 1. Upgrade Kapsaro for every member and CI runner. Older versions cannot read hybrid keys or files that contain hybrid wraps, so finish this before anyone creates a new key.
 2. Have each member replace their key with the [regular key rotation workflow](#regular-key-rotation). `key new` creates a hybrid key by default. Replace the CI member's key the same way and export a new protected private key for CI.
-3. When `rewrap` replaces the last X25519 key, every wrap in the files becomes hybrid, and `rewrap` prints a note that recommends `rewrap --rotate-key`.
-4. For files that need post-quantum protection, run `kapsaro rewrap --rotate-key` to generate a new content master key. Whether to run it is your decision.
-5. Run `kapsaro doctor` and `kapsaro inspect` to confirm that no member with an X25519 key and no X25519 wrap remains.
+3. When `rewrap` replaces the last X25519 key, every wrap in the files becomes hybrid, and `rewrap` prints a note for each such file that recommends `rewrap --rotate-key --target <file>`.
+4. For files that need post-quantum protection, run the command from the note, `kapsaro rewrap --rotate-key --target <file>`, to generate a new content key for that file. Whether to run it is your decision.
+5. Run `kapsaro doctor`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key and no X25519 wrap remains.
 
 Writes keep working while members are mid-migration. A file then holds both kinds of wraps, and `encrypt`, `set`, `unset`, `import`, and `rewrap` print a warning that names the recipients with X25519 keys:
 
@@ -792,10 +792,10 @@ If you add a recipient with an X25519 key to a file whose wraps are all hybrid, 
 When a `rewrap` leaves a file with no X25519 wrap while keeping its content key, Kapsaro prints this note:
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key --target secrets/app.kvenc' to replace it.
 ```
 
-These messages go to standard error, and `--quiet` does not suppress them.
+These messages go to standard error, and `--quiet` does not suppress them. `rewrap` prints the note right after it saves the file, so a later interruption in the same batch does not lose it.
 
 > [!IMPORTANT]
 > Git history keeps the earlier versions of each file, and their X25519 wraps open the same content key. Migrating does not give past contents post-quantum protection. Rotating the content key protects later versions, not the old ones. Change the value of any secret that you do not want a future quantum computer to reveal at its issuing service after the migration.

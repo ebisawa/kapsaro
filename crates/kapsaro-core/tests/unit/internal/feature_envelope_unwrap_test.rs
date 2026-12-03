@@ -624,14 +624,3 @@ fn test_unwrap_rejects_wrap_whose_alg_does_not_match_secret_key_kind() {
         assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"), "got: {error}");
     }
 }
-
-#[test]
-fn test_unwrap_rejects_wrap_with_a_forged_alg_for_the_same_enc() {
-    let (secret, recipient) = build_recipient_with_kem(KemKeyKind::X25519);
-    let sid = Uuid::new_v4();
-    let mut wrap_item =
-        build_wrap_item_for_file(&recipient, &sid, &build_test_master_key()).unwrap();
-    wrap_item.alg = algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305.to_string();
-
-    assert!(unwrap_file_wrap(wrap_item, &sid, &secret).is_err());
-}

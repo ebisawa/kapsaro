@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests the check that a PrivateKey and its PublicKey carry the same KEM public key.
-//! Covers an agreeing pair, a different suite, and different key bytes.
+//! Covers an agreeing pair and a different KEM key of either suite.
 
 use super::verify_private_kem_matches_public_key;
 use crate::crypto::kem::{generate_keypair, KemKeyKind};
@@ -37,15 +37,13 @@ fn test_matching_kem_public_keys_are_accepted() {
 }
 
 #[test]
-fn test_a_public_key_of_another_kem_suite_is_rejected() {
-    let (plaintext, mut public_key) = build_key_pair();
-    publish_other_kem_key(&mut public_key, KemKeyKind::XWing);
-    assert!(verify_private_kem_matches_public_key(&plaintext, &public_key).is_err());
-}
-
-#[test]
-fn test_a_public_key_with_other_kem_bytes_is_rejected() {
-    let (plaintext, mut public_key) = build_key_pair();
-    publish_other_kem_key(&mut public_key, KemKeyKind::X25519);
-    assert!(verify_private_kem_matches_public_key(&plaintext, &public_key).is_err());
+fn test_a_public_key_with_another_kem_key_is_rejected_for_either_suite() {
+    for kind in [KemKeyKind::XWing, KemKeyKind::X25519] {
+        let (plaintext, mut public_key) = build_key_pair();
+        publish_other_kem_key(&mut public_key, kind);
+        assert!(
+            verify_private_kem_matches_public_key(&plaintext, &public_key).is_err(),
+            "{kind:?}"
+        );
+    }
 }

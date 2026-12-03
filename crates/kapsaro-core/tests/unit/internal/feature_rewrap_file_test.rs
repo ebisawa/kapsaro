@@ -7,7 +7,9 @@ use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::encrypt::file::encrypt_file_document;
 use crate::feature::envelope::suite::MasterKeyContinuity;
+use crate::feature::envelope::unwrap::unwrap_master_key_for_file_with_context;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
+use crate::feature::verify::file::verify_file_document;
 use crate::format::content::{EncContent, FileEncContent};
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
@@ -293,7 +295,17 @@ fn test_rewrap_file_uses_fixed_target_member_snapshot() {
     );
 }
 
-/// The payload ciphertext changes exactly when the rewrap regenerated the master key.
+/// The content key a remaining recipient opens, read off its own wrap.
+fn open_master_key(content: &str, key_ctx: &CryptoContext) -> Vec<u8> {
+    let verified = verify_file_document(&parse_file_document(content)).unwrap();
+    unwrap_master_key_for_file_with_context(&verified, ALICE_MEMBER_HANDLE, key_ctx)
+        .unwrap()
+        .value
+        .as_bytes()
+        .to_vec()
+}
+
+/// The content key a remaining recipient opens changes exactly when the rewrap regenerated it.
 fn assert_plan_master_key_matches_rewrap(
     before: &str,
     after: &str,
@@ -309,9 +321,9 @@ fn assert_plan_master_key_matches_rewrap(
     let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
     assert_eq!(plan.master_key(), expected);
 
-    let payload_changed = parse_file_document(before).protected.payload.encrypted.ct
-        != parse_file_document(after).protected.payload.encrypted.ct;
-    assert_eq!(payload_changed, expected == MasterKeyContinuity::Rotated);
+    let key_ctx = request.key_ctx;
+    let master_key_changed = open_master_key(before, key_ctx) != open_master_key(after, key_ctx);
+    assert_eq!(master_key_changed, expected == MasterKeyContinuity::Rotated);
 }
 
 #[test]

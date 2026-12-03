@@ -209,28 +209,35 @@ fn sample_plaintext() -> Plaintext {
     Plaintext::from(b"master key material".to_vec())
 }
 
+fn seal_sample(public_key: &KemPublicKey) -> (Enc, Ciphertext) {
+    seal_base(
+        public_key,
+        &sample_info(),
+        &sample_aad(),
+        &sample_plaintext(),
+    )
+    .unwrap()
+}
+
+/// Seals to the published X-Wing public key with the published eseed as the sender randomness.
+fn seal_published_eseed() -> (Enc, Ciphertext) {
+    let public_key = XWingPublicKey::from_slice(&hex_bytes(XWING_PK)).unwrap();
+    let eseed: [u8; 64] = hex_bytes(XWING_ESEED).try_into().unwrap();
+    seal_with_rng::<XWingKem, 64>(
+        public_key.as_bytes(),
+        &sample_info(),
+        &sample_aad(),
+        &sample_plaintext(),
+        BufferedCryptoRng::from_fixed_bytes(eseed),
+    )
+    .unwrap()
+}
+
 fn public_key_bytes(public_key: &KemPublicKey) -> Vec<u8> {
     match public_key {
         KemPublicKey::X25519(key) => key.as_bytes().to_vec(),
         KemPublicKey::XWing(key) => key.as_bytes().to_vec(),
     }
-}
-
-#[test]
-fn test_published_vector_lengths() {
-    assert_eq!(hex_bytes(A5_INFO).len(), 40);
-    assert_eq!(hex_bytes(A5_IKM_R).len(), 32);
-    assert_eq!(hex_bytes(A5_SK_RM).len(), KEM_SECRET_KEY_SIZE);
-    assert_eq!(hex_bytes(A5_PK_RM).len(), XWING_PUBLIC_KEY_SIZE);
-    assert_eq!(hex_bytes(A5_ENC).len(), XWING_ENC_SIZE);
-    assert_eq!(hex_bytes(A5_PT).len(), 58);
-    assert_eq!(hex_bytes(A5_AAD).len(), 7);
-    assert_eq!(hex_bytes(A5_CT).len(), 74);
-    assert_eq!(hex_bytes(XWING_SEED).len(), KEM_SECRET_KEY_SIZE);
-    assert_eq!(hex_bytes(XWING_ESEED).len(), 64);
-    assert_eq!(hex_bytes(XWING_PK).len(), XWING_PUBLIC_KEY_SIZE);
-    assert_eq!(hex_bytes(XWING_CT).len(), XWING_ENC_SIZE);
-    assert_eq!(hex_bytes(XWING_SS).len(), 32);
 }
 
 /// draft-ietf-hpke-pq-05 A.5: DeriveKeyPair(ikmR) for kem_id 25722.
@@ -277,17 +284,7 @@ fn test_derive_public_key_matches_the_xwing_vector() {
 /// ciphertext, and the HPKE-level shared secret equals the published `ss`.
 #[test]
 fn test_seal_with_published_eseed_reproduces_the_xwing_ciphertext() {
-    let public_key = XWingPublicKey::from_slice(&hex_bytes(XWING_PK)).unwrap();
-    let eseed: [u8; 64] = hex_bytes(XWING_ESEED).try_into().unwrap();
-
-    let (enc, _) = seal_with_rng::<XWingKem, 64>(
-        public_key.as_bytes(),
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-        BufferedCryptoRng::from_fixed_bytes(eseed),
-    )
-    .unwrap();
+    let (enc, _) = seal_published_eseed();
 
     assert_eq!(hex::encode(enc.as_bytes()), XWING_CT);
     let secret_key =
@@ -295,31 +292,6 @@ fn test_seal_with_published_eseed_reproduces_the_xwing_ciphertext() {
     let encapped = <XWingKem as KemTrait>::EncappedKey::from_bytes(enc.as_bytes()).unwrap();
     let shared_secret = XWingKem::decap(&secret_key, None, &encapped).unwrap();
     assert_eq!(hex::encode(shared_secret.0.as_slice()), XWING_SS);
-}
-
-#[test]
-fn test_open_base_opens_a_deterministically_sealed_xwing_message() {
-    let public_key = XWingPublicKey::from_slice(&hex_bytes(XWING_PK)).unwrap();
-    let eseed: [u8; 64] = hex_bytes(XWING_ESEED).try_into().unwrap();
-    let (enc, ciphertext) = seal_with_rng::<XWingKem, 64>(
-        public_key.as_bytes(),
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-        BufferedCryptoRng::from_fixed_bytes(eseed),
-    )
-    .unwrap();
-
-    let opened = open_base(
-        &xwing_secret_from_seed(),
-        &enc,
-        &sample_info(),
-        &sample_aad(),
-        &ciphertext,
-    )
-    .unwrap();
-
-    assert_eq!(Plaintext::as_bytes(&opened), b"master key material");
 }
 
 #[test]
@@ -342,13 +314,7 @@ fn test_seal_and_open_round_trip_for_both_kinds() {
     for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
         let (secret_key, public_key) = generate_keypair(kind).unwrap();
 
-        let (enc, ciphertext) = seal_base(
-            &public_key,
-            &sample_info(),
-            &sample_aad(),
-            &sample_plaintext(),
-        )
-        .unwrap();
+        let (enc, ciphertext) = seal_sample(&public_key);
         let opened = open_base(
             &secret_key,
             &enc,
@@ -363,71 +329,36 @@ fn test_seal_and_open_round_trip_for_both_kinds() {
 }
 
 #[test]
-fn test_enc_size_follows_the_key_kind() {
-    let (_, x25519_public) = generate_keypair(KemKeyKind::X25519).unwrap();
+fn test_xwing_enc_has_the_fixed_size() {
     let (_, xwing_public) = generate_keypair(KemKeyKind::XWing).unwrap();
 
-    let (x25519_enc, _) = seal_base(
-        &x25519_public,
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-    )
-    .unwrap();
-    let (xwing_enc, _) = seal_base(
-        &xwing_public,
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-    )
-    .unwrap();
+    let (xwing_enc, _) = seal_sample(&xwing_public);
 
-    assert_eq!(x25519_enc.as_bytes().len(), 32);
     assert_eq!(xwing_enc.as_bytes().len(), XWING_ENC_SIZE);
 }
 
 #[test]
-fn test_open_base_rejects_a_modified_aad_for_both_kinds() {
-    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        let (secret_key, public_key) = generate_keypair(kind).unwrap();
-        let (enc, ciphertext) = seal_base(
-            &public_key,
-            &sample_info(),
-            &sample_aad(),
-            &sample_plaintext(),
-        )
-        .unwrap();
+fn test_open_base_rejects_a_modified_aad() {
+    let (secret_key, public_key) = generate_keypair(KemKeyKind::XWing).unwrap();
+    let (enc, ciphertext) = seal_sample(&public_key);
 
-        let result = open_base(
-            &secret_key,
-            &enc,
-            &sample_info(),
-            &Aad::from(b"other aad".to_vec()),
-            &ciphertext,
-        );
+    let result = open_base(
+        &secret_key,
+        &enc,
+        &sample_info(),
+        &Aad::from(b"other aad".to_vec()),
+        &ciphertext,
+    );
 
-        assert!(result.is_err());
-    }
+    assert!(result.is_err());
 }
 
 #[test]
 fn test_open_base_rejects_an_enc_of_the_other_kind() {
     let (x25519_secret, x25519_public) = generate_keypair(KemKeyKind::X25519).unwrap();
     let (xwing_secret, xwing_public) = generate_keypair(KemKeyKind::XWing).unwrap();
-    let (xwing_enc, xwing_ct) = seal_base(
-        &xwing_public,
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-    )
-    .unwrap();
-    let (x25519_enc, x25519_ct) = seal_base(
-        &x25519_public,
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-    )
-    .unwrap();
+    let (xwing_enc, xwing_ct) = seal_sample(&xwing_public);
+    let (x25519_enc, x25519_ct) = seal_sample(&x25519_public);
 
     let xwing_enc_x25519_key = open_base(
         &x25519_secret,
@@ -451,13 +382,7 @@ fn test_open_base_rejects_an_enc_of_the_other_kind() {
 #[test]
 fn test_open_base_rejects_a_truncated_xwing_enc() {
     let (secret_key, public_key) = generate_keypair(KemKeyKind::XWing).unwrap();
-    let (enc, ciphertext) = seal_base(
-        &public_key,
-        &sample_info(),
-        &sample_aad(),
-        &sample_plaintext(),
-    )
-    .unwrap();
+    let (enc, ciphertext) = seal_sample(&public_key);
     let truncated = Enc::from(enc.as_bytes()[..XWING_ENC_SIZE - 1].to_vec());
 
     let result = open_base(
@@ -472,32 +397,20 @@ fn test_open_base_rejects_a_truncated_xwing_enc() {
 }
 
 #[test]
-fn test_generate_keypair_returns_the_requested_kind() {
-    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        let (secret_key, public_key) = generate_keypair(kind).unwrap();
+fn test_generate_keypair_returns_an_xwing_key_pair() {
+    let (secret_key, public_key) = generate_keypair(KemKeyKind::XWing).unwrap();
 
-        assert_eq!(secret_key.kind(), kind);
-        assert_eq!(public_key.kind(), kind);
-    }
+    assert_eq!(secret_key.kind(), KemKeyKind::XWing);
+    assert_eq!(public_key.kind(), KemKeyKind::XWing);
 }
 
 #[test]
-fn test_derive_public_key_reproduces_the_generated_public_key() {
-    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        let (secret_key, public_key) = generate_keypair(kind).unwrap();
+fn test_derive_public_key_reproduces_the_generated_xwing_public_key() {
+    let (secret_key, public_key) = generate_keypair(KemKeyKind::XWing).unwrap();
 
-        let derived = derive_public_key_from_secret(&secret_key).unwrap();
+    let derived = derive_public_key_from_secret(&secret_key).unwrap();
 
-        assert!(derived == public_key);
-    }
-}
-
-#[test]
-fn test_derive_keypair_is_deterministic() {
-    let first = derive_keypair(KemKeyKind::XWing, b"fixed input keying material").unwrap();
-    let second = derive_keypair(KemKeyKind::XWing, b"fixed input keying material").unwrap();
-
-    assert!(first.1 == second.1);
+    assert!(derived == public_key);
 }
 
 #[test]

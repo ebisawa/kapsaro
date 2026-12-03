@@ -72,12 +72,6 @@ fn test_wrap_alg_parses_both_identifiers_and_maps_to_key_kind() {
 }
 
 #[test]
-fn test_wrap_alg_rejects_unknown_identifier() {
-    assert!(WrapAlg::parse("hpke-99-1-3").is_err());
-    assert!(WrapAlg::parse("").is_err());
-}
-
-#[test]
 fn test_xwing_wrap_item_accepts_only_its_fixed_enc_length() {
     for (enc_len, accepted) in [(1493, false), (1494, true), (1495, false), (43, false)] {
         let result = validate_wrap_items(&[xwing_wrap_item(enc_len)], CONTEXT);
@@ -97,10 +91,16 @@ fn test_x25519_wrap_item_rejects_xwing_enc_length() {
 
 #[test]
 fn test_unknown_wrap_algorithm_is_rejected() {
-    let item = WrapItem {
-        alg: "hpke-99-1-3".to_string(),
-        ..wrap_item(RECIPIENT_KID)
-    };
+    for alg in ["hpke-99-1-3", ""] {
+        assert!(WrapAlg::parse(alg).is_err(), "alg {alg:?}");
+        let item = WrapItem {
+            alg: alg.to_string(),
+            ..wrap_item(RECIPIENT_KID)
+        };
 
-    assert!(validate_wrap_items(&[item], CONTEXT).is_err());
+        assert!(
+            validate_wrap_items(&[item], CONTEXT).is_err(),
+            "alg {alg:?}"
+        );
+    }
 }

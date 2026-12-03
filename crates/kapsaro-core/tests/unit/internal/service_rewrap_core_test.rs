@@ -20,7 +20,7 @@ use crate::api::trust::{
     CurrentMemberSnapshot, KnownKeyApprovalEvidence, TrustApproval, TrustCommandSession,
     TrustDecision, TrustPolicyEvaluator,
 };
-use crate::feature::envelope::suite::SuiteAssessment;
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::support::fs::relative::set_pre_publish_hook;
 use crate::test_utils::{setup_member_key_context, setup_test_workspace_from_fixtures};
 
@@ -193,8 +193,8 @@ fn test_rewrap_root_parent_binding_uses_fixed_directory() {
     );
 }
 
-fn quiet_suite_assessment() -> SuiteAssessment {
-    SuiteAssessment {
+fn quiet_suite_assessment() -> SuiteNotice {
+    SuiteNotice {
         mixed: None,
         rotation_advised: false,
     }
@@ -205,6 +205,7 @@ fn test_file_rewrap_requires_and_uses_authorized_capability() {
     let (_temp, workspace, key_ctx, recipients) = setup_self();
     let verified = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
         .unwrap()
+        .0
         .verify(OperationOptions::default())
         .unwrap();
     let evaluator = TrustPolicyEvaluator::new(
@@ -227,7 +228,7 @@ fn test_file_rewrap_requires_and_uses_authorized_capability() {
         panic!("self-only file rewrap must be authorized");
     };
 
-    let rewritten = authorized.rewrite().unwrap();
+    let rewritten = authorized.rewrite().unwrap().0;
     FileEncArtifact::parse(rewritten)
         .unwrap()
         .verify(OperationOptions::default())
@@ -246,6 +247,7 @@ fn test_kv_rewrap_requires_and_uses_authorized_capability() {
         &key_ctx,
     )
     .unwrap()
+    .0
     .verify(OperationOptions::default())
     .unwrap();
     let evaluator = TrustPolicyEvaluator::new(
@@ -268,7 +270,7 @@ fn test_kv_rewrap_requires_and_uses_authorized_capability() {
         panic!("self-only KV rewrap must be authorized");
     };
 
-    let rewritten = authorized.rewrite().unwrap();
+    let rewritten = authorized.rewrite().unwrap().0;
     KvEncArtifact::parse(rewritten)
         .unwrap()
         .verify(OperationOptions::default())
@@ -305,7 +307,9 @@ fn save_both_artifacts(
     key_ctx: &KeyContext,
     recipients: &RecipientKeys,
 ) -> std::path::PathBuf {
-    let file = FileEncArtifact::encrypt_bytes(b"secret", recipients, key_ctx).unwrap();
+    let file = FileEncArtifact::encrypt_bytes(b"secret", recipients, key_ctx)
+        .unwrap()
+        .0;
     let kv = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "SECRET",
@@ -314,7 +318,8 @@ fn save_both_artifacts(
         recipients,
         key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let secrets = workspace.join("secrets");
     file.save(secrets.join("secret.json")).unwrap();
     kv.save(secrets.join("secret.env.kvenc")).unwrap();
@@ -350,11 +355,11 @@ fn assert_rewrap_formats(
         panic!("self-only KV rewrap must be authorized");
     };
 
-    FileEncArtifact::parse(file.rewrite().unwrap())
+    FileEncArtifact::parse(file.rewrite().unwrap().0)
         .unwrap()
         .verify(OperationOptions::default())
         .unwrap();
-    KvEncArtifact::parse(kv.rewrite().unwrap())
+    KvEncArtifact::parse(kv.rewrite().unwrap().0)
         .unwrap()
         .verify(OperationOptions::default())
         .unwrap();
@@ -394,7 +399,9 @@ fn test_rewrap_session_reuses_post_promotion_recipients_across_targets() {
         .unwrap()
         .load_recipient_keys([member(ALICE)])
         .unwrap();
-    let file = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx).unwrap();
+    let file = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
+        .unwrap()
+        .0;
     let kv = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "SECRET",
@@ -403,7 +410,8 @@ fn test_rewrap_session_reuses_post_promotion_recipients_across_targets() {
         &recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let secrets = workspace.join("secrets");
     file.save(secrets.join("secret.json")).unwrap();
     kv.save(secrets.join("secret.env.kvenc")).unwrap();
@@ -437,13 +445,13 @@ fn test_rewrap_session_reuses_post_promotion_recipients_across_targets() {
         panic!("the second target must reuse the fixed self-only recipient set");
     };
 
-    let file_subject = FileEncArtifact::parse(file_authorized.rewrite().unwrap())
+    let file_subject = FileEncArtifact::parse(file_authorized.rewrite().unwrap().0)
         .unwrap()
         .verify(OperationOptions::default())
         .unwrap()
         .recipient_set_subject()
         .unwrap();
-    let kv_subject = KvEncArtifact::parse(kv_authorized.rewrite().unwrap())
+    let kv_subject = KvEncArtifact::parse(kv_authorized.rewrite().unwrap().0)
         .unwrap()
         .verify(OperationOptions::default())
         .unwrap()
@@ -622,7 +630,9 @@ fn rewrap_review_rejects_changed_post_promotion_members() {
         .unwrap()
         .load_recipient_keys([member(ALICE)])
         .unwrap();
-    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx).unwrap();
+    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
+        .unwrap()
+        .0;
     let target_path = workspace.join("secrets/secret.json");
     artifact.save(&target_path).unwrap();
     let session = RewrapSession::open(
@@ -666,7 +676,9 @@ fn test_rewrap_review_member_change_during_approval_error() {
         .unwrap()
         .load_recipient_keys([member(ALICE)])
         .unwrap();
-    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx).unwrap();
+    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
+        .unwrap()
+        .0;
     let target_path = workspace.join("secrets/secret.json");
     artifact.save(&target_path).unwrap();
     let session = RewrapSession::open(
@@ -722,7 +734,9 @@ fn test_resume_rewrap_kv_content_changed_error() {
             SecretString::new("value".to_string()),
         )]
     };
-    let artifact = KvEncArtifact::encrypt_entries(entries(), &recipients, &key_ctx).unwrap();
+    let artifact = KvEncArtifact::encrypt_entries(entries(), &recipients, &key_ctx)
+        .unwrap()
+        .0;
     let target_path = workspace.join("secrets/secret.env.kvenc");
     artifact.save(&target_path).unwrap();
     let session = RewrapSession::open(
@@ -741,7 +755,9 @@ fn test_resume_rewrap_kv_content_changed_error() {
     else {
         panic!("the new Bob recipient key must require review");
     };
-    let replacement = KvEncArtifact::encrypt_entries(entries(), &recipients, &key_ctx).unwrap();
+    let replacement = KvEncArtifact::encrypt_entries(entries(), &recipients, &key_ctx)
+        .unwrap()
+        .0;
     replacement.save(&target_path).unwrap();
 
     let error = match session.resume_rewrap(review, RewrapOptions::new(), None) {
@@ -768,7 +784,9 @@ fn reviewed_approval_advances_only_the_opaque_rewrap_review() {
         .unwrap()
         .load_recipient_keys([member(ALICE)])
         .unwrap();
-    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx).unwrap();
+    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
+        .unwrap()
+        .0;
     artifact
         .save(workspace.join("secrets/secret.json"))
         .unwrap();
@@ -810,7 +828,9 @@ fn non_member_rewrap_exposes_recipient_reviews_only_after_signer_acceptance() {
         .load_recipient_keys([member(ALICE), member(CAROL)])
         .unwrap();
     let signer_ctx = KeyContext::from_inner(setup_member_key_context(&temp, BOB, None));
-    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &signer_ctx).unwrap();
+    let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &signer_ctx)
+        .unwrap()
+        .0;
     artifact
         .save(workspace.join("secrets/non-member.json"))
         .unwrap();
@@ -899,6 +919,7 @@ fn explicit_file_rewrap_rejects_parent_directory_swap_before_publish() {
     assert_explicit_publish_rejects_parent_swap("secret.json", |recipients, key_ctx| {
         FileEncArtifact::encrypt_bytes(b"secret", recipients, key_ctx)
             .unwrap()
+            .0
             .as_str()
             .to_string()
     });
@@ -917,6 +938,7 @@ fn explicit_kv_rewrap_rejects_parent_directory_swap_before_publish() {
             key_ctx,
         )
         .unwrap()
+        .0
         .as_str()
         .to_string()
     });
@@ -928,6 +950,7 @@ fn test_explicit_rewrap_parent_component_swap_before_publish_error() {
     let (_temp, workspace, key_ctx, recipients) = setup_self();
     let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
         .unwrap()
+        .0
         .as_str()
         .to_string();
     let session = RewrapSession::open(
@@ -976,6 +999,7 @@ fn test_rewrap_rejects_recipients_from_stale_post_promotion_snapshot() {
     let (temp, _workspace, key_ctx, recipients) = setup_self();
     let verified = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx)
         .unwrap()
+        .0
         .verify(OperationOptions::default())
         .unwrap();
     let (_changed_temp, changed_workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
@@ -1031,6 +1055,7 @@ fn encrypt_then_replace_keys_with_x_wing(
         .unwrap();
     let wrap_items = FileEncArtifact::encrypt_bytes(b"secret", &before_recipients, &key_ctx)
         .unwrap()
+        .0
         .verify(OperationOptions::default())
         .unwrap()
         .wrap_items()
@@ -1046,6 +1071,38 @@ fn encrypt_then_replace_keys_with_x_wing(
         .load_recipient_keys([member(ALICE), member(BOB)])
         .unwrap();
     (wrap_items, before_recipients, after_recipients)
+}
+
+#[test]
+fn test_encrypt_operations_return_the_suites_they_leave_recipients_on() {
+    use crate::test_utils::update_active_private_key_expires_at;
+
+    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
+    update_active_private_key_expires_at(
+        temp.path(),
+        BOB,
+        &crate::test_utils::build_expiring_soon_timestamp(365),
+    );
+    let recipients = store
+        .load_recipient_keys([member(ALICE), member(BOB)])
+        .unwrap();
+
+    let (_, file_notice) =
+        FileEncArtifact::encrypt_bytes(b"secret", &recipients, &key_ctx).unwrap();
+    let entries = vec![KvInputEntry::new(
+        "SECRET",
+        SecretString::new("value".to_string()),
+    )];
+    let (_, kv_notice) = KvEncArtifact::encrypt_entries(entries, &recipients, &key_ctx).unwrap();
+
+    for notice in [file_notice, kv_notice] {
+        let mixed = notice.mixed.unwrap();
+        assert_eq!(mixed.x25519_recipients, vec![ALICE.to_string()]);
+        assert!(!mixed.history_exposure);
+        assert!(!notice.rotation_advised);
+    }
 }
 
 #[test]

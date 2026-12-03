@@ -130,20 +130,13 @@ pub(crate) fn print_generated_key_summary(
         LineTarget::Stderr,
     );
     layout::print_lines(
-        format_summary_field_lines("KEM", format_kem_suite_name(kem_kind)),
+        format_summary_field_lines("KEM", kem_kind.wire_name()),
         LineTarget::Stderr,
     );
     layout::print_lines(
         format_summary_field_lines("Expires", expires_at),
         LineTarget::Stderr,
     );
-}
-
-fn format_kem_suite_name(kem_kind: KemKeyKind) -> &'static str {
-    match kem_kind {
-        KemKeyKind::XWing => "MLKEM768-X25519",
-        KemKeyKind::X25519 => "X25519",
-    }
 }
 
 pub(crate) fn print_key_generation_binding_info(

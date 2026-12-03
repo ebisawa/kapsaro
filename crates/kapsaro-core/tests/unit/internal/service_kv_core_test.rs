@@ -97,7 +97,8 @@ fn test_authorized_kv_set_mutation_binds_operation() {
         &recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let members = CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap();
     let evaluator = TrustPolicyEvaluator::new(members, None);
@@ -114,12 +115,14 @@ fn test_authorized_kv_set_mutation_binds_operation() {
         panic!("self-only KV mutation must be trusted");
     };
 
-    authorized
+    let (_, notice) = authorized
         .set_entries(vec![KvInputEntry::new(
             "KEY2",
             SecretString::new("value2".to_string()),
         )])
         .unwrap();
+    assert_eq!(notice.mixed, None);
+    assert!(!notice.rotation_advised);
     let error = authorized
         .unset_entry("KEY1")
         .expect_err("set authorization must not authorize unset");
@@ -156,7 +159,8 @@ fn test_evaluate_kv_mutation_requires_output_recipient_reviews() {
         &input_recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(
         CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap(),
@@ -266,7 +270,8 @@ fn test_evaluate_kv_mutation_accepts_approved_output_recipient_set_and_persists_
         &input_recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let members = CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap();
     let TrustDecision::ReviewRequired(requests) = TrustPolicyEvaluator::new(members.clone(), None)
@@ -349,7 +354,8 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         &input_recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let members = CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap();
     let TrustDecision::ReviewRequired(initial_requests) =
@@ -452,7 +458,8 @@ fn test_evaluate_kv_mutation_rejects_store_owner_before_recipient_lookup() {
         &recipients,
         &alice_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let trust_store = LocalTrustStore::open(temp_dir.path(), member_handle(BOB_MEMBER_HANDLE))
         .expect("open trust store");
@@ -520,7 +527,8 @@ fn test_evaluate_kv_mutation_output_recipient_subset_error() {
         &recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(
         CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap(),

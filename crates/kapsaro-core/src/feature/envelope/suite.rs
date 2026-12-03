@@ -97,9 +97,13 @@ pub struct MixedSuiteWarning {
     pub history_exposure: bool,
 }
 
-/// What a write has to tell the operator about the suites of its output.
+/// What a write tells its caller about the suites of its output.
+///
+/// Every operation that writes an artifact returns one, so a caller can word
+/// the warnings itself or show the ones the library words
+/// (`warnings` and `rotation_note`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SuiteAssessment {
+pub struct SuiteNotice {
     pub mixed: Option<MixedSuiteWarning>,
     /// The artifact became fully hybrid but earlier versions still hold the master key under X25519.
     pub rotation_advised: bool,
@@ -110,7 +114,7 @@ pub(crate) fn assess_wrap_suites(
     before: Option<&WrapSuiteSet>,
     after: &WrapSuiteSet,
     master_key: MasterKeyContinuity,
-) -> SuiteAssessment {
+) -> SuiteNotice {
     let kept = master_key == MasterKeyContinuity::Kept;
     let before_hybrid = before.is_some_and(WrapSuiteSet::is_fully_hybrid);
     let before_had_x25519 = before.is_some_and(WrapSuiteSet::has_x25519);
@@ -118,7 +122,7 @@ pub(crate) fn assess_wrap_suites(
         x25519_recipients: after.x25519_recipients(),
         history_exposure: kept && before_hybrid && after.has_x25519(),
     });
-    SuiteAssessment {
+    SuiteNotice {
         mixed,
         rotation_advised: kept && before_had_x25519 && after.is_fully_hybrid(),
     }

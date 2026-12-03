@@ -45,6 +45,7 @@ pub fn assert_stdin_member_set_review_success(
 }
 
 /// Runs `kapsaro set <key> <value>` with optional member handle and name, handling the review prompt.
+/// Returns the command output.
 #[cfg(unix)]
 pub fn set_value_with_member_set_review(
     workspace: &Path,
@@ -54,7 +55,7 @@ pub fn set_value_with_member_set_review(
     value: &str,
     member_handle: Option<&str>,
     name: Option<&str>,
-) {
+) -> String {
     let mut command = kapsaro_std_cmd();
     command
         .arg("set")
@@ -70,7 +71,7 @@ pub fn set_value_with_member_set_review(
     if let Some(name) = name {
         command.arg("--name").arg(name);
     }
-    assert_member_set_review_success(&mut command);
+    assert_member_set_review_success(&mut command)
 }
 
 /// Runs `kapsaro set <key> --stdin` with optional member handle and name, handling the review prompt.

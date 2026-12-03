@@ -7,7 +7,6 @@ use crate::cli::common::output::rewrap::{RewrapBatchView, RewrapFailureView, Rew
 fn processed(path: &str) -> RewrapProcessedView {
     RewrapProcessedView {
         path: path.to_string(),
-        rotation_advised: false,
     }
 }
 

@@ -11,7 +11,6 @@ use crate::model::private_key::{PrivateKey, PrivateKeyPlaintext};
 use crate::model::public_key::PublicKey;
 use crate::support::kid::format_kid_display_lossy;
 use crate::{Error, Result};
-use subtle::ConstantTimeEq;
 
 /// Verify that a PrivateKey document matches its corresponding PublicKey document.
 ///
@@ -60,9 +59,7 @@ pub(crate) fn verify_private_kem_matches_public_key(
 ) -> Result<()> {
     let (_, stored) = decode_kem_private_key(&plaintext.keys.kem)?;
     let published = decode_kem_public_key(&public_key.protected.keys.kem)?;
-    let same_key = stored.kind() == published.kind()
-        && bool::from(stored.as_slice().ct_eq(published.as_slice()));
-    if same_key {
+    if stored.ct_matches(&published) {
         return Ok(());
     }
     Err(Error::build_verification_error(

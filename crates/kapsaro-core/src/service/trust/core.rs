@@ -52,7 +52,7 @@ use crate::support::time::generate_current_timestamp;
 use crate::support::warning::LocalStateWarningCapture;
 use crate::{Error, ErrorKind, Result};
 
-use crate::feature::envelope::suite::SuiteAssessment;
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::service::artifact::verified::{
     EncArtifactKind, ReadableEncArtifact, VerifiedEncArtifact,
 };
@@ -937,7 +937,7 @@ impl TrustPolicyEvaluator {
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
         acceptance: Option<RewrapAcceptance>,
-        suite: SuiteAssessment,
+        suite: SuiteNotice,
     ) -> Result<TrustDecision<AuthorizedRewrapInput<'a>>> {
         let input = artifact.recipient_set_subject()?;
         let exceptions = self.rewrap_exceptions(

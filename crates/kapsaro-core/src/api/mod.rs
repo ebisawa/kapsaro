@@ -19,5 +19,6 @@ pub mod registration;
 pub mod rewrap;
 pub mod secret;
 pub mod ssh;
+pub mod suite;
 pub mod trust;
 pub mod workspace;

@@ -12,7 +12,9 @@ use crate::feature::key::portable_export::{
     ExportPasswordPolicy, PortableExportOptions, PortableExportOutput,
 };
 use crate::feature::key::protection::encryption::decrypt_private_key;
-use crate::feature::verify::private_key::verify_private_key_matches_public_key;
+use crate::feature::verify::private_key::{
+    verify_private_kem_matches_public_key, verify_private_key_matches_public_key,
+};
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,
 };
@@ -564,6 +566,7 @@ fn load_private_key_export_material(
 
     let plaintext = decrypt_private_key(&encrypted, backend, ssh_pubkey)?;
     verify_private_key_material(&plaintext)?;
+    verify_private_kem_matches_public_key(&plaintext, verified_public_key.document())?;
 
     Ok(PrivateKeyExportMaterial {
         plaintext,

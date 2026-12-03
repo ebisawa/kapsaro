@@ -4,15 +4,16 @@
 //! Release-candidate E2E coverage for user-safe operational flows.
 
 use crate::cli::common::{
+    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member,
     assert_member_set_review_success, cmd, copy_dir_all, encrypt_file_with_member_set_review,
-    import_file_with_member_set_review, kapsaro_std_cmd, run_command_with_pty,
-    run_command_with_pty_script, set_value_with_member_set_review, setup_secret_home,
-    setup_workspace, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    import_file_with_member_set_review, kapsaro_std_cmd, rewrap_std_command,
+    set_value_with_member_set_review, setup_secret_home, setup_workspace,
+    setup_workspace_with_x25519_member, Fixture, BOB_MEMBER_HANDLE, SERVICE_TOKEN_VALUE,
+    TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
-use std::process::Command as StdCommand;
 use tempfile::TempDir;
 
 const CI_KEY_PASSWORD: &str = "ci-e2e-password-2026";
@@ -113,7 +114,7 @@ fn test_user_safe_member_add_offboarding_and_secret_rotation_e2e() {
 
     let bob_public_key = home_dir.path().join("bob-public.json");
     add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
-    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv);
+    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv, &[]);
     approve_member_key(
         &workspace_dir,
         &home_dir,
@@ -193,46 +194,26 @@ fn test_user_safe_member_add_offboarding_and_secret_rotation_e2e() {
 #[cfg(unix)]
 #[test]
 fn test_mixed_kem_suite_workspace_serves_both_members_e2e() {
-    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_workspace();
-    set_value_with_member_set_review(
-        workspace_dir.path(),
-        home_dir.path(),
-        &ssh_priv,
-        "SERVICE_TOKEN",
-        "mixed-suite-token",
-        Some(TEST_MEMBER_HANDLE),
-        None,
-    );
-
-    let bob_public_key = home_dir.path().join("bob-public.json");
-    add_bob_to_incoming(
-        &workspace_dir,
-        &home_dir,
-        &ssh_priv,
-        &bob_public_key,
-        &["--no-pqc"],
-    );
-    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv);
-    approve_member_key(
-        &workspace_dir,
-        &home_dir,
-        &ssh_priv,
-        BOB_MEMBER_HANDLE,
-        TEST_MEMBER_HANDLE,
-    );
+    let (fixture, _) = setup_workspace_with_x25519_member();
+    let Fixture {
+        workspace,
+        home,
+        ssh_priv,
+        ..
+    } = &fixture;
 
     for member in [TEST_MEMBER_HANDLE, BOB_MEMBER_HANDLE] {
         assert_get_as_member_contains(
-            &workspace_dir,
-            &home_dir,
-            &ssh_priv,
+            workspace,
+            home,
+            ssh_priv,
             member,
             "SERVICE_TOKEN",
-            "mixed-suite-token",
+            SERVICE_TOKEN_VALUE,
         );
     }
-    assert_inspect_shows_both_wrap_suites(&workspace_dir.path().join("secrets"));
-    assert_file_roundtrip_for_both_members(&workspace_dir, &home_dir, &ssh_priv);
+    assert_inspect_shows_both_wrap_suites_in_file(&fixture.secrets_file());
+    assert_file_roundtrip_for_both_members(workspace, home, ssh_priv);
 }
 
 fn assert_file_roundtrip_for_both_members(
@@ -273,16 +254,6 @@ fn assert_file_roundtrip_for_both_members(
             "MIXED_FILE_TOKEN=file-token\n"
         );
     }
-}
-
-fn assert_inspect_shows_both_wrap_suites(secrets_dir: &Path) {
-    let kv_file = fs::read_dir(secrets_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.is_file())
-        .expect("the workspace holds one kv-enc file");
-
-    assert_inspect_shows_both_wrap_suites_in_file(&kv_file);
 }
 
 fn assert_inspect_shows_both_wrap_suites_in_file(path: &Path) {
@@ -352,99 +323,9 @@ fn test_user_safe_key_rotation_backup_restore_and_trusted_ci_e2e() {
     );
 }
 
-pub(super) fn add_bob_to_incoming(
-    workspace_dir: &TempDir,
-    home_dir: &TempDir,
-    ssh_priv: &Path,
-    bob_public_key: &Path,
-    key_new_args: &[&str],
-) {
-    cmd()
-        .arg("key")
-        .arg("new")
-        .args(key_new_args)
-        .arg("--member-handle")
-        .arg(BOB_MEMBER_HANDLE)
-        .arg("-i")
-        .arg(ssh_priv)
-        .env("KAPSARO_HOME", home_dir.path())
-        .assert()
-        .success();
-
-    cmd()
-        .arg("key")
-        .arg("export")
-        .arg("--member-handle")
-        .arg(BOB_MEMBER_HANDLE)
-        .arg("--out")
-        .arg(bob_public_key)
-        .env("KAPSARO_HOME", home_dir.path())
-        .assert()
-        .success();
-
-    cmd()
-        .arg("member")
-        .arg("add")
-        .arg(bob_public_key)
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .env("KAPSARO_HOME", home_dir.path())
-        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
-        .assert()
-        .success();
-}
-
-pub(super) fn approve_rewrap_with_new_member(
-    workspace_dir: &TempDir,
-    home_dir: &TempDir,
-    ssh_priv: &Path,
-) -> String {
-    let mut command = rewrap_std_command(workspace_dir.path(), home_dir.path(), ssh_priv);
-    let result = run_command_with_pty_script(
-        &mut command,
-        &[
-            ("Accept?", b"y"),
-            ("Trust this member set for this secret? [y/N]", b"y\r"),
-        ],
-    );
-    assert!(
-        result.status.success(),
-        "rewrap should approve new incoming member\n{}",
-        result.output
-    );
-    result.output
-}
-
 fn approve_rewrap_member_set(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &Path) {
     let mut command = rewrap_std_command(workspace_dir.path(), home_dir.path(), ssh_priv);
     assert_member_set_review_success(&mut command);
-}
-
-pub(super) fn approve_member_key(
-    workspace_dir: &TempDir,
-    home_dir: &TempDir,
-    ssh_priv: &Path,
-    owner_handle: &str,
-    subject_handle: &str,
-) {
-    let mut command = kapsaro_std_cmd();
-    command
-        .arg("member")
-        .arg("verify")
-        .arg("--approve")
-        .arg("--member-handle")
-        .arg(owner_handle)
-        .arg(subject_handle)
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .env("KAPSARO_HOME", home_dir.path())
-        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap());
-    let result = run_command_with_pty(&mut command, "Approve this key?", b"y\r");
-    assert!(
-        result.status.success(),
-        "member verify --approve should approve {subject_handle} for {owner_handle}\n{}",
-        result.output
-    );
 }
 
 fn rotate_self_key(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &Path) {
@@ -615,19 +496,6 @@ fn assert_list_contains(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &
         .assert()
         .success()
         .stdout(predicate::str::contains(key));
-}
-
-pub(super) fn rewrap_std_command(workspace: &Path, home: &Path, ssh_priv: &Path) -> StdCommand {
-    let mut command = kapsaro_std_cmd();
-    command
-        .arg("rewrap")
-        .arg("--workspace")
-        .arg(workspace)
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .env("KAPSARO_HOME", home)
-        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap());
-    command
 }
 
 #[cfg(unix)]

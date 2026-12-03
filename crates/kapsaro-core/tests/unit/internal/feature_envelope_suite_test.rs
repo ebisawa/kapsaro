@@ -20,37 +20,12 @@ const X: WrapAlg = WrapAlg::X25519;
 const H: WrapAlg = WrapAlg::XWing;
 
 #[test]
-fn test_all_x25519_recipients_raise_no_mixed_warning() {
-    let after = suites(&[("a", X), ("b", X)]);
-    let assessment = assess_wrap_suites(None, &after, MasterKeyContinuity::Rotated);
-    assert_eq!(assessment.mixed, None);
-    assert!(!assessment.rotation_advised);
-}
-
-#[test]
 fn test_mixed_recipients_name_the_x25519_handles_in_wrap_order() {
     let after = suites(&[("a", H), ("b", X), ("c", H), ("d", X)]);
     let assessment = assess_wrap_suites(None, &after, MasterKeyContinuity::Rotated);
     let mixed = assessment.mixed.unwrap();
     assert_eq!(mixed.x25519_recipients, vec!["b", "d"]);
     assert!(!mixed.history_exposure);
-}
-
-#[test]
-fn test_fully_hybrid_result_raises_no_warning_for_a_new_artifact() {
-    let after = suites(&[("a", H), ("b", H)]);
-    let assessment = assess_wrap_suites(None, &after, MasterKeyContinuity::Rotated);
-    assert_eq!(assessment.mixed, None);
-    assert!(!assessment.rotation_advised);
-}
-
-#[test]
-fn test_new_mk_after_x25519_removal_gives_no_advice() {
-    let before = suites(&[("a", H), ("b", X)]);
-    let after = suites(&[("a", H)]);
-    let assessment = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Rotated);
-    assert_eq!(assessment.mixed, None);
-    assert!(!assessment.rotation_advised);
 }
 
 #[test]
@@ -72,15 +47,6 @@ fn test_kept_mk_with_remaining_x25519_wrap_gives_no_advice() {
 }
 
 #[test]
-fn test_kept_mk_stays_hybrid_gives_no_advice() {
-    let before = suites(&[("a", H)]);
-    let after = suites(&[("a", H), ("b", H)]);
-    let assessment = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Kept);
-    assert_eq!(assessment.mixed, None);
-    assert!(!assessment.rotation_advised);
-}
-
-#[test]
 fn test_x25519_added_to_fully_hybrid_artifact_with_kept_mk_exposes_history() {
     let before = suites(&[("a", H), ("b", H)]);
     let after = suites(&[("a", H), ("b", H), ("c", X)]);
@@ -91,17 +57,60 @@ fn test_x25519_added_to_fully_hybrid_artifact_with_kept_mk_exposes_history() {
 }
 
 #[test]
-fn test_x25519_added_with_rotated_mk_does_not_expose_history() {
-    let before = suites(&[("a", H), ("b", H)]);
-    let after = suites(&[("a", H), ("c", X)]);
-    let assessment = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Rotated);
-    assert!(!assessment.mixed.unwrap().history_exposure);
+fn test_cases_without_a_mixed_state_or_a_remaining_x25519_wrap_give_no_warning_or_advice() {
+    let cases = [
+        (
+            "all x25519 in a new artifact",
+            None,
+            suites(&[("a", X), ("b", X)]),
+            MasterKeyContinuity::Rotated,
+        ),
+        (
+            "fully hybrid in a new artifact",
+            None,
+            suites(&[("a", H), ("b", H)]),
+            MasterKeyContinuity::Rotated,
+        ),
+        (
+            "new mk after x25519 removal",
+            Some(suites(&[("a", H), ("b", X)])),
+            suites(&[("a", H)]),
+            MasterKeyContinuity::Rotated,
+        ),
+        (
+            "kept mk stays hybrid",
+            Some(suites(&[("a", H)])),
+            suites(&[("a", H), ("b", H)]),
+            MasterKeyContinuity::Kept,
+        ),
+    ];
+
+    for (name, before, after, continuity) in cases {
+        let assessment = assess_wrap_suites(before.as_ref(), &after, continuity);
+        assert_eq!(assessment.mixed, None, "{name}");
+        assert!(!assessment.rotation_advised, "{name}");
+    }
 }
 
 #[test]
-fn test_x25519_added_to_mixed_artifact_does_not_expose_history() {
-    let before = suites(&[("a", H), ("b", X)]);
-    let after = suites(&[("a", H), ("b", X), ("c", X)]);
-    let assessment = assess_wrap_suites(Some(&before), &after, MasterKeyContinuity::Kept);
-    assert!(!assessment.mixed.unwrap().history_exposure);
+fn test_x25519_added_without_keeping_a_hybrid_only_mk_does_not_expose_history() {
+    let cases = [
+        (
+            "rotated mk",
+            suites(&[("a", H), ("b", H)]),
+            suites(&[("a", H), ("c", X)]),
+            MasterKeyContinuity::Rotated,
+        ),
+        (
+            "already mixed artifact",
+            suites(&[("a", H), ("b", X)]),
+            suites(&[("a", H), ("b", X), ("c", X)]),
+            MasterKeyContinuity::Kept,
+        ),
+    ];
+
+    for (name, before, after, continuity) in cases {
+        let assessment = assess_wrap_suites(Some(&before), &after, continuity);
+        assert!(!assessment.mixed.unwrap().history_exposure, "{name}");
+    }
 }

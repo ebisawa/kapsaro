@@ -6,6 +6,7 @@
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::envelope::suite::MasterKeyContinuity;
+use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
@@ -740,23 +741,22 @@ fn test_rewrap_kv_clear_disclosure_history_resets_disclosed_flags() {
     );
 }
 
-fn entry_ciphertexts(content: &str) -> Vec<String> {
-    parse_kv_document(content)
-        .unwrap()
-        .lines()
-        .iter()
-        .filter_map(|line| match line {
-            KvEncLine::KV { token, .. } => {
-                let entry: KvEntryValue =
-                    parse_kv_entry_token_with_source(token, "KV entry token").unwrap();
-                Some(entry.ct)
-            }
-            _ => None,
-        })
-        .collect()
+/// The content key a remaining recipient opens, read off its own wrap.
+fn open_master_key(content: &str, key_ctx: &CryptoContext) -> Vec<u8> {
+    let document = parse_kv_document(content).unwrap();
+    unwrap_master_key_for_kv_with_context(
+        &document.head().sid,
+        &document.wrap().wrap,
+        ALICE_MEMBER_HANDLE,
+        key_ctx,
+    )
+    .unwrap()
+    .value
+    .as_bytes()
+    .to_vec()
 }
 
-/// The entry ciphertexts change exactly when the rewrap regenerated the master key.
+/// The content key a remaining recipient opens changes exactly when the rewrap regenerated it.
 fn assert_plan_master_key_matches_rewrap(
     before: &str,
     after: &str,
@@ -772,8 +772,9 @@ fn assert_plan_master_key_matches_rewrap(
     let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
     assert_eq!(plan.master_key(), expected);
 
-    let entries_changed = entry_ciphertexts(before) != entry_ciphertexts(after);
-    assert_eq!(entries_changed, expected == MasterKeyContinuity::Rotated);
+    let key_ctx = request.key_ctx;
+    let master_key_changed = open_master_key(before, key_ctx) != open_master_key(after, key_ctx);
+    assert_eq!(master_key_changed, expected == MasterKeyContinuity::Rotated);
 }
 
 #[test]

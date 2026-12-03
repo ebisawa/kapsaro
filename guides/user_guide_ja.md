@@ -138,7 +138,7 @@ GitHub を使ったオンライン検証では、証明情報内の SSH 公開�
 - `key new`、`init`、`join` は既定でハイブリッドの鍵を作ります。`--no-pqc` を付けると、従来の X25519 の鍵を作ります。
 - ほかのコマンドは、各メンバーがすでに持っている鍵の種類に従います。鍵の種類を切り替える設定値や環境変数はありません。
 - 既存の X25519 の鍵と、その鍵宛てに暗号化したファイルは、そのまま使えます。
-- ファイルや KV ストアがこの保護を得るのは、全受信者がハイブリッドの鍵を持つときだけです。書き込みの結果がこの条件を満たさない場合は、警告が表示されます。
+- ファイルや KV ストアがこの保護を得るのは、全受信者がハイブリッドの鍵を持つときだけです。書き込みの結果、ハイブリッドの鍵と X25519 の鍵を持つ受信者が混在するファイルになると、警告が表示されます。全受信者が X25519 の鍵を持つファイルには警告が出ないため、保護の状態は `kapsaro inspect` で確認してください。
 - 電子署名は引き続き Ed25519 を使い、変更はありません。
 - この機能に対応する前の Kapsaro は、ハイブリッドの鍵とハイブリッドの wrap を含むファイルを読めません。ハイブリッドの鍵を誰かが作る前に、全メンバーと CI の実行環境を更新してください。
 
@@ -778,9 +778,9 @@ git push
 
 1. 全メンバーと CI の実行環境で Kapsaro を更新します。古い版はハイブリッドの鍵と、ハイブリッドの wrap を含むファイルを読めません。誰かが新しい鍵を作る前に済ませてください。
 2. 各メンバーが [定期的な鍵ローテーション手順](#regular-key-rotation) で鍵を交換します。`key new` は既定でハイブリッドの鍵を作ります。CI 用メンバーの鍵も同じ手順で交換し、CI 用の保護付き秘密鍵を書き出し直します。
-3. 最後の X25519 の鍵が `rewrap` で置き換わると、ファイル内の wrap がすべてハイブリッドになり、`rewrap` が `rewrap --rotate-key` を勧める案内を表示します。
-4. 耐量子の保護が必要なファイルは、`kapsaro rewrap --rotate-key` でマスター鍵を作り直します。実行するかどうかは利用者が判断します。
-5. `kapsaro doctor` と `kapsaro inspect` で、X25519 の鍵を持つメンバーと X25519 の wrap が残っていないことを確認します。
+3. 最後の X25519 の鍵が `rewrap` で置き換わると、ファイル内の wrap がすべてハイブリッドになり、`rewrap` が該当するファイルごとに `rewrap --rotate-key --target <file>` を勧める案内を表示します。
+4. 耐量子の保護が必要なファイルは、案内に示されたコマンド `kapsaro rewrap --rotate-key --target <file>` で、そのファイルのコンテンツ鍵を作り直します。実行するかどうかは利用者が判断します。
+5. `kapsaro doctor` と、ファイルごとの `kapsaro inspect <file>` で、X25519 の鍵を持つメンバーと X25519 の wrap が残っていないことを確認します。
 
 移行の途中でも書き込みは止まりません。この間のファイルには両方の wrap が入り、`encrypt`、`set`、`unset`、`import`、`rewrap` は、X25519 の鍵を持つ受信者を示す警告を表示します。
 
@@ -793,10 +793,10 @@ wrap がすべてハイブリッドのファイルに X25519 の鍵を持つ受�
 `rewrap` の結果、コンテンツ鍵を維持したままファイルから X25519 の wrap がなくなると、次の案内が表示されます。
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key --target secrets/app.kvenc' to replace it.
 ```
 
-これらのメッセージは標準エラー出力に書き出され、`--quiet` を指定しても抑制されません。
+これらのメッセージは標準エラー出力に書き出され、`--quiet` を指定しても抑制されません。`rewrap` は案内をファイルの保存直後に表示するため、同じ一括処理が途中で中断しても案内は失われません。
 
 > [!IMPORTANT]
 > Git の履歴には各ファイルの旧版が残り、その X25519 の wrap から同じコンテンツ鍵を取り出せます。移行しても、過去の内容は耐量子の保護を得られません。コンテンツ鍵を更新して保護されるのは以降の版で、旧版は対象になりません。将来の量子計算機で解読されたくないシークレットは、移行後に発行元サービスで値そのものを更新してください。

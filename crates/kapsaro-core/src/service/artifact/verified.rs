@@ -22,6 +22,16 @@ pub(crate) enum EncArtifactKind {
     Kv,
 }
 
+impl EncArtifactKind {
+    /// The kind of an artifact's serialized content.
+    pub(crate) fn of(content: &EncContent) -> Self {
+        match content {
+            EncContent::FileEnc(_) => Self::File,
+            EncContent::KvEnc(_) => Self::Kv,
+        }
+    }
+}
+
 /// Signature-verified artifact whose trust evaluation and key binding are
 /// shared by file-enc and kv-enc callers.
 pub(crate) trait VerifiedEncArtifact: Clone + Sized {

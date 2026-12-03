@@ -330,13 +330,13 @@ Why a hybrid: X-Wing combines ML-KEM-768 and X25519, and the shared secret stays
 
 When an artifact is protected: An artifact resists harvest-now-decrypt-later attacks only when every wrap uses `hpke-25722-1-3`. A single X25519 wrap lets an adversary recover the MK by breaking that wrap, so a mixed artifact has no post-quantum protection. Mixed artifacts are allowed because a workspace passes through that state while members replace their keys. Writes that produce a mixed artifact print a warning that names the X25519 recipients. `inspect` shows whether an artifact is fully hybrid, and `doctor` reports members with X25519 keys and artifacts with X25519 wraps as informational results.
 
-Content key and Git history: Adding a recipient or replacing a key keeps the MK, and only recipient removal and `rewrap --rotate-key` generate a new MK (§5.8). An artifact that becomes fully hybrid with an unchanged MK still has earlier versions in Git history whose X25519 wraps open the same MK. Kapsaro does not regenerate the MK on its own because of suite state. After a write that leaves no X25519 wrap, it prints a note recommending `rewrap --rotate-key`, and the operator decides. `doctor` does not recommend rotation, because telling whether history holds an X25519 wrap of the same MK requires analyzing that history. Secrets whose future quantum decryption would matter should have their values replaced at the issuing service after migration.
+Content key and Git history: Adding a recipient or replacing a key keeps the MK, and only recipient removal and `rewrap --rotate-key` generate a new MK (§5.8). An artifact that becomes fully hybrid with an unchanged MK still has earlier versions in Git history whose X25519 wraps open the same MK. Kapsaro does not regenerate the MK on its own because of suite state. After a `rewrap` that keeps the MK and leaves no X25519 wrap, it prints a note recommending `rewrap --rotate-key --target` for that file, and the operator decides. `doctor` does not recommend rotation, because telling whether history holds an X25519 wrap of the same MK requires analyzing that history. Secrets whose future quantum decryption would matter should have their values replaced at the issuing service after migration.
 
 Downgrade resistance: The wrap items are part of the signed body and are covered by the Ed25519 artifact signature and the key-possession MAC, so rewriting a wrap's `alg` to X25519 fails verification. In addition, `wrap_item.alg` must match the kind of the recipient's KEM key. A mismatch is rejected on read when the recipient's public key can be resolved, and a decryption attempt whose own private key kind does not match `wrap_item.alg` fails without opening the wrap.
 
 Sizes: An X-Wing public key is 1216 bytes (1622 base64url characters, about 1.6 KB). The `enc` field of a wrap is 1120 bytes, and one wrap item is about 1.8 KB in JSON, against 32 bytes of `enc` for X25519. The `:WRAP` token of a kv-enc document may reach 4 MiB so that the limit of 1,000 wrap items stays usable (§9.2).
 
-Key storage: A PrivateKey with an X-Wing KEM key stores only the 32-byte seed. The expanded decapsulation key is derived when needed and zeroized after use, together with the seed.
+Key storage: For an X-Wing KEM key, a PrivateKey stores the 32-byte seed as the private component (`priv`) together with the 1216-byte public key (`pub`). The expanded decapsulation key is not stored; it is derived when needed and zeroized after use, together with the seed.
 
 Out of scope: Ed25519 signatures, the public key self-signature, and SSH attestation are unchanged, and so are the 256-bit symmetric primitives (XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256). See §8.8.7.
 
@@ -539,7 +539,7 @@ Reusing the same SSH key across both roles is cryptographically safe because the
 | Key Identifier | Bit Length | Generation Method | Operational Role | Context-Binding Contribution | Memory Zeroization |
 |----------------|------------|-------------------|------------------|------------------------------|--------------------|
 | SSH Ed25519 Private Key | 256 bits | External (operator-managed) | Attestation; local keystore unwrapping | Indirect; bound via attestation body and PrivateKey AAD | Managed by host OS / agent |
-| X-Wing Private Key (KEM) | 256 bits (32-byte seed) | CSPRNG | HPKE decapsulation (open); only the seed is stored | Defines canonical `kid` (§B) | Mandatory (MUST) |
+| X-Wing Private Key (KEM) | 256 bits (32-byte seed) | CSPRNG | HPKE decapsulation (open); the seed is stored, the expanded key is not | Defines canonical `kid` (§B) | Mandatory (MUST) |
 | X-Wing Public Key (KEM) | 1216 bytes | Expanded from the seed | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
 | X25519 Private Key (KEM) | 256 bits | CSPRNG | HPKE decapsulation (open) | Defines canonical `kid` (§B) | Mandatory (MUST) |
 | X25519 Public Key (KEM) | 256 bits | Scalar multiplication of KEM SK | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
@@ -1256,7 +1256,7 @@ When resolving keys from the local keystore via `private.json`, the implementati
 - `protected`: Authenticated header fields including `subject_handle`, `kid`, `alg.fpr` (SSH protection only), `alg.ikm_salt`, `alg.hkdf_salt`, `created_at`, and `expires_at`. These define decryption parameters and the cryptographic tamper-detection scope.
 - `encrypted`: The ciphertext container holding the actual serialized Kapsaro private key material.
 
-For an X-Wing KEM key, the encrypted section holds only the 32-byte seed (§2.2.5).
+For an X-Wing KEM key, the encrypted section holds the 32-byte seed (`priv`) and the public key (`pub`), not the expanded decapsulation key (§2.2.5).
 
 Here, `alg.fpr` serves strictly as an identifier for the SSH public key corresponding to the private key used for protection; it is never the SSH private key itself.
 
@@ -1635,7 +1635,7 @@ Plaintext compression is intentionally omitted prior to encryption to eliminate 
 
 The hybrid KEM (§2.2.5) protects key delivery against collection of ciphertext for later decryption. It does not change the following:
 
-- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes and the `inspect` display exist so that operators can see this state.
+- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts, and the `inspect` display shows both states, so that operators can see them.
 - Git history: Earlier versions of a fully hybrid artifact can still hold X25519 wraps of the current MK, because adding recipients and replacing keys keep the MK. `rewrap --rotate-key` replaces it, and the operator chooses whether to run it. It cannot protect old versions already copied by an adversary, so secrets that must not fall to a future quantum computer need their values replaced at the issuing service after migration.
 - Signatures: Ed25519 artifact signatures, public key self-signatures, and SSH attestations are not post-quantum. A collected signature gives an adversary nothing to attack later, but once a quantum computer exists, an adversary could forge a public key statement or attestation and have it approved as a recipient. Post-quantum signatures are separate future work.
 - Symmetric primitives: XChaCha20-Poly1305, HKDF-SHA256, and HMAC-SHA256 use 256-bit keys and are not changed.

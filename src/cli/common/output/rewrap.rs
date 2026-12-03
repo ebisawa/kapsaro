@@ -5,7 +5,6 @@
 
 use crate::cli::common::output::json::rewrap::print_rewrap_batch_outcome as print_rewrap_batch_json;
 use crate::cli::common::output::print_json_or_text;
-use crate::cli::common::output::text::format_rotation_note;
 use crate::cli::common::output::text::rewrap::print_rewrap_batch_outcome as print_rewrap_batch_text;
 use crate::cli::common::presentation::format_path_relative_to_cwd;
 use kapsaro_core::{Error, Result};
@@ -13,7 +12,6 @@ use std::path::PathBuf;
 
 pub(crate) struct RewrapFileSuccess {
     pub(crate) output_path: PathBuf,
-    pub(crate) rotation_advised: bool,
 }
 
 pub(crate) struct RewrapFileFailure {
@@ -33,7 +31,6 @@ pub(crate) struct RewrapFailureView {
 
 pub(crate) struct RewrapProcessedView {
     pub(crate) path: String,
-    pub(crate) rotation_advised: bool,
 }
 
 pub(crate) struct RewrapBatchView {
@@ -52,7 +49,6 @@ pub(crate) fn print_rewrap_batch_outcome(
             .iter()
             .map(|file| RewrapProcessedView {
                 path: format_path_relative_to_cwd(&file.output_path),
-                rotation_advised: file.rotation_advised,
             })
             .collect(),
         failed_files: outcome
@@ -74,10 +70,6 @@ pub(crate) fn print_rewrap_batch_outcome(
             }
         },
     )?;
-    if !text_is_printed {
-        print_rotation_notes(&view);
-    }
-
     if !view.failed_files.is_empty() {
         return Err(Error::build_config_error(format!(
             "Failed to rewrap {} file(s). See errors above.",
@@ -86,18 +78,4 @@ pub(crate) fn print_rewrap_batch_outcome(
     }
 
     Ok(())
-}
-
-/// Print the rotation notes the text summary does not carry.
-///
-/// A note is advice, not progress: it reaches stderr under `--quiet` and
-/// beside a JSON result on stdout.
-fn print_rotation_notes(view: &RewrapBatchView) {
-    for file in view
-        .processed_files
-        .iter()
-        .filter(|file| file.rotation_advised)
-    {
-        eprintln!("{}", format_rotation_note(&file.path));
-    }
 }

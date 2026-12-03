@@ -13,12 +13,15 @@ use crate::feature::context::crypto::{build_signing_context, DecryptionKeyInfo};
 use crate::feature::decrypt::file::decrypt_file_document_with_context;
 use crate::feature::encrypt::encrypt_file_content;
 use crate::feature::envelope::key_possession::verify_file_key_possession;
+use crate::feature::envelope::suite::{MasterKeyContinuity, SuiteNotice};
 use crate::feature::envelope::unwrap::unwrap_master_key_for_file_with_context;
 use crate::feature::verify::file::verify_file_content_for_operation;
 use crate::format::content::{EncContent, FileEncContent};
 use crate::model::common::WrapItem;
 use crate::model::file_enc::VerifiedFileEncDocument;
 use crate::model::verification::SignatureVerificationProof;
+use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::suite_notice::assess_recipient_suites;
 use crate::service::artifact::verified::{
     EncArtifactKind, ReadableEncArtifact, VerifiedEncArtifact,
 };
@@ -114,14 +117,19 @@ impl FileEncArtifact {
     }
 
     /// Encrypt bytes to a signed file-enc artifact.
+    ///
+    /// The notice tells which suites the new artifact leaves its recipients on.
     pub fn encrypt_bytes(
         plaintext: &[u8],
         recipients: &RecipientKeys,
         key_ctx: &KeyContext,
-    ) -> Result<Self> {
+    ) -> Result<(Self, SuiteNotice)> {
+        let notice =
+            assess_recipient_suites(None, recipients.keys(), MasterKeyContinuity::Rotated)?;
         let signing = build_signing_context(key_ctx.inner())?;
         let content = encrypt_file_content(plaintext, recipients.keys(), &signing)?;
-        Self::parse(content)
+        ensure_readable_output(EncArtifactKind::File, &content)?;
+        Ok((Self::parse(content)?, notice))
     }
 
     /// Verify the artifact signature.

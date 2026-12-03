@@ -6,8 +6,8 @@
 
 pub use crate::service::rewrap::{
     AuthorizedRewrapInput, RewrapAcceptance, RewrapDirectories, RewrapNonMemberReview,
-    RewrapOptions, RewrapOutcome, RewrapPromotionOutcome, RewrapPromotionReview, RewrapReview,
-    RewrapSession, RewrapSessionDecision, RewrapTarget, RewrapTargetListing,
+    RewrapOptions, RewrapPromotionOutcome, RewrapPromotionReview, RewrapReview, RewrapSession,
+    RewrapSessionDecision, RewrapTarget, RewrapTargetListing,
 };
 
 pub mod promotion {

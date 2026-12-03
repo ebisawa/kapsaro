@@ -41,6 +41,7 @@ use kapsaro_core::api::ssh::{
     build_ssh_signing_context, resolve_ssh_agent_socket, resolve_ssh_key_candidates,
     SshRawSignature, SshSignatureBackend, SshSigningInputs, SshSigningMethod,
 };
+use kapsaro_core::api::suite::{MixedSuiteWarning, SuiteNotice};
 use kapsaro_core::api::trust::{
     ApprovalConflictHandling, CurrentMemberSnapshot, KnownKeyApprovalEvidence, KnownKeyReview,
     KnownKeyReviewCandidate, LocalTrustStore, ReadReview, ReadTrustExceptions, RecipientSetSubject,
@@ -360,18 +361,40 @@ fn error_exposes_stable_kind_for_embedding_apps() {
 
 #[test]
 fn kv_artifact_exposes_entry_named_operations() {
-    let _encrypt_entries: fn(
-        Vec<KvInputEntry>,
-        &RecipientKeys,
-        &KeyContext,
-    ) -> Result<KvEncArtifact> = KvEncArtifact::encrypt_entries;
+    let _encrypt_entries = |entries: Vec<KvInputEntry>,
+                            recipients: &RecipientKeys,
+                            key_ctx: &KeyContext|
+     -> Result<(KvEncArtifact, SuiteNotice)> {
+        KvEncArtifact::encrypt_entries(entries, recipients, key_ctx)
+    };
     let _list_entry_keys = TrustedKvEncArtifact::list_entry_keys;
     let _decrypt_entry = TrustedKvEncArtifact::decrypt_entry;
     let _decrypt_entries = TrustedKvEncArtifact::decrypt_entries;
     let _decrypt_environment = TrustedKvEncArtifact::decrypt_environment;
     let _get_result = TrustedKvEncArtifact::get_result;
-    let _set_entries = AuthorizedKvMutation::set_entries;
-    let _unset_entry = AuthorizedKvMutation::unset_entry;
+    let _set_entries =
+        |mutation: &AuthorizedKvMutation<'_>,
+         entries: Vec<KvInputEntry>|
+         -> Result<(KvEncArtifact, SuiteNotice)> { mutation.set_entries(entries) };
+    let _unset_entry = |mutation: &AuthorizedKvMutation<'_>,
+                        key: &str|
+     -> Result<(KvEncArtifact, SuiteNotice)> { mutation.unset_entry(key) };
+}
+
+#[test]
+fn suite_notice_is_the_single_representation_of_write_suites() {
+    let notice = SuiteNotice {
+        mixed: Some(MixedSuiteWarning {
+            x25519_recipients: vec!["bob@example.com".to_string()],
+            history_exposure: true,
+        }),
+        rotation_advised: true,
+    };
+    let path = std::path::Path::new("secrets/default.kvenc");
+    assert_eq!(notice.warnings(path).len(), 2);
+    assert!(notice.rotation_note(path).is_some());
+    let _command_notice = |command: &EncryptFileCommand<'_>| command.suite_notice.clone();
+    let _plan_notice = |plan: &MutationWriteTrustPlan<'_>| plan.suite_notice.clone();
 }
 
 #[test]
@@ -448,9 +471,11 @@ fn trust_evaluator_exposes_operation_bound_decisions() {
     let _evaluate_file = TrustPolicyEvaluator::evaluate_file;
     let _evaluate_kv = TrustPolicyEvaluator::evaluate_kv;
     let _evaluate_kv_mutation = TrustPolicyEvaluator::evaluate_kv_mutation;
-    let _rewrite = AuthorizedRewrapInput::rewrite;
-    let _publish = AuthorizedRewrapInput::publish;
-    let _suite_warnings = AuthorizedRewrapInput::suite_warnings;
+    let _rewrite =
+        |input: &AuthorizedRewrapInput<'_>| -> Result<(String, SuiteNotice)> { input.rewrite() };
+    let _publish = |input: AuthorizedRewrapInput<'_>| -> Result<SuiteNotice> { input.publish() };
+    let _suite_notice = |input: &AuthorizedRewrapInput<'_>| input.suite_notice().clone();
+    let _review_suite_notice = |review: &RewrapReview| review.suite_notice().clone();
     let _rewrap_options = RewrapOptions::new();
     let _open_rewrap_session = open_rewrap_session;
     let _open_rewrap_with_trust = open_rewrap_with_trust;
@@ -495,8 +520,12 @@ fn test_file_artifact_io_methods_pinned() {
         FileEncArtifact::load_reader;
     let _save_fn: fn(&FileEncArtifact, &std::path::Path) -> Result<()> = |a, p| a.save(p);
     let _as_str_fn: fn(&FileEncArtifact) -> &str = FileEncArtifact::as_str;
-    let _encrypt_bytes: fn(&[u8], &RecipientKeys, &KeyContext) -> Result<FileEncArtifact> =
-        FileEncArtifact::encrypt_bytes;
+    let _encrypt_bytes = |plaintext: &[u8],
+                          recipients: &RecipientKeys,
+                          key_ctx: &KeyContext|
+     -> Result<(FileEncArtifact, SuiteNotice)> {
+        FileEncArtifact::encrypt_bytes(plaintext, recipients, key_ctx)
+    };
     // Pin recipient_set_subject on VerifiedFileEncArtifact.
     let _rss: fn(&VerifiedFileEncArtifact) -> Result<RecipientSetSubject> =
         VerifiedFileEncArtifact::recipient_set_subject;
@@ -1029,10 +1058,9 @@ mod every_public_name {
     };
     use kapsaro_core::api::rewrap::{
         AuthorizedRewrapInput as _, RewrapAcceptance as _, RewrapDirectories as _,
-        RewrapNonMemberReview as _, RewrapOptions as _, RewrapOutcome as _,
-        RewrapPromotionOutcome as _, RewrapPromotionReview as _, RewrapReview as _,
-        RewrapSession as _, RewrapSessionDecision as _, RewrapTarget as _,
-        RewrapTargetListing as _,
+        RewrapNonMemberReview as _, RewrapOptions as _, RewrapPromotionOutcome as _,
+        RewrapPromotionReview as _, RewrapReview as _, RewrapSession as _,
+        RewrapSessionDecision as _, RewrapTarget as _, RewrapTargetListing as _,
     };
     use kapsaro_core::api::secret::{SecretBytes as _, SecretString as _};
     use kapsaro_core::api::ssh::{
@@ -1041,6 +1069,7 @@ mod every_public_name {
         SshRawSignature as _, SshSignatureBackend as _, SshSigningContextResolution as _,
         SshSigningInputs as _, SshSigningMethod as _,
     };
+    use kapsaro_core::api::suite::{MixedSuiteWarning as _, SuiteNotice as _};
     use kapsaro_core::api::trust::enforcement::{
         ArtifactRecipientHandleHint as _, ArtifactRecipientSetReview as _,
         ArtifactRecipientSetSnapshot as _,

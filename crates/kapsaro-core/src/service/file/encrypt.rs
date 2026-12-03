@@ -9,8 +9,11 @@ use std::path::Path;
 use crate::feature::context::crypto::build_signing_context;
 use crate::feature::encrypt::encrypt_file_content;
 use crate::feature::envelope::suite::MasterKeyContinuity;
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::format::content::{EncContent, FileEncContent};
-use crate::service::artifact::suite_notice::build_recipient_suite_warnings;
+use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::suite_notice::assess_recipient_suites;
+use crate::service::artifact::verified::EncArtifactKind;
 use crate::service::trust::review::{
     review_artifact_output_recipient_set, ArtifactOutputRecipientSetReviewInput,
 };
@@ -34,6 +37,8 @@ pub struct EncryptFileCommand<'a> {
     capabilities: WorkspaceWriteCapabilities<'a>,
     options: WriteTrustOptions,
     pub warnings: Vec<String>,
+    /// The suites the encryption will leave on its output.
+    pub suite_notice: SuiteNotice,
     input_bytes: Vec<u8>,
     members: WorkspaceMemberSnapshot,
     trust_store: ReviewedTrustStore,
@@ -103,17 +108,20 @@ pub fn resolve_encrypt_file_command<'a>(
         .into_iter()
         .collect::<Vec<_>>();
     warnings.extend(trust_plan.warnings().iter().cloned());
-    warnings.extend(build_recipient_suite_warnings(
+    let suite_notice = assess_recipient_suites(
         None,
         trust_plan.workspace_members().verified_recipients(),
         MasterKeyContinuity::Rotated,
-        output_path.unwrap_or_else(|| Path::new(STDOUT_ARTIFACT_LABEL)),
-    )?);
+    )?;
+    warnings.extend(
+        suite_notice.warnings(output_path.unwrap_or_else(|| Path::new(STDOUT_ARTIFACT_LABEL))),
+    );
 
     Ok(EncryptFileCommand {
         capabilities,
         options,
         warnings,
+        suite_notice,
         input_bytes,
         members: trust_plan.workspace_members().clone(),
         trust_store,
@@ -124,11 +132,13 @@ pub fn resolve_encrypt_file_command<'a>(
 
 pub fn execute_encrypt_file_command(command: &EncryptFileCommand) -> Result<String> {
     let signing = build_signing_context(command.capabilities.key_context().inner())?;
-    encrypt_file_content(
+    let encrypted = encrypt_file_content(
         &command.input_bytes,
         command.members.verified_recipients(),
         &signing,
-    )
+    )?;
+    ensure_readable_output(EncArtifactKind::File, &encrypted)?;
+    Ok(encrypted)
 }
 
 pub fn execute_encrypt_file_command_with_recipient_set_confirmation<ConfirmRecipientSet>(

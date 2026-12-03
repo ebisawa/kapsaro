@@ -158,7 +158,8 @@ fn load_file_artifact(
         .load_recipient_keys(recipients.iter().map(|value| member_handle(*value)))
         .expect("load recipient keys");
     let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipient_keys, &signer_ctx)
-        .expect("encrypt file artifact");
+        .expect("encrypt file artifact")
+        .0;
     (artifact, signer_ctx)
 }
 
@@ -417,7 +418,8 @@ fn test_workspace_read_session_skips_current_kv_signer_key_review() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     let required_session = open_read_session(&home, &workspace, &decrypt_ctx);
 
@@ -499,7 +501,8 @@ fn test_workspace_read_session_retains_distinct_kv_signer_and_decryption_key_war
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "expiring.env", &artifact);
     let session = open_read_session(&home, &workspace, &decrypt_ctx)
         .with_known_key_review(KnownKeyReview::Skipped);
@@ -685,7 +688,8 @@ fn test_workspace_read_session_rejects_acceptance_for_another_kv_operation() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let session = open_read_session(&home, &workspace, &decrypt_ctx);
@@ -735,6 +739,7 @@ fn test_workspace_read_session_rejects_changed_kv_content_on_resume() {
             &signer_ctx,
         )
         .unwrap()
+        .0
     };
     save_kv_artifact(&workspace, "reviewed.env", &artifact("reviewed"));
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
@@ -774,7 +779,8 @@ fn test_workspace_read_session_environment_never_offers_non_member_review() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let session = open_read_session(&home, &workspace, &decrypt_ctx);
@@ -802,7 +808,8 @@ fn test_workspace_read_session_get_result_uses_one_authorized_capability() {
         &recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     let session = open_read_session(&home, &workspace, &key_ctx);
 
@@ -1120,7 +1127,8 @@ fn test_preflight_read_rejects_kv_wrap_alg_that_differs_from_the_member_key() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let verified = artifact.verify(OperationOptions::default()).unwrap();
 
     assert_read_rejects_flipped_member_kem(&home, &workspace, &verified);
@@ -1266,7 +1274,8 @@ fn test_evaluate_kv_rejects_non_member_exception_for_environment() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let bob_kid = key_store
@@ -1311,7 +1320,8 @@ fn test_evaluate_kv_self_artifact_trusted_for_bound_list() {
         &recipients,
         &key_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     let verified = artifact
         .verify(OperationOptions::default())
         .expect("verify artifact");
@@ -1360,7 +1370,8 @@ fn test_evaluate_kv_non_member_signer_hides_keys() {
         &recipients,
         &signer_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     remove_member(&workspace, BOB_MEMBER_HANDLE).expect("remove current signer");
     let verified = artifact
         .verify(OperationOptions::default())
@@ -1404,7 +1415,8 @@ fn test_evaluate_kv_current_recipient_key_requires_review() {
         &recipients,
         &key_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     let verified = artifact
         .verify(OperationOptions::default())
         .expect("verify artifact");

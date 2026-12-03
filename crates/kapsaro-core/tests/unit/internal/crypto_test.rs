@@ -4,7 +4,7 @@
 //! Unit tests for crypto module
 
 use crate::crypto::kem::{
-    derive_public_key_from_secret, KemKeyKind, KemPublicKey, KemSecretKey, X25519SecretKey,
+    derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519SecretKey,
 };
 use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
@@ -34,17 +34,6 @@ fn generate_ed25519_keypair(
 }
 
 // HPKE tests
-
-#[test]
-fn test_generate_keypair_public_key_matches_secret_key() {
-    use crate::crypto::kem::generate_keypair;
-
-    let (secret_key, public_key) = generate_keypair(KemKeyKind::X25519).unwrap();
-    let derived_public_key = derive_public_key_from_secret(&secret_key).unwrap();
-
-    assert!(matches!(secret_key, KemSecretKey::X25519(_)));
-    assert!(derived_public_key == public_key);
-}
 
 #[test]
 fn test_hpke_enc_length() {

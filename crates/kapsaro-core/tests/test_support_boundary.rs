@@ -20,9 +20,7 @@ mod test_support_surface {
 
     pub mod primitives {
         pub mod kem {
-            pub use kapsaro_core::test_support::primitives::kem::{
-                generate_keypair, KemKeyKind, KemPublicKey, KemSecretKey,
-            };
+            pub use kapsaro_core::test_support::primitives::kem::{generate_keypair, KemKeyKind};
         }
     }
 

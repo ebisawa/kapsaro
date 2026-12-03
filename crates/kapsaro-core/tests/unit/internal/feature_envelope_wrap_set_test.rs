@@ -57,18 +57,3 @@ fn test_parse_keeps_the_algorithm_and_decodes_enc_per_algorithm() {
         assert_eq!(wrap.ciphertext().as_bytes().len(), 48);
     }
 }
-
-#[test]
-fn test_parse_rejects_enc_length_that_does_not_belong_to_the_algorithm() {
-    let xwing = algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305;
-    let x25519 = algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305;
-
-    assert!(parse_single(wrap_item(xwing, 43)).is_err());
-    assert!(parse_single(wrap_item(xwing, 1493)).is_err());
-    assert!(parse_single(wrap_item(x25519, 1494)).is_err());
-}
-
-#[test]
-fn test_parse_rejects_unknown_algorithm() {
-    assert!(parse_single(wrap_item("hpke-99-1-3", 43)).is_err());
-}

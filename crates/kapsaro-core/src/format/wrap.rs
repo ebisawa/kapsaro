@@ -63,9 +63,9 @@ impl WrapAlg {
         Error::build_verification_error(
             WRAP_ALG_MISMATCH_RULE.to_string(),
             format!(
-                "Wrap algorithm {} does not match the {:?} KEM key (kid: {})",
+                "Wrap algorithm {} does not match the {} KEM key (kid: {})",
                 self.as_str(),
-                key_kind,
+                key_kind.wire_name(),
                 format_kid_half_display_lossy(kid)
             ),
         )

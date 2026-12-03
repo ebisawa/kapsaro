@@ -134,16 +134,10 @@ pub fn verify_kem_consistency(
     stored_public_key: &KemPublicKey,
 ) -> Result<()> {
     let derived_public = derive_public_key_from_secret(kem_secret_key)?;
-    let matches = derived_public.kind() == stored_public_key.kind()
-        && bool::from(
-            derived_public
-                .as_slice()
-                .ct_eq(stored_public_key.as_slice()),
-        );
-    if !matches {
+    if !derived_public.ct_matches(stored_public_key) {
         return Err(Error::build_crypto_error(format!(
-            "{:?} KEM key pair inconsistency: private key does not derive to public key",
-            kem_secret_key.kind()
+            "{} KEM key pair inconsistency: private key does not derive to public key",
+            kem_secret_key.kind().wire_name()
         )));
     }
     Ok(())

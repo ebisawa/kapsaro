@@ -5,6 +5,7 @@
 //! Keeps prompts, output, and per-target failure collection in the CLI.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::promotion::{confirm_incoming_promotions, print_promotion_summary};
 use super::RewrapArgs;
@@ -17,8 +18,8 @@ use crate::cli::common::read_review::{accept_rewrap_non_member, approve_next_rew
 use kapsaro_core::api::diagnostics::take_local_state_warnings;
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::rewrap::{
-    RewrapAcceptance, RewrapOptions, RewrapOutcome, RewrapSession, RewrapSessionDecision,
-    RewrapTarget,
+    AuthorizedRewrapInput, RewrapAcceptance, RewrapOptions, RewrapOutcome, RewrapSession,
+    RewrapSessionDecision, RewrapTarget,
 };
 use kapsaro_core::api::trust::recovery::evaluate_trust_store_reset;
 use kapsaro_core::api::workspace::WorkspaceAccess;
@@ -139,11 +140,11 @@ fn execute_target(
 ) -> Result<RewrapOutcome> {
     let target_path = target.path().to_path_buf();
     let mut decision = session.begin_rewrap(target, options, allow_non_member)?;
+    print_warnings(&suite_warnings_of(&decision, &target_path));
     let mut acceptance: Option<RewrapAcceptance> = None;
     loop {
         decision = match decision {
             RewrapSessionDecision::Authorized(authorized) => {
-                print_warnings(&authorized.suite_warnings(&target_path));
                 return authorized.publish();
             }
             RewrapSessionDecision::ReviewRequired(mut review) => {
@@ -164,5 +165,17 @@ fn execute_target(
                 session.resume_rewrap(review, options, acceptance.take())?
             }
         };
+    }
+}
+
+/// The suite warnings are known once the artifact is read, so they are shown
+/// at the stage of the recipient-set review, before any prompt.
+fn suite_warnings_of(
+    decision: &RewrapSessionDecision<AuthorizedRewrapInput<'_>>,
+    path: &Path,
+) -> Vec<String> {
+    match decision {
+        RewrapSessionDecision::Authorized(authorized) => authorized.suite_warnings(path),
+        RewrapSessionDecision::ReviewRequired(review) => review.suite_warnings(path),
     }
 }

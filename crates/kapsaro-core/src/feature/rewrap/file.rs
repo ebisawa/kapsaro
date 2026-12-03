@@ -41,14 +41,6 @@ enum FileContentKeyState {
 }
 
 impl<'a> RewrapExecutor for FileRewrapExecutor<'a> {
-    fn current_recipients(&self) -> Vec<String> {
-        self.protected
-            .wrap
-            .iter()
-            .map(|w| w.recipient_handle.clone())
-            .collect()
-    }
-
     fn add_recipients(&mut self, recipients: &[String]) -> Result<()> {
         self.ensure_content_key()?;
         let content_key = self.content_key.as_ref();

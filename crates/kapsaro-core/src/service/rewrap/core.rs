@@ -114,6 +114,7 @@ pub struct RewrapReview {
     reviewed: ReviewedTextFile,
     input_state: TrustPolicyEvaluator,
     post_promotion_members: Option<CurrentMemberSnapshot>,
+    suite: SuiteAssessment,
 }
 
 /// Fixed workspace and local-state capabilities for pre/post rewrap evaluation.
@@ -218,6 +219,7 @@ struct RewrapReviewInput {
     input_state: TrustPolicyEvaluator,
     input_review: crate::service::trust::ReadTrustReview,
     reviewed: ReviewedTextFile,
+    suite: SuiteAssessment,
 }
 
 /// Opaque review state for the exact verified non-member rewrap signer.
@@ -265,7 +267,7 @@ fn assess_rewrap_suites(
     options: RewrapOptions,
 ) -> Result<SuiteAssessment> {
     let before = WrapSuiteSet::from_wrap_items(wrap_items)?;
-    let after = WrapSuiteSet::from_recipients(recipients.keys());
+    let after = WrapSuiteSet::from_recipients(recipients.keys())?;
     let master_key =
         rewrap_master_key_continuity(wrap_items, recipients.keys(), options.rotate_key);
     Ok(assess_wrap_suites(Some(&before), &after, master_key))
@@ -293,6 +295,7 @@ impl<'a> AuthorizedRewrapInput<'a> {
         recipients: RecipientKeys,
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
+        suite: SuiteAssessment,
     ) -> Result<Self> {
         key_ctx.enforce_decryption_key_not_expired(
             artifact.wrap_items(),
@@ -300,7 +303,6 @@ impl<'a> AuthorizedRewrapInput<'a> {
         )?;
         key_ctx.inner().enforce_signing_key_not_expired()?;
         artifact.verify_key_possession(key_ctx)?;
-        let suite = assess_rewrap_suites(artifact.wrap_items(), &recipients, options)?;
         Ok(Self {
             content: artifact.into_enc_content(),
             recipients,
@@ -822,8 +824,14 @@ impl<'a> RewrapSession<'a> {
     ) -> Result<RewrapSessionDecision<AuthorizedRewrapInput<'s>>> {
         self.ensure_post_promotion_snapshot()?;
         let verified = verify_rewrap_artifact::<A>(&reviewed, options)?;
-        let prepared =
-            self.build_input_review_plan(&verified, target, reviewed, allow_non_member)?;
+        let suite = self.assess_suites(&verified.artifact, options)?;
+        let prepared = self.build_input_review_plan(
+            &verified,
+            target,
+            reviewed,
+            allow_non_member,
+            suite.clone(),
+        )?;
         let (target, reviewed) = match prepared {
             RewrapReviewPlan::Ready(ready) => *ready,
             RewrapReviewPlan::Review(review) => {
@@ -831,13 +839,22 @@ impl<'a> RewrapSession<'a> {
             }
         };
         self.decide_rewrap(
-            verified.artifact,
+            verified,
             self.load_trust_snapshot()?,
-            verified.operation,
-            verified.digest,
             None,
             RewrapPublishTarget::new(target, reviewed),
+            suite,
         )
+    }
+
+    /// Assess the suites a rewrap of this artifact leaves, for the recipients this session writes to.
+    fn assess_suites<A: VerifiedEncArtifact>(
+        &self,
+        artifact: &A,
+        options: RewrapOptions,
+    ) -> Result<SuiteAssessment> {
+        let snapshot = self.ensure_post_promotion_snapshot()?;
+        assess_rewrap_suites(artifact.wrap_items(), snapshot.recipients(), options)
     }
 
     /// Read the input's trust state and settle on the review the rewrap needs.
@@ -851,6 +868,7 @@ impl<'a> RewrapSession<'a> {
         target: RewrapTarget,
         reviewed: ReviewedTextFile,
         allow_non_member: bool,
+        suite: SuiteAssessment,
     ) -> Result<RewrapReviewPlan> {
         let input = self.load_input_evaluator()?;
         let subject = verified.artifact.recipient_set_subject()?;
@@ -868,6 +886,7 @@ impl<'a> RewrapSession<'a> {
                 input_state: input,
                 input_review,
                 reviewed,
+                suite,
             },
             &subject,
         )
@@ -892,38 +911,41 @@ impl<'a> RewrapSession<'a> {
         let acceptance =
             resolve_session_acceptance(acceptance, review.accepted_non_member, expected_review_id)?;
         self.decide_rewrap(
-            verified.artifact,
+            verified,
             snapshot,
-            verified.operation,
-            verified.digest,
             acceptance,
             RewrapPublishTarget::new(review.target, review.reviewed),
+            review.suite,
         )
     }
 
     /// Re-evaluate input and output trust, then bind the rewrap capability.
     fn decide_rewrap<'s, A: VerifiedEncArtifact>(
         &'s self,
-        artifact: A,
+        verified: VerifiedRewrapArtifact<A>,
         snapshot: RewrapTrustSnapshot,
-        operation: RewrapOperationBinding,
-        digest: [u8; 32],
         acceptance: Option<RewrapAcceptance>,
         publish_target: RewrapPublishTarget,
+        suite: SuiteAssessment,
     ) -> Result<RewrapSessionDecision<AuthorizedRewrapInput<'s>>> {
         let retained_acceptance = acceptance.as_ref().map(RewrapAcceptance::duplicate);
+        let binding = DecisionBinding {
+            digest: verified.digest,
+            operation: verified.operation,
+            suite: suite.clone(),
+        };
         let decision = snapshot.output.evaluate_rewrap(
             &snapshot.input,
-            artifact,
+            verified.artifact,
             snapshot.recipients,
             self.key_ctx,
-            operation.options,
+            binding.operation.options,
             acceptance,
+            suite,
         )?;
         into_session_decision(
             decision,
-            digest,
-            operation,
+            binding,
             retained_acceptance,
             publish_target,
             snapshot.input,
@@ -954,6 +976,7 @@ impl<'a> RewrapSession<'a> {
             input_state,
             input_review,
             reviewed,
+            suite,
         } = input;
         let non_member = input_review.non_member_signer().map(|review| {
             RewrapNonMemberReview::from_verified(
@@ -975,6 +998,7 @@ impl<'a> RewrapSession<'a> {
             reviewed,
             input_state,
             post_promotion_members: Some(post_promotion_members),
+            suite,
         })))
     }
 
@@ -991,6 +1015,7 @@ impl<'a> RewrapSession<'a> {
             input_state,
             input_review,
             reviewed,
+            suite,
         } = input;
         let first_request_is_signer = input_review.first_request_is_signer();
         let mut requests = input_review.into_recipient_requests()?;
@@ -1014,6 +1039,7 @@ impl<'a> RewrapSession<'a> {
             reviewed,
             input_state,
             post_promotion_members: Some(snapshot.members),
+            suite,
         })))
     }
 
@@ -1134,6 +1160,11 @@ impl RewrapReview {
         self.first_request_is_signer
     }
 
+    /// The warnings the rewrite owes the operator, known before any review prompt.
+    pub fn suite_warnings(&self, path: &Path) -> Vec<String> {
+        build_suite_warnings(&self.suite, path)
+    }
+
     /// Return verified non-member review data for display.
     pub fn non_member_signer(&self) -> Option<&RewrapNonMemberReview> {
         self.non_member.as_ref()
@@ -1189,10 +1220,16 @@ impl RewrapReview {
     }
 }
 
-fn into_session_decision<'a>(
-    decision: TrustDecision<AuthorizedRewrapInput<'a>>,
+/// What a decision binds a review to once trust still asks for approval.
+struct DecisionBinding {
     digest: [u8; 32],
     operation: RewrapOperationBinding,
+    suite: SuiteAssessment,
+}
+
+fn into_session_decision<'a>(
+    decision: TrustDecision<AuthorizedRewrapInput<'a>>,
+    binding: DecisionBinding,
     accepted_non_member: Option<RewrapAcceptance>,
     publish_target: RewrapPublishTarget,
     input_state: TrustPolicyEvaluator,
@@ -1207,8 +1244,8 @@ fn into_session_decision<'a>(
             Ok(RewrapSessionDecision::ReviewRequired(Box::new(
                 RewrapReview {
                     target,
-                    digest,
-                    operation,
+                    digest: binding.digest,
+                    operation: binding.operation,
                     requests,
                     first_request_is_signer: false,
                     non_member: None,
@@ -1216,6 +1253,7 @@ fn into_session_decision<'a>(
                     reviewed,
                     input_state,
                     post_promotion_members: Some(post_promotion_members),
+                    suite: binding.suite,
                 },
             )))
         }

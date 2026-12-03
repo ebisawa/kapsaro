@@ -102,7 +102,11 @@ impl XWingPublicKey {
     }
 
     /// Create an XWingPublicKey from a byte slice of exactly 1216 bytes.
+    ///
+    /// The ML-KEM part must also pass the FIPS 203 modulus check.
     pub fn from_slice(bytes: &[u8]) -> Result<Self> {
+        <XWingKem as KemTrait>::PublicKey::from_bytes(bytes)
+            .map_err(|_| build_crypto_operation_error("Invalid X-Wing public key"))?;
         let array: Box<[u8; XWING_PUBLIC_KEY_SIZE]> = bytes
             .to_vec()
             .into_boxed_slice()

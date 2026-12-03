@@ -41,22 +41,22 @@ impl WrapSuiteSet {
     }
 
     /// The suites wraps built for these recipients will carry.
-    pub(crate) fn from_recipients(recipients: &[VerifiedRecipientKey]) -> Self {
+    pub(crate) fn from_recipients(recipients: &[VerifiedRecipientKey]) -> Result<Self> {
         Self::from_public_keys(recipients.iter().map(VerifiedRecipientKey::document))
     }
 
     /// The suites wraps built for the holders of these keys will carry.
-    pub(crate) fn from_public_keys<'a>(keys: impl Iterator<Item = &'a PublicKey>) -> Self {
+    pub(crate) fn from_public_keys<'a>(keys: impl Iterator<Item = &'a PublicKey>) -> Result<Self> {
         let entries = keys
             .map(|public_key| {
-                let kind = kem_public_key_kind(&public_key.protected.keys.kem);
-                (
+                let kind = kem_public_key_kind(&public_key.protected.keys.kem)?;
+                Ok((
                     public_key.protected.subject_handle.clone(),
                     WrapAlg::from_kind(kind),
-                )
+                ))
             })
-            .collect();
-        Self::new(entries)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self::new(entries))
     }
 
     /// Whether every wrap uses the X-Wing suite.

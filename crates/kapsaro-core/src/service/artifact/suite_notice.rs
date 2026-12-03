@@ -11,19 +11,23 @@ use crate::feature::envelope::suite::{
 };
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::support::path::format_path_relative_to_cwd;
+use crate::Result;
 
 /// The warnings for a document written for exactly these recipients.
 ///
-/// Only the mixed-suite warning can apply: a write that keeps the content key
-/// of an existing document cannot add a recipient or drop the last X25519 wrap
-/// without a rewrap, so no earlier version is reachable through the new wraps.
+/// `before` is the suites of the document being replaced, absent for a new one.
+/// A write that keeps the content key of an existing document can still add
+/// newly active members, so the history-exposure warning applies to it; the
+/// rotation advice is reserved for rewrap and never produced here.
 pub(crate) fn build_recipient_suite_warnings(
+    before: Option<&WrapSuiteSet>,
     recipients: &[VerifiedRecipientKey],
+    master_key: MasterKeyContinuity,
     path: &Path,
-) -> Vec<String> {
-    let after = WrapSuiteSet::from_recipients(recipients);
-    let assessment = assess_wrap_suites(None, &after, MasterKeyContinuity::Rotated);
-    build_suite_warnings(&assessment, path)
+) -> Result<Vec<String>> {
+    let after = WrapSuiteSet::from_recipients(recipients)?;
+    let assessment = assess_wrap_suites(before, &after, master_key);
+    Ok(build_suite_warnings(&assessment, path))
 }
 
 /// The warnings a write owes the operator for the suites of its output at `path`.

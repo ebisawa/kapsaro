@@ -1063,10 +1063,12 @@ fn test_preflight_read_keeps_unresolved_recipient_kids_when_review_is_skipped() 
 /// algorithms a genuine artifact carries no longer match the keys they address.
 fn flip_member_kem_kinds(members: &mut CurrentMemberSnapshot) {
     for key in members.members_by_kid.values_mut() {
-        let (_, other) = generate_keypair(match kem_public_key_kind(&key.protected.keys.kem) {
-            KemKeyKind::XWing => KemKeyKind::X25519,
-            KemKeyKind::X25519 => KemKeyKind::XWing,
-        })
+        let (_, other) = generate_keypair(
+            match kem_public_key_kind(&key.protected.keys.kem).unwrap() {
+                KemKeyKind::XWing => KemKeyKind::X25519,
+                KemKeyKind::X25519 => KemKeyKind::XWing,
+            },
+        )
         .unwrap();
         key.protected.keys.kem = encode_kem_public_key(&other);
     }
@@ -1172,7 +1174,8 @@ fn test_active_recipient_kid_rejects_wrap_alg_that_differs_from_the_member_key()
             .protected
             .keys
             .kem,
-    );
+    )
+    .unwrap();
     let other_alg = match member_kind {
         KemKeyKind::XWing => algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305,
         KemKeyKind::X25519 => algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305,

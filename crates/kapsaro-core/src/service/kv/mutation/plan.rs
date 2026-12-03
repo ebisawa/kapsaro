@@ -5,6 +5,7 @@
 //! Builds the immutable review snapshot consumed by mutation execution.
 
 use crate::feature::context::crypto::LocalKeyIdentity;
+use crate::feature::envelope::suite::{MasterKeyContinuity, WrapSuiteSet};
 use crate::feature::envelope::wrap_set::WrapSet;
 use crate::format::content::KvEncContent;
 use crate::service::artifact::suite_notice::build_recipient_suite_warnings;
@@ -149,16 +150,37 @@ fn resolve_mutation_write_review_context(
         existing_signer.warnings.clone(),
         recipient_review.warnings(),
     );
-    warnings.extend(build_recipient_suite_warnings(
-        &review.recipients().verified_members,
-        &command.target.file_path,
-    ));
+    warnings.extend(build_mutation_suite_warnings(command, &review)?);
     Ok(MutationWriteReviewContext {
         recipient_review,
         review,
         signer_trust: existing_signer.signer_trust,
         warnings,
     })
+}
+
+/// The suite warnings of a mutation: a kept content key for an existing file, a new one otherwise.
+fn build_mutation_suite_warnings(
+    command: &KvCommandSession<'_>,
+    review: &MutationReviewSnapshot,
+) -> Result<Vec<String>> {
+    let before = match review.existing_content() {
+        Some(content) => Some(WrapSuiteSet::from_wrap_items(
+            &content.parse()?.wrap().wrap,
+        )?),
+        None => None,
+    };
+    let master_key = if before.is_some() {
+        MasterKeyContinuity::Kept
+    } else {
+        MasterKeyContinuity::Rotated
+    };
+    build_recipient_suite_warnings(
+        before.as_ref(),
+        &review.recipients().verified_members,
+        master_key,
+        &command.target.file_path,
+    )
 }
 
 fn build_mutation_write_trust_plan<'a>(

@@ -730,7 +730,7 @@ fn test_generated_registration_key_has_the_requested_kem_suite() {
         )
         .unwrap();
         assert_eq!(
-            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem),
+            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem).unwrap(),
             kem_kind
         );
     }

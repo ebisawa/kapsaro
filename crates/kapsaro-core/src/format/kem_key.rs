@@ -23,12 +23,9 @@ use crate::{Error, Result};
 const KEM_PUBLIC_LABEL: &str = "KEM public key";
 const KEM_PRIVATE_LABEL: &str = "KEM private key";
 
-/// The KEM suite a public key JWK is written for.
-pub(crate) fn kem_public_key_kind(jwk: &JwkKemPublicKey) -> KemKeyKind {
-    match jwk {
-        JwkKemPublicKey::Okp(_) => KemKeyKind::X25519,
-        JwkKemPublicKey::Akp(_) => KemKeyKind::XWing,
-    }
+/// The KEM suite a public key JWK is written for, after its identifiers and key bytes check out.
+pub(crate) fn kem_public_key_kind(jwk: &JwkKemPublicKey) -> Result<KemKeyKind> {
+    Ok(decode_kem_public_key(jwk)?.kind())
 }
 
 /// Decode a KEM public key JWK into the crypto key of its suite.

@@ -40,10 +40,6 @@ enum KvMasterKeyState {
 }
 
 impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
-    fn current_recipients(&self) -> Vec<String> {
-        extract_recipients_from_wrap(self.doc.wrap())
-    }
-
     fn add_recipients(&mut self, recipients: &[String]) -> Result<()> {
         let sid = self.doc.head().sid;
         let master_key = self.session.unwrap_master_key()?;
@@ -166,6 +162,10 @@ impl<'a> KvRewrapExecutor<'a> {
         self.doc = self.session.build_unsigned(kv_doc.head().clone())?;
         self.master_key_state = KvMasterKeyState::Rotated;
         Ok(())
+    }
+
+    fn current_recipients(&self) -> Vec<String> {
+        extract_recipients_from_wrap(self.doc.wrap())
     }
 
     fn update_timestamp(&mut self) -> Result<()> {

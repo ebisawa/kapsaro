@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::feature::context::crypto::build_signing_context;
 use crate::feature::encrypt::encrypt_file_content;
+use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::format::content::{EncContent, FileEncContent};
 use crate::service::artifact::suite_notice::build_recipient_suite_warnings;
 use crate::service::trust::review::{
@@ -103,9 +104,11 @@ pub fn resolve_encrypt_file_command<'a>(
         .collect::<Vec<_>>();
     warnings.extend(trust_plan.warnings().iter().cloned());
     warnings.extend(build_recipient_suite_warnings(
+        None,
         trust_plan.workspace_members().verified_recipients(),
+        MasterKeyContinuity::Rotated,
         output_path.unwrap_or_else(|| Path::new(STDOUT_ARTIFACT_LABEL)),
-    ));
+    )?);
 
     Ok(EncryptFileCommand {
         capabilities,

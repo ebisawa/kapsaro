@@ -43,10 +43,6 @@ impl RecordingExecutor {
 }
 
 impl RewrapExecutor for RecordingExecutor {
-    fn current_recipients(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     fn add_recipients(&mut self, recipients: &[String]) -> Result<()> {
         self.record("add", recipients);
         Ok(())

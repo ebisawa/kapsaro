@@ -6,7 +6,8 @@
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::encrypt::file::encrypt_file_document;
-use crate::feature::rewrap::{rewrap_content, RewrapRequest};
+use crate::feature::envelope::suite::MasterKeyContinuity;
+use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::format::content::{EncContent, FileEncContent};
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
@@ -183,7 +184,14 @@ fn test_rewrap_file_succeeds_when_only_old_self_wrap_exists() {
 
     let target_members = build_rewrap_targets(&temp_dir, &[(ALICE_MEMBER_HANDLE, &new_kid)]);
     let request = single_rewrap_request(&new_key_ctx, target_members, false, false);
+    let before = json.clone();
     let result = rewrap_file_content(&FileEncContent::new_unchecked(json), &request);
+    assert_plan_master_key_matches_rewrap(
+        &before,
+        result.as_ref().unwrap(),
+        &request,
+        MasterKeyContinuity::Kept,
+    );
 
     assert!(
         result.is_ok(),
@@ -283,4 +291,62 @@ fn test_rewrap_file_uses_fixed_target_member_snapshot() {
         "rewrap_file_document should use the supplied target member snapshot: {:?}",
         result.err()
     );
+}
+
+/// The payload ciphertext changes exactly when the rewrap regenerated the master key.
+fn assert_plan_master_key_matches_rewrap(
+    before: &str,
+    after: &str,
+    request: &RewrapRequest<'_>,
+    expected: MasterKeyContinuity,
+) {
+    let options = RewrapOptions {
+        rotate_key: request.rotate_key,
+        clear_disclosure_history: false,
+        token_codec: None,
+    };
+    let wraps = parse_file_document(before).protected.wrap;
+    let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
+    assert_eq!(plan.master_key(), expected);
+
+    let payload_changed = parse_file_document(before).protected.payload.encrypted.ct
+        != parse_file_document(after).protected.payload.encrypted.ct;
+    assert_eq!(payload_changed, expected == MasterKeyContinuity::Rotated);
+}
+
+#[test]
+fn test_rewrap_file_master_key_follows_the_plan() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    let alice_only = encrypt_file_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    let alice_and_bob = encrypt_file_for_alice_and_bob(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
+    let alice = [(ALICE_MEMBER_HANDLE, alice_kid.as_str())];
+    let both = [
+        (ALICE_MEMBER_HANDLE, alice_kid.as_str()),
+        (BOB_MEMBER_HANDLE, bob_kid.as_str()),
+    ];
+    let cases = [
+        (&alice_only, &both[..], false, MasterKeyContinuity::Kept),
+        (&alice_only, &alice[..], false, MasterKeyContinuity::Kept),
+        (&alice_only, &alice[..], true, MasterKeyContinuity::Rotated),
+        (
+            &alice_and_bob,
+            &alice[..],
+            false,
+            MasterKeyContinuity::Rotated,
+        ),
+    ];
+
+    for (original, members, rotate_key, expected) in cases {
+        let request = single_rewrap_request(
+            &key_ctx,
+            build_rewrap_targets(&temp_dir, members),
+            rotate_key,
+            false,
+        );
+        let rewrapped =
+            rewrap_file_content(&FileEncContent::new_unchecked(original.clone()), &request)
+                .unwrap();
+        assert_plan_master_key_matches_rewrap(original, &rewrapped, &request, expected);
+    }
 }

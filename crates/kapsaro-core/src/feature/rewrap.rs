@@ -77,11 +77,6 @@ impl<'a> RewrapContext<'a> {
 
 /// Trait for rewrap executors that can perform rewrap operations.
 pub(crate) trait RewrapExecutor {
-    /// Return the current recipients list from the encrypted file.
-    /// - file-enc: recipient_handle fields from protected.wrap
-    /// - kv-enc: result of extract_recipients_from_wrap(&wrap_data)
-    fn current_recipients(&self) -> Vec<String>;
-
     /// Add recipients to the encrypted file (wrap only, MK/DEK unchanged).
     ///
     /// `recipients` are plain member handle strings.

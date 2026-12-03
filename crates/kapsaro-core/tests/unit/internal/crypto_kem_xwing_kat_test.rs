@@ -499,3 +499,8 @@ fn test_derive_keypair_is_deterministic() {
 
     assert!(first.1 == second.1);
 }
+
+#[test]
+fn test_public_key_with_out_of_range_ml_kem_coefficients_is_rejected() {
+    assert!(XWingPublicKey::from_slice(&[0xFF; XWING_PUBLIC_KEY_SIZE]).is_err());
+}

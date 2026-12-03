@@ -20,6 +20,7 @@ use crate::api::trust::{
     CurrentMemberSnapshot, KnownKeyApprovalEvidence, TrustApproval, TrustCommandSession,
     TrustDecision, TrustPolicyEvaluator,
 };
+use crate::feature::envelope::suite::SuiteAssessment;
 use crate::support::fs::relative::set_pre_publish_hook;
 use crate::test_utils::{setup_member_key_context, setup_test_workspace_from_fixtures};
 
@@ -192,6 +193,13 @@ fn test_rewrap_root_parent_binding_uses_fixed_directory() {
     );
 }
 
+fn quiet_suite_assessment() -> SuiteAssessment {
+    SuiteAssessment {
+        mixed: None,
+        rotation_advised: false,
+    }
+}
+
 #[test]
 fn test_file_rewrap_requires_and_uses_authorized_capability() {
     let (_temp, workspace, key_ctx, recipients) = setup_self();
@@ -212,6 +220,7 @@ fn test_file_rewrap_requires_and_uses_authorized_capability() {
             &key_ctx,
             RewrapOptions::new().with_rotate_key(true),
             None,
+            quiet_suite_assessment(),
         )
         .unwrap()
     else {
@@ -252,6 +261,7 @@ fn test_kv_rewrap_requires_and_uses_authorized_capability() {
             &key_ctx,
             RewrapOptions::new().with_clear_disclosure_history(true),
             None,
+            quiet_suite_assessment(),
         )
         .unwrap()
     else {
@@ -985,6 +995,7 @@ fn test_rewrap_rejects_recipients_from_stale_post_promotion_snapshot() {
         &key_ctx,
         RewrapOptions::new(),
         None,
+        quiet_suite_assessment(),
     ) {
         Ok(TrustDecision::Trusted(_)) => {
             panic!("stale output recipients must not receive a capability")

@@ -61,7 +61,17 @@ fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
 
 /// Report which active members still hold X25519 keys; the answer is information only.
 fn check_active_member_kem(verified_keys: &[PublicKey]) -> DoctorCheck {
-    let suites = WrapSuiteSet::from_public_keys(verified_keys.iter());
+    let suites = match WrapSuiteSet::from_public_keys(verified_keys.iter()) {
+        Ok(suites) => suites,
+        Err(error) => {
+            return DoctorCheck::fail(
+                "members.active.kem",
+                DoctorCategory::MembersActive,
+                DoctorSubject::General("members/active".to_string()),
+                format!("Active member KEM keys are invalid: {error}"),
+            )
+        }
+    };
     let message = if suites.x25519_recipients().is_empty() {
         "All active members use hybrid post-quantum (X-Wing) keys".to_string()
     } else {

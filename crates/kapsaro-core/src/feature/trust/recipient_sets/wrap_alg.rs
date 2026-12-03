@@ -43,7 +43,7 @@ pub(crate) fn enforce_wrap_algs_match_members(
         let Some(member) = active_members_by_kid.get(&entry.kid) else {
             continue;
         };
-        let key_kind = kem_public_key_kind(&member.protected.keys.kem);
+        let key_kind = kem_public_key_kind(&member.protected.keys.kem)?;
         if entry.alg.kind() != key_kind {
             return Err(entry.alg.build_mismatch_error(key_kind, &entry.kid));
         }

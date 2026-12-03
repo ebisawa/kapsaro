@@ -298,7 +298,7 @@ fn test_generated_key_has_the_kem_suite_the_caller_requested() {
         .unwrap();
         assert_eq!(saved.result.kem_kind, kem_kind);
         assert_eq!(
-            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem),
+            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem).unwrap(),
             kem_kind
         );
     }

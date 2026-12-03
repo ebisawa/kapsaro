@@ -52,6 +52,7 @@ use crate::support::time::generate_current_timestamp;
 use crate::support::warning::LocalStateWarningCapture;
 use crate::{Error, ErrorKind, Result};
 
+use crate::feature::envelope::suite::SuiteAssessment;
 use crate::service::artifact::verified::{
     EncArtifactKind, ReadableEncArtifact, VerifiedEncArtifact,
 };
@@ -927,6 +928,7 @@ impl TrustPolicyEvaluator {
 
     /// Re-evaluate pre-promotion input trust and post-promotion output trust,
     /// then issue the only capability that can invoke rewrap.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_rewrap<'a, A: VerifiedEncArtifact>(
         &self,
         input_evaluator: &TrustPolicyEvaluator,
@@ -935,6 +937,7 @@ impl TrustPolicyEvaluator {
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
         acceptance: Option<RewrapAcceptance>,
+        suite: SuiteAssessment,
     ) -> Result<TrustDecision<AuthorizedRewrapInput<'a>>> {
         let input = artifact.recipient_set_subject()?;
         let exceptions = self.rewrap_exceptions(
@@ -958,7 +961,7 @@ impl TrustPolicyEvaluator {
         if !requests.is_empty() {
             return Ok(TrustDecision::ReviewRequired(requests));
         }
-        AuthorizedRewrapInput::from_verified(artifact, recipients, key_ctx, options)
+        AuthorizedRewrapInput::from_verified(artifact, recipients, key_ctx, options, suite)
             .map(TrustDecision::Trusted)
     }
 

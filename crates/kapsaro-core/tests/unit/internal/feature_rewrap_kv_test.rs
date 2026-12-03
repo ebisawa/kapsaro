@@ -5,9 +5,10 @@
 
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
+use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
-use crate::feature::rewrap::{rewrap_content, RewrapRequest};
+use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::feature::verify::kv::signature::verify_kv_content;
 use crate::format::content::{EncContent, KvEncContent};
 use crate::format::kv::document::parse_kv_document;
@@ -248,8 +249,15 @@ fn test_rewrap_kv_succeeds_when_only_old_self_wrap_exists() {
     assert_ne!(new_kid, old_kid);
 
     let request = single_rewrap_request(&new_key_ctx, Some(temp_dir.path()), false, false);
+    let before = encrypted.clone();
     let encrypted = KvEncContent::new_unchecked(encrypted);
     let result = rewrap_kv_content(&encrypted, &request);
+    assert_plan_master_key_matches_rewrap(
+        &before,
+        result.as_ref().unwrap(),
+        &request,
+        MasterKeyContinuity::Kept,
+    );
 
     assert!(
         result.is_ok(),
@@ -730,4 +738,63 @@ fn test_rewrap_kv_clear_disclosure_history_resets_disclosed_flags() {
         "cleared content must be parseable: {:?}",
         doc.err()
     );
+}
+
+fn entry_ciphertexts(content: &str) -> Vec<String> {
+    parse_kv_document(content)
+        .unwrap()
+        .lines()
+        .iter()
+        .filter_map(|line| match line {
+            KvEncLine::KV { token, .. } => {
+                let entry: KvEntryValue =
+                    parse_kv_entry_token_with_source(token, "KV entry token").unwrap();
+                Some(entry.ct)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The entry ciphertexts change exactly when the rewrap regenerated the master key.
+fn assert_plan_master_key_matches_rewrap(
+    before: &str,
+    after: &str,
+    request: &RewrapRequest<'_>,
+    expected: MasterKeyContinuity,
+) {
+    let options = RewrapOptions {
+        rotate_key: request.rotate_key,
+        clear_disclosure_history: false,
+        token_codec: Some(TokenCodec::JsonJcs),
+    };
+    let wraps = parse_wrap_from_content(before).wrap;
+    let plan = plan_rewrap_for_wraps(&wraps, &request.target_members, &options);
+    assert_eq!(plan.master_key(), expected);
+
+    let entries_changed = entry_ciphertexts(before) != entry_ciphertexts(after);
+    assert_eq!(entries_changed, expected == MasterKeyContinuity::Rotated);
+}
+
+#[test]
+fn test_rewrap_kv_master_key_follows_the_plan() {
+    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
+    let alice_only = encrypt_kv_for_alice(&temp_dir, &alice_kid, &key_ctx);
+    let alice_and_bob = encrypt_kv_for_alice_and_bob(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
+    let rewrap_and_check = |original: &String, rotate_key, expected| {
+        let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), rotate_key, false);
+        let rewrapped =
+            rewrap_kv_content(&KvEncContent::new_unchecked(original.clone()), &request).unwrap();
+        assert_plan_master_key_matches_rewrap(original, &rewrapped, &request, expected);
+    };
+
+    rewrap_and_check(&alice_only, false, MasterKeyContinuity::Kept);
+    rewrap_and_check(&alice_only, true, MasterKeyContinuity::Rotated);
+    rewrap_and_check(&alice_and_bob, false, MasterKeyContinuity::Kept);
+
+    fs::remove_file(temp_dir.path().join("members/active/bob@example.com.json")).unwrap();
+    rewrap_and_check(&alice_and_bob, false, MasterKeyContinuity::Rotated);
 }

@@ -50,18 +50,27 @@ impl ArtifactContent for KvEncContent {
     }
 }
 
+/// The size limit a reader applies to one artifact format, and how it names that artifact.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ArtifactLoadPolicy {
+pub(crate) struct ArtifactLoadPolicy {
     max_bytes: usize,
     read_subject: &'static str,
 }
 
 impl ArtifactLoadPolicy {
-    pub(super) const fn new(max_bytes: usize, read_subject: &'static str) -> Self {
+    pub(crate) const fn new(max_bytes: usize, read_subject: &'static str) -> Self {
         Self {
             max_bytes,
             read_subject,
         }
+    }
+
+    pub(crate) const fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub(crate) const fn read_subject(&self) -> &'static str {
+        self.read_subject
     }
 }
 
@@ -79,6 +88,13 @@ where
         enforce_text_size(&content, policy, "inline content")?;
         Ok(Self {
             content: C::detect(content)?,
+        })
+    }
+
+    /// Wrap text whose size a write-side check has already accepted.
+    pub(super) fn from_checked(content: impl Into<String>) -> Result<Self> {
+        Ok(Self {
+            content: C::detect(content.into())?,
         })
     }
 

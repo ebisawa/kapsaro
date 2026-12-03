@@ -35,11 +35,7 @@ fn build_rewrap_batch_result_output(outcome: &RewrapBatchView) -> RewrapBatchRes
     RewrapBatchResultOutput {
         success: outcome.failed_files.is_empty(),
         summary: RewrapBatchSummaryOutput {
-            processed_files: outcome
-                .processed_files
-                .iter()
-                .map(|file| file.path.as_str())
-                .collect(),
+            processed_files: outcome.processed_files.iter().map(String::as_str).collect(),
             failed_files: outcome
                 .failed_files
                 .iter()

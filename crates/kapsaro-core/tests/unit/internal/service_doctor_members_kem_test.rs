@@ -5,35 +5,16 @@
 
 use super::check_active_member_kem;
 use crate::crypto::kem::{generate_keypair, KemKeyKind};
-use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::kem_key::encode_kem_public_key;
-use crate::model::public_key::{
-    Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyParts,
-};
+use crate::model::public_key::PublicKey;
+use crate::test_utils::keygen_helpers::build_dummy_public_key;
 
 fn member(handle: &str, kind: KemKeyKind) -> PublicKey {
     let (_, kem_public) = generate_keypair(kind).unwrap();
-    PublicKey::new(PublicKeyParts {
-        subject_handle: handle.to_string(),
-        kid: "KAD1AAAA1111BBBB2222CCCC3333DDDD".to_string(),
-        keys: IdentityKeys {
-            kem: encode_kem_public_key(&kem_public),
-            sig: JwkOkpPublicKey {
-                kty: "OKP".to_string(),
-                crv: "Ed25519".to_string(),
-                x: encode_base64url_nopad(&[1u8; 32]),
-            },
-        },
-        binding_claims: None,
-        attestation: Attestation {
-            method: "ssh".to_string(),
-            pub_: "ssh-ed25519 AAAA test".to_string(),
-            sig: "sig".to_string(),
-        },
-        expires_at: "2030-01-01T00:00:00Z".to_string(),
-        created_at: None,
-        signature: "signature".to_string(),
-    })
+    let mut key = build_dummy_public_key("KAD1AAAA1111BBBB2222CCCC3333DDDD");
+    key.protected.subject_handle = handle.to_string();
+    key.protected.keys.kem = encode_kem_public_key(&kem_public);
+    key
 }
 
 fn message_of(keys: &[PublicKey], member_count: usize) -> Option<String> {

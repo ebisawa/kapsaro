@@ -94,7 +94,6 @@ fn test_cli_write_session_encrypt_uses_opened_workspace_after_path_replacement()
         fixture.session.trust(),
         fixture.session.options(),
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
     let encrypted =

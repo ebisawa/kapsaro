@@ -24,10 +24,6 @@ fn wrap_item(alg: &str, enc_len: usize) -> WrapItem {
     }
 }
 
-fn parse_single(item: WrapItem) -> crate::Result<WrapSet> {
-    WrapSet::parse(&[item], "Document")
-}
-
 #[test]
 fn test_parse_keeps_the_algorithm_and_decodes_enc_per_algorithm() {
     for (alg, enc_len, kind, enc_bytes) in [
@@ -44,7 +40,7 @@ fn test_parse_keeps_the_algorithm_and_decodes_enc_per_algorithm() {
             32,
         ),
     ] {
-        let set = parse_single(wrap_item(alg, enc_len)).unwrap();
+        let set = WrapSet::parse(&[wrap_item(alg, enc_len)], "Document").unwrap();
         let wrap = set
             .find_by_kid_for_member(
                 &Kid::new(KID).unwrap(),

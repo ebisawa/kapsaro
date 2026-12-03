@@ -383,16 +383,13 @@ fn kv_artifact_exposes_entry_named_operations() {
 
 #[test]
 fn suite_notice_is_the_single_representation_of_write_suites() {
-    let notice = SuiteNotice {
+    let _notice = SuiteNotice {
         mixed: Some(MixedSuiteWarning {
             x25519_recipients: vec!["bob@example.com".to_string()],
             history_exposure: true,
         }),
         rotation_advised: true,
     };
-    let path = std::path::Path::new("secrets/default.kvenc");
-    assert_eq!(notice.warnings(path).len(), 2);
-    assert!(notice.rotation_note(path).is_some());
     let _command_notice = |command: &EncryptFileCommand<'_>| command.suite_notice.clone();
     let _plan_notice = |plan: &MutationWriteTrustPlan<'_>| plan.suite_notice.clone();
 }
@@ -431,7 +428,7 @@ fn test_workspace_write_directories_and_resolvers_are_public() {
         options: kapsaro_core::api::trust::WriteTrustOptions,
         input: Vec<u8>,
     ) -> Result<EncryptFileCommand<'a>> {
-        resolve_encrypt_file_command(directories, trust, options, input, None)
+        resolve_encrypt_file_command(directories, trust, options, input)
     }
 
     fn resolve_mutation<'a>(
@@ -471,8 +468,7 @@ fn trust_evaluator_exposes_operation_bound_decisions() {
     let _evaluate_file = TrustPolicyEvaluator::evaluate_file;
     let _evaluate_kv = TrustPolicyEvaluator::evaluate_kv;
     let _evaluate_kv_mutation = TrustPolicyEvaluator::evaluate_kv_mutation;
-    let _rewrite =
-        |input: &AuthorizedRewrapInput<'_>| -> Result<(String, SuiteNotice)> { input.rewrite() };
+    let _rewrite = |input: &AuthorizedRewrapInput<'_>| -> Result<String> { input.rewrite() };
     let _publish = |input: AuthorizedRewrapInput<'_>| -> Result<SuiteNotice> { input.publish() };
     let _suite_notice = |input: &AuthorizedRewrapInput<'_>| input.suite_notice().clone();
     let _review_suite_notice = |review: &RewrapReview| review.suite_notice().clone();

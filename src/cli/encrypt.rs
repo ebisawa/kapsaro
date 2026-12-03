@@ -11,7 +11,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::cli::common::command::{
-    open_cli_write_session, run_write_command_with_trust, CliWriteSession, WriteCommandLabels,
+    open_cli_write_session, run_write_command_with_trust, CliWriteSession, EncryptCommandPlan,
+    WriteCommandLabels,
 };
 use crate::cli::common::context::CliContext;
 use crate::cli::common::output::file::{resolve_encrypted_output_path, save_encrypted_output};
@@ -91,10 +92,9 @@ fn encrypt_under_trust_review(
             session.trust(),
             session.options(),
             input_bytes.to_vec(),
-            output_path,
         )?;
         run_write_command_with_trust(
-            &command,
+            &EncryptCommandPlan::new(&command, output_path),
             WriteCommandLabels {
                 signer_context: None,
                 recipient_context: "encrypt recipients",

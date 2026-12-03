@@ -147,9 +147,7 @@ fn execute_target(
     let mut acceptance: Option<RewrapAcceptance> = None;
     loop {
         decision = match decision {
-            RewrapSessionDecision::Authorized(authorized) => {
-                return authorized.publish();
-            }
+            RewrapSessionDecision::Authorized(authorized) => return authorized.publish(),
             RewrapSessionDecision::ReviewRequired(mut review) => {
                 if review.non_member_signer().is_some() {
                     if !tty::is_interactive() {

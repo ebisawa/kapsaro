@@ -793,10 +793,10 @@ wrap がすべてハイブリッドのファイルに X25519 の鍵を持つ受�
 `rewrap` の結果、コンテンツ鍵を維持したままファイルから X25519 の wrap がなくなると、次の案内が表示されます。
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key --target secrets/app.kvenc' to replace it.
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
 ```
 
-これらのメッセージは標準エラー出力に書き出され、`--quiet` を指定しても抑制されません。`rewrap` は案内をファイルの保存直後に表示するため、同じ一括処理が途中で中断しても案内は失われません。
+これらのメッセージは標準エラー出力に書き出され、`--quiet` を指定しても抑制されません。`rewrap` は案内をファイルの保存直後に表示するため、同じ一括処理が途中で中断しても案内は失われません。案内のコマンドはファイルを絶対パスで指定し、シェルの 1 語になるよう引用しているため、どのディレクトリからでもそのまま貼り付けて実行できます。パスを安全に表示できない場合、案内はコマンドを示さず、`--target` で対象のファイルを指定するよう求めます。
 
 > [!IMPORTANT]
 > Git の履歴には各ファイルの旧版が残り、その X25519 の wrap から同じコンテンツ鍵を取り出せます。移行しても、過去の内容は耐量子の保護を得られません。コンテンツ鍵を更新して保護されるのは以降の版で、旧版は対象になりません。将来の量子計算機で解読されたくないシークレットは、移行後に発行元サービスで値そのものを更新してください。

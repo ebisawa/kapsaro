@@ -52,7 +52,6 @@ fn test_encrypt_wraps_every_active_workspace_member() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
 
@@ -93,7 +92,6 @@ fn test_encrypt_output_member_set_auto_accepts_self_only_non_interactive() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
     let encrypted = execute_encrypt_file_command(&command).unwrap();
@@ -134,7 +132,6 @@ fn test_encrypt_command_coalesces_local_key_pair_expiry_warning() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
 
@@ -205,7 +202,6 @@ fn test_encrypt_accepts_unchanged_review_state_after_confirmation() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
 
@@ -224,7 +220,6 @@ fn test_encrypt_rejects_active_member_change_after_confirmation() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
     fs::rename(
@@ -256,7 +251,6 @@ fn test_encrypt_rejects_trust_store_change_after_confirmation() {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        None,
     )
     .unwrap();
     let bob_kid = list_kids(&fixture.temp_dir.path().join("keys"), BOB_MEMBER_HANDLE)
@@ -299,10 +293,10 @@ fn collect_encrypt_warnings(bob_uses_x_wing: bool) -> Vec<String> {
         &session.trust,
         session.options,
         b"secret".to_vec(),
-        Some(Path::new("/nonexistent/app.env.encrypted")),
     )
     .unwrap()
-    .warnings
+    .suite_notice
+    .warnings(Path::new("/nonexistent/app.env.encrypted"))
 }
 
 #[test]

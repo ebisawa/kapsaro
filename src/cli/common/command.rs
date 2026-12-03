@@ -28,6 +28,7 @@ use kapsaro_core::api::trust::{
 };
 use kapsaro_core::api::workspace::WorkspaceWriteDirectories;
 use kapsaro_core::{Error, Result};
+use std::path::Path;
 use tracing::debug;
 
 #[derive(Clone, Copy)]
@@ -64,7 +65,8 @@ impl CliWriteSession {
 
 pub(crate) trait WriteCommandPlan {
     fn trust_session(&self) -> &TrustCommandSession;
-    fn warnings(&self) -> &[String];
+    /// Everything the operator is told before any confirmation.
+    fn warnings(&self) -> Vec<String>;
     fn signer_trust(&self) -> Option<&SignerTrustOutcome>;
     fn recipient_trust(&self) -> &RecipientTrustOutcome;
 
@@ -186,7 +188,7 @@ where
     review_write_recipient_trust(
         TrustReviewContext {
             trust: plan.trust_session(),
-            warnings: plan.warnings(),
+            warnings: &plan.warnings(),
         },
         build_write_recipient_trust_review_plan(plan, labels),
         print_warnings,
@@ -285,13 +287,37 @@ fn format_recipient_trust(outcome: &RecipientTrustOutcome) -> &'static str {
     }
 }
 
-impl WriteCommandPlan for EncryptFileCommand<'_> {
+/// What the suite warnings call an artifact that is written to standard output.
+const STDOUT_ARTIFACT_LABEL: &str = "standard output";
+
+/// An encryption together with the name its output goes by in the warnings.
+pub(crate) struct EncryptCommandPlan<'a, 'b> {
+    command: &'a EncryptFileCommand<'b>,
+    output_path: Option<&'a Path>,
+}
+
+impl<'a, 'b> EncryptCommandPlan<'a, 'b> {
+    pub(crate) fn new(command: &'a EncryptFileCommand<'b>, output_path: Option<&'a Path>) -> Self {
+        Self {
+            command,
+            output_path,
+        }
+    }
+}
+
+impl WriteCommandPlan for EncryptCommandPlan<'_, '_> {
     fn trust_session(&self) -> &TrustCommandSession {
-        self.trust_session()
+        self.command.trust_session()
     }
 
-    fn warnings(&self) -> &[String] {
-        &self.warnings
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings = self.command.warnings.clone();
+        warnings.extend(
+            self.command
+                .suite_notice
+                .warnings(self.output_path.unwrap_or(Path::new(STDOUT_ARTIFACT_LABEL))),
+        );
+        warnings
     }
 
     fn signer_trust(&self) -> Option<&SignerTrustOutcome> {
@@ -299,11 +325,11 @@ impl WriteCommandPlan for EncryptFileCommand<'_> {
     }
 
     fn recipient_trust(&self) -> &RecipientTrustOutcome {
-        &self.recipient_trust
+        &self.command.recipient_trust
     }
 
     fn ensure_current_after_confirmation(&self) -> Result<()> {
-        EncryptFileCommand::ensure_current_after_confirmation(self)
+        self.command.ensure_current_after_confirmation()
     }
 }
 
@@ -312,8 +338,10 @@ impl WriteCommandPlan for MutationWriteTrustPlan<'_> {
         self.trust_session()
     }
 
-    fn warnings(&self) -> &[String] {
-        &self.warnings
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings = self.warnings.clone();
+        warnings.extend(self.suite_notice.warnings(self.target_path()));
+        warnings
     }
 
     fn signer_trust(&self) -> Option<&SignerTrustOutcome> {

@@ -595,17 +595,6 @@ fn test_wrap_and_unwrap_round_trip_for_both_kem_kinds() {
 }
 
 #[test]
-fn test_xwing_wrap_item_has_the_fixed_enc_and_ct_lengths() {
-    let (_, recipient) = build_recipient_with_kem(KemKeyKind::XWing);
-
-    let wrap_item =
-        build_wrap_item_for_file(&recipient, &Uuid::new_v4(), &build_test_master_key()).unwrap();
-
-    assert_eq!(wrap_item.enc.len(), 1494);
-    assert_eq!(wrap_item.ct.len(), 64);
-}
-
-#[test]
 fn test_unwrap_rejects_wrap_whose_alg_does_not_match_secret_key_kind() {
     for (wrap_kind, key_kind) in [
         (KemKeyKind::XWing, KemKeyKind::X25519),

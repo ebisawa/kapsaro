@@ -4,15 +4,12 @@
 //! File encryption use case.
 //! Resolves recipients through fixed workspace directories, then encrypts and signs one file.
 
-use std::path::Path;
-
 use crate::feature::context::crypto::build_signing_context;
 use crate::feature::encrypt::encrypt_file_content;
-use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::feature::envelope::suite::SuiteNotice;
 use crate::format::content::{EncContent, FileEncContent};
 use crate::service::artifact::readable_output::ensure_readable_output;
-use crate::service::artifact::suite_notice::assess_recipient_suites;
+use crate::service::artifact::suite_notice::assess_mutation_suites;
 use crate::service::artifact::verified::EncArtifactKind;
 use crate::service::trust::review::{
     review_artifact_output_recipient_set, ArtifactOutputRecipientSetReviewInput,
@@ -72,19 +69,12 @@ impl EncryptFileCommand<'_> {
     }
 }
 
-/// What the suite warnings call an artifact that is written to standard output.
-const STDOUT_ARTIFACT_LABEL: &str = "standard output";
-
 /// Resolve one file encryption against the identity the command already fixed.
-///
-/// `output_path` names the file the encryption will be saved to, or is absent
-/// when it goes to standard output; it only labels the warnings.
 pub fn resolve_encrypt_file_command<'a>(
     directories: &'a WorkspaceWriteDirectories,
     trust_session: &'a TrustCommandSession,
     options: WriteTrustOptions,
     input_bytes: Vec<u8>,
-    output_path: Option<&Path>,
 ) -> Result<EncryptFileCommand<'a>> {
     let capabilities = WorkspaceWriteCapabilities::new(directories, trust_session);
     capabilities
@@ -108,14 +98,8 @@ pub fn resolve_encrypt_file_command<'a>(
         .into_iter()
         .collect::<Vec<_>>();
     warnings.extend(trust_plan.warnings().iter().cloned());
-    let suite_notice = assess_recipient_suites(
-        None,
-        trust_plan.workspace_members().verified_recipients(),
-        MasterKeyContinuity::Rotated,
-    )?;
-    warnings.extend(
-        suite_notice.warnings(output_path.unwrap_or_else(|| Path::new(STDOUT_ARTIFACT_LABEL))),
-    );
+    let suite_notice =
+        assess_mutation_suites(None, trust_plan.workspace_members().verified_recipients())?;
 
     Ok(EncryptFileCommand {
         capabilities,

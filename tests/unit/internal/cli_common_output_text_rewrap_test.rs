@@ -4,7 +4,7 @@
 use serial_test::serial;
 
 use super::format_rewrap_batch_outcome_lines;
-use crate::cli::common::output::rewrap::{RewrapBatchView, RewrapFailureView, RewrapProcessedView};
+use crate::cli::common::output::rewrap::{RewrapBatchView, RewrapFailureView};
 use crate::cli::stderr_color_guard::StderrColorGuard;
 
 #[test]
@@ -24,9 +24,7 @@ fn test_format_rewrap_batch_outcome_lines_keeps_long_paths_and_errors_inline() {
         "checking every candidate recipient key ".repeat(4)
     );
     let view = RewrapBatchView {
-        processed_files: vec![RewrapProcessedView {
-            path: processed_path,
-        }],
+        processed_files: vec![processed_path],
         failed_files: vec![RewrapFailureView {
             path: failed_path,
             error,

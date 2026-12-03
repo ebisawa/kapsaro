@@ -8,13 +8,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::feature::envelope::suite::{assess_wrap_suites, SuiteNotice, WrapSuiteSet};
+use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::model::common::WrapItem;
 use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::suite_notice::assess_recipient_suites;
 use crate::service::artifact::verified::{EncArtifactKind, VerifiedEncArtifact};
 use crate::service::artifact::ReviewedTextFile;
 use crate::service::file::output::output_scope;
@@ -259,10 +260,9 @@ fn assess_rewrap_suites(
     options: RewrapOptions,
 ) -> Result<SuiteNotice> {
     let before = WrapSuiteSet::from_wrap_items(wrap_items)?;
-    let after = WrapSuiteSet::from_recipients(recipients.keys())?;
     let master_key =
         rewrap_master_key_continuity(wrap_items, recipients.keys(), options.rotate_key);
-    Ok(assess_wrap_suites(Some(&before), &after, master_key))
+    assess_recipient_suites(Some(&before), recipients.keys(), master_key)
 }
 
 fn verify_rewrap_artifact<A: VerifiedEncArtifact>(
@@ -315,7 +315,7 @@ impl<'a> AuthorizedRewrapInput<'a> {
     /// The text is refused when it exceeds what a reader accepts, so a rewrap
     /// that grows the document past the limits never produces a file that
     /// could not be read back.
-    pub fn rewrite(&self) -> Result<(String, SuiteNotice)> {
+    pub fn rewrite(&self) -> Result<String> {
         let rewritten = rewrap_content(
             &self.content,
             &RewrapRequest {
@@ -327,19 +327,19 @@ impl<'a> AuthorizedRewrapInput<'a> {
             },
         )?;
         ensure_readable_output(EncArtifactKind::of(&self.content), &rewritten)?;
-        Ok((rewritten, self.suite.clone()))
+        Ok(rewritten)
     }
 
     /// Rewrite and atomically publish through the reviewed filesystem capability.
     pub fn publish(self) -> Result<SuiteNotice> {
-        let (rewritten, notice) = self.rewrite()?;
+        let rewritten = self.rewrite()?;
         let target = self.publish_target.ok_or_else(|| {
             crate::Error::build_invalid_operation_error(
                 "This rewrap authorization has no publish target".to_string(),
             )
         })?;
         target.publish(&rewritten)?;
-        Ok(notice)
+        Ok(self.suite)
     }
 
     fn with_publish_target(mut self, target: RewrapPublishTarget) -> Self {

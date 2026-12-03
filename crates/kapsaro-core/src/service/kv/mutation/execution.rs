@@ -202,7 +202,6 @@ where
     with_exclusive_locked_directory(secrets_dir.as_ref(), |locked_secrets_dir| {
         let encrypted =
             commit_kv_mutation(plan, reviewed, authorized_operation, locked_secrets_dir)?;
-        ensure_readable_output(EncArtifactKind::Kv, &encrypted)?;
         plan.review
             .save_replacement_at(&plan.capabilities, locked_secrets_dir, &encrypted)
     })
@@ -279,6 +278,7 @@ where
         plan.capabilities.key_context().inner(),
     );
     let encrypted = create_operation(None, plan.review.recipients(), &write_ctx)?;
+    ensure_readable_output(EncArtifactKind::Kv, &encrypted)?;
     let content = plan.review.encrypted_content(encrypted.clone());
     let sid = review_new_kv_recipient_set(plan, &content, confirm_recipient_set)?;
     run_post_recipient_approval_hook();

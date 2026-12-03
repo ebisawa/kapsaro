@@ -64,12 +64,12 @@ impl Fixture {
 
     /// Adds the workspace, owner member handle and home/identity environment to a command.
     pub fn with_context<'a>(&self, command: &'a mut StdCommand) -> &'a mut StdCommand {
-        command
-            .arg("--workspace")
-            .arg(self.workspace.path())
-            .args(["--member-handle", TEST_MEMBER_HANDLE])
-            .env("KAPSARO_HOME", self.home.path())
-            .env("KAPSARO_SSH_IDENTITY", &self.ssh_priv)
+        apply_owner_context(
+            command,
+            self.workspace.path(),
+            self.home.path(),
+            &self.ssh_priv,
+        )
     }
 }
 
@@ -195,13 +195,22 @@ pub fn approve_member_key(
 /// Builds `kapsaro rewrap` for the owner member without running it.
 pub fn rewrap_std_command(workspace: &Path, home: &Path, ssh_priv: &Path) -> StdCommand {
     let mut command = kapsaro_std_cmd();
+    command.arg("rewrap");
+    apply_owner_context(&mut command, workspace, home, ssh_priv);
     command
-        .arg("rewrap")
+}
+
+/// Adds the workspace, owner member handle and home/identity environment to a command.
+fn apply_owner_context<'a>(
+    command: &'a mut StdCommand,
+    workspace: &Path,
+    home: &Path,
+    ssh_priv: &Path,
+) -> &'a mut StdCommand {
+    command
         .arg("--workspace")
         .arg(workspace)
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
+        .args(["--member-handle", TEST_MEMBER_HANDLE])
         .env("KAPSARO_HOME", home)
-        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap());
-    command
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv)
 }

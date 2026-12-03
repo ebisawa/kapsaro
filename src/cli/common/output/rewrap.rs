@@ -29,12 +29,8 @@ pub(crate) struct RewrapFailureView {
     pub(crate) error: String,
 }
 
-pub(crate) struct RewrapProcessedView {
-    pub(crate) path: String,
-}
-
 pub(crate) struct RewrapBatchView {
-    pub(crate) processed_files: Vec<RewrapProcessedView>,
+    pub(crate) processed_files: Vec<String>,
     pub(crate) failed_files: Vec<RewrapFailureView>,
 }
 
@@ -47,9 +43,7 @@ pub(crate) fn print_rewrap_batch_outcome(
         processed_files: outcome
             .processed_files
             .iter()
-            .map(|file| RewrapProcessedView {
-                path: format_path_relative_to_cwd(&file.output_path),
-            })
+            .map(|file| format_path_relative_to_cwd(&file.output_path))
             .collect(),
         failed_files: outcome
             .failed_files
@@ -60,16 +54,16 @@ pub(crate) fn print_rewrap_batch_outcome(
             })
             .collect(),
     };
-    let text_is_printed = !json_output && (!quiet || !view.failed_files.is_empty());
     print_json_or_text(
         json_output,
         || print_rewrap_batch_json(&view),
         || {
-            if text_is_printed {
+            if !quiet || !view.failed_files.is_empty() {
                 print_rewrap_batch_text(&view);
             }
         },
     )?;
+
     if !view.failed_files.is_empty() {
         return Err(Error::build_config_error(format!(
             "Failed to rewrap {} file(s). See errors above.",

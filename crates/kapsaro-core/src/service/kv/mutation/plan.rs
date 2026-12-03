@@ -5,10 +5,10 @@
 //! Builds the immutable review snapshot consumed by mutation execution.
 
 use crate::feature::context::crypto::LocalKeyIdentity;
-use crate::feature::envelope::suite::{MasterKeyContinuity, SuiteNotice, WrapSuiteSet};
+use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::envelope::wrap_set::WrapSet;
 use crate::format::content::KvEncContent;
-use crate::service::artifact::suite_notice::assess_recipient_suites;
+use crate::service::artifact::suite_notice::assess_mutation_suites;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::KvEncArtifact;
 use crate::service::trust::{
@@ -44,6 +44,11 @@ impl MutationWriteTrustPlan<'_> {
 
     pub fn trust_session(&self) -> &TrustCommandSession {
         self.capabilities.trust()
+    }
+
+    /// The path of the file this mutation writes.
+    pub fn target_path(&self) -> &std::path::Path {
+        &self.review.target().file_path
     }
 
     #[cfg(test)]
@@ -149,14 +154,16 @@ fn resolve_mutation_write_review_context(
         command.capabilities,
         operation_options.allow_expired_key(),
     )?;
-    let suite_notice = assess_mutation_suites(&review, existing_signer.existing_suites.as_ref())?;
-    let mut warnings = collect_mutation_write_warnings(
+    let suite_notice = assess_mutation_suites(
+        existing_signer.existing_suites.as_ref(),
+        &review.recipients().verified_members,
+    )?;
+    let warnings = collect_mutation_write_warnings(
         command.warnings.clone(),
         existing_signer.selected_key_expiry,
         existing_signer.warnings.clone(),
         recipient_review.warnings(),
     );
-    warnings.extend(suite_notice.warnings(&command.target.file_path));
     Ok(MutationWriteReviewContext {
         recipient_review,
         review,
@@ -164,21 +171,6 @@ fn resolve_mutation_write_review_context(
         warnings,
         suite_notice,
     })
-}
-
-/// The suites of a mutation: a kept content key for an existing file, a new one otherwise.
-///
-/// `existing` is what the review already read off the file's wraps.
-fn assess_mutation_suites(
-    review: &MutationReviewSnapshot,
-    existing: Option<&WrapSuiteSet>,
-) -> Result<SuiteNotice> {
-    let master_key = if existing.is_some() {
-        MasterKeyContinuity::Kept
-    } else {
-        MasterKeyContinuity::Rotated
-    };
-    assess_recipient_suites(existing, &review.recipients().verified_members, master_key)
 }
 
 fn build_mutation_write_trust_plan<'a>(

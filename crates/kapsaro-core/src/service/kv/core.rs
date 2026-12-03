@@ -10,7 +10,7 @@ use std::io::Read;
 
 use crate::feature::context::crypto::DecryptionKeyInfo;
 use crate::feature::envelope::key_possession::verify_kv_key_possession;
-use crate::feature::envelope::suite::{MasterKeyContinuity, SuiteNotice, WrapSuiteSet};
+use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::{
     decrypt_kv_document_with_context, decrypt_kv_single_entry_with_context,
@@ -31,7 +31,7 @@ use crate::model::common::WrapItem;
 use crate::model::kv_enc::verified::VerifiedKvEncDocument;
 use crate::model::verification::SignatureVerificationProof;
 use crate::service::artifact::readable_output::ensure_readable_output;
-use crate::service::artifact::suite_notice::assess_recipient_suites;
+use crate::service::artifact::suite_notice::assess_mutation_suites;
 use crate::service::artifact::verified::{
     EncArtifactKind, ReadableEncArtifact, VerifiedEncArtifact,
 };
@@ -126,10 +126,7 @@ struct KvFacadeWriteInput<'a> {
     ctx: KvWriteContext<'a>,
 }
 
-const KV_ENC_READ_SUBJECT: &str = "kv-enc artifact";
-
-const KV_ENC_LOAD_POLICY: ArtifactLoadPolicy =
-    ArtifactLoadPolicy::new(MAX_KV_ENC_FILE_SIZE, KV_ENC_READ_SUBJECT);
+const KV_ENC_LOAD_POLICY: ArtifactLoadPolicy = EncArtifactKind::Kv.load_policy();
 
 /// Load a bounded dotenv input for KV import.
 pub fn load_import_text(target: &FileInputTarget) -> Result<String> {
@@ -168,8 +165,12 @@ impl KvEncArtifact {
     where
         D: DirectoryFd,
     {
-        let content =
-            load_text_with_limit_at(dir, name, MAX_KV_ENC_FILE_SIZE, KV_ENC_READ_SUBJECT)?;
+        let content = load_text_with_limit_at(
+            dir,
+            name,
+            KV_ENC_LOAD_POLICY.max_bytes(),
+            KV_ENC_LOAD_POLICY.read_subject(),
+        )?;
         let source_name = format_path_relative_to_cwd(&dir.path().join(name));
         KvEncContent::detect_with_source(content, source_name)
             .map(|content| Self::from_text(ArtifactText::from_content(content)))
@@ -199,8 +200,7 @@ impl KvEncArtifact {
         recipients: &RecipientKeys,
         key_ctx: &KeyContext,
     ) -> Result<(Self, SuiteNotice)> {
-        let notice =
-            assess_recipient_suites(None, recipients.keys(), MasterKeyContinuity::Rotated)?;
+        let notice = assess_mutation_suites(None, recipients.keys())?;
         let internal_entries = into_internal_entries(entries);
         let artifact =
             Self::rewrite_internal_entries(None, &internal_entries, recipients, key_ctx)?;
@@ -227,7 +227,7 @@ impl KvEncArtifact {
     /// Wrap text a write produced, refusing a document no later read accepts.
     fn from_written(text: &str) -> Result<Self> {
         ensure_readable_output(EncArtifactKind::Kv, text)?;
-        Self::parse(text)
+        ArtifactText::from_checked(text).map(Self::from_text)
     }
 
     fn from_text(text: ArtifactText<KvEncContent>) -> Self {
@@ -360,11 +360,7 @@ impl<'a> AuthorizedKvMutation<'a> {
     /// The suites a write that keeps the content key leaves on the bound artifact.
     fn assess_kept_master_key(&self) -> Result<SuiteNotice> {
         let before = WrapSuiteSet::from_wrap_items(&self.artifact.inner().document().wrap().wrap)?;
-        assess_recipient_suites(
-            Some(&before),
-            self.recipients.keys(),
-            MasterKeyContinuity::Kept,
-        )
+        assess_mutation_suites(Some(&before), self.recipients.keys())
     }
 
     /// Remove an entry using the bound artifact, recipients, and signing key.

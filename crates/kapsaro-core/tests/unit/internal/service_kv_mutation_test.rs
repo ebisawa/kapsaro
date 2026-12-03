@@ -1768,13 +1768,9 @@ fn test_set_plan_names_the_x25519_recipient_beside_an_x_wing_recipient() {
             crate::support::path::format_path_relative_to_cwd(&target),
             ALICE_MEMBER_HANDLE
         );
-        assert!(plan.warnings.contains(&expected), "{:?}", plan.warnings);
         assert_eq!(
-            plan.warnings
-                .iter()
-                .filter(|warning| warning.contains("quantum"))
-                .count(),
-            1
+            plan.suite_notice.warnings(plan.target_path()),
+            vec![expected]
         );
     });
 }

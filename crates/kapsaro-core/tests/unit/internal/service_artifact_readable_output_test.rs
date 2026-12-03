@@ -1,7 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests that an output past the limits readers enforce is refused before it replaces a stored artifact.
+//! Tests that an output past the limits readers enforce is refused before anything is written.
 
 use super::{ensure_readable_output, ensure_size_within};
 use crate::service::artifact::verified::EncArtifactKind;
@@ -12,10 +12,7 @@ fn test_size_within_the_limit_is_accepted_and_one_byte_past_it_is_refused() {
     let error = ensure_size_within(101, 100, "kv-enc artifact").unwrap_err();
     let message = error.to_string();
     assert!(message.contains("101 bytes > 100 bytes"), "{message}");
-    assert!(
-        message.contains("existing file is left unchanged"),
-        "{message}"
-    );
+    assert!(message.contains("nothing was written"), "{message}");
 }
 
 #[test]

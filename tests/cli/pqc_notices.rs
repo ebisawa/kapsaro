@@ -17,8 +17,8 @@ const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attack
 const HISTORY_EXPOSURE_SENTENCE: &str =
     "Adding X25519 recipients keeps the current content key, so earlier versions of";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
-const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key --target ";
-const ROTATION_NOTE_END: &str = "default.kvenc' to replace it.";
+const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
+const ROTATION_NOTE_END: &str = "default.kvenc'";
 
 fn rotate_bob_to_xwing(fixture: &Fixture) {
     cmd()

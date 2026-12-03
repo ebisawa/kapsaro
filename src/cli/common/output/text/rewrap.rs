@@ -18,7 +18,7 @@ pub(crate) fn print_rewrap_batch_outcome(outcome: &RewrapBatchView) {
 fn format_rewrap_batch_outcome_lines(outcome: &RewrapBatchView) -> Vec<String> {
     let mut lines = Vec::new();
     for file in &outcome.processed_files {
-        lines.extend(layout::format_value_lines("Rewrapped: ", &file.path));
+        lines.extend(layout::format_value_lines("Rewrapped: ", file));
     }
     for file in &outcome.failed_files {
         lines.extend(format_rewrap_failure_lines(file));

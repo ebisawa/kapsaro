@@ -28,7 +28,6 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 subtle = "2"
 toml = "1.0"
 shellexpand = "3"
-tempfile = "3"
 tracing = "0.1"
 thiserror = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"], optional = true }
@@ -48,6 +47,7 @@ kapsaro-core = { path = ".", default-features = false, features = ["cli-test-sup
 http = "1"
 serial_test = "4"
 hex = "0.4"
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [[test]]

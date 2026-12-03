@@ -4,6 +4,7 @@
 //! Public key verification.
 
 use crate::crypto::sign::verify_detached_signature;
+use crate::error::KID_INVALID_RULE;
 use crate::feature::context::expiry::{
     check_key_expiry, enforce_recipient_key_not_expired, KeyExpiryStatus,
 };
@@ -165,7 +166,7 @@ fn verify_derived_kid(public_key: &PublicKey) -> Result<()> {
     let mut protected_without_kid = serde_json::to_value(&public_key.protected)?;
     let object = protected_without_kid.as_object_mut().ok_or_else(|| {
         Error::build_verification_error(
-            "V-KID-DERIVED",
+            KID_INVALID_RULE,
             "PublicKey protected must be a JSON object",
         )
     })?;
@@ -174,7 +175,7 @@ fn verify_derived_kid(public_key: &PublicKey) -> Result<()> {
     let derived_kid = derive_public_key_kid(&protected_without_kid)?;
     if public_key.protected.kid != derived_kid {
         return Err(Error::build_verification_error(
-            "V-KID-DERIVED",
+            KID_INVALID_RULE,
             format!(
                 "PublicKey protected.kid '{}' does not match derived kid '{}'",
                 format_kid_display_lossy(&public_key.protected.kid),

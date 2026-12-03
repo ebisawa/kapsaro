@@ -35,7 +35,7 @@ impl GitHubVerificationApi for FakeGitHubApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -53,7 +53,7 @@ impl GitHubVerificationApi for FakeGitHubApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -109,7 +109,7 @@ impl GitHubVerificationApi for RecordingGitHubApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -129,7 +129,7 @@ impl GitHubVerificationApi for RecordingGitHubApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -212,7 +212,7 @@ async fn test_verify_github_account_rejects_id_mismatch() {
 
     let error = result.expect_err("expected verify error");
     assert_eq!(error.kind(), ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert!(
         error
             .format_user_message()
@@ -246,7 +246,7 @@ async fn test_verify_github_account_propagates_keys_api_error() {
     let api = FakeGitHubApi {
         user_by_id_result: Ok((42, "alice".to_string())),
         keys_result: Err(Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            "E_ONLINE_API_ERROR".to_string(),
             "keys endpoint failed".to_string(),
         )),
     };
@@ -255,7 +255,7 @@ async fn test_verify_github_account_propagates_keys_api_error() {
 
     let error = result.expect_err("expected verify error");
     assert_eq!(error.kind(), ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert_eq!(error.format_user_message(), "keys endpoint failed");
 }
 

@@ -32,7 +32,7 @@ impl GitHubAccountLookupApi for FakeGitHubAccountLookupApi {
                     ))
                 }
                 Err(other) => Err(Error::build_verification_error(
-                    "V-GITHUB-API".to_string(),
+                    "E_ONLINE_API_ERROR".to_string(),
                     other.to_string(),
                 )),
             }
@@ -84,7 +84,7 @@ async fn test_resolve_github_account_by_login_propagates_api_error() {
     let calls = Arc::new(AtomicUsize::new(0));
     let api = FakeGitHubAccountLookupApi {
         user_by_login_result: Err(Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            "E_ONLINE_API_ERROR".to_string(),
             "lookup failed".to_string(),
         )),
         calls: Arc::clone(&calls),
@@ -94,7 +94,7 @@ async fn test_resolve_github_account_by_login_propagates_api_error() {
 
     let error = result.expect_err("expected verify error");
     assert_eq!(error.kind(), ErrorKind::Verify);
-    assert_eq!(error.rule(), Some("V-GITHUB-API"));
+    assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));
     assert_eq!(error.format_user_message(), "lookup failed");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

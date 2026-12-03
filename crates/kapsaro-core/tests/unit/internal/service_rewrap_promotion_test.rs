@@ -376,7 +376,7 @@ fn test_build_promotion_review_session_keeps_later_prompt_after_verifier_error()
     let session = build_promotion_review_session_with_verifier(&review_plan, |candidate| {
         if candidate.review.member_handle == "alice@example.com" {
             return Err(crate::Error::build_verification_error(
-                "V-GITHUB-API".to_string(),
+                "E_ONLINE_API_ERROR".to_string(),
                 "GitHub API unavailable".to_string(),
             ));
         }

@@ -6,6 +6,7 @@
 //! Shared between pre-flight key verification, online verification, and
 //! key-generation account lookup.
 
+use crate::error::{ONLINE_API_ERROR_RULE, ONLINE_USER_NOT_FOUND_RULE};
 use crate::model::public_key::GithubAccount;
 use crate::support::limits::MAX_GITHUB_RESPONSE_SIZE;
 use crate::support::validation;
@@ -86,7 +87,7 @@ fn rate_limit_error(response: &reqwest::Response) -> Option<Error> {
         .map(|value| format!(" Retry after {} seconds.", value))
         .unwrap_or_default();
     Some(Error::build_verification_error(
-        "V-GITHUB-API".to_string(),
+        ONLINE_API_ERROR_RULE.to_string(),
         format!(
             "GitHub API rate limit reached (status: {}).{} Unauthenticated \
              requests share a low hourly quota.",
@@ -136,7 +137,7 @@ where
 {
     let response = client.get(url.as_str()).send().await.map_err(|e| {
         Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!("Failed to fetch GitHub user: {}", e),
         )
     })?;
@@ -157,8 +158,13 @@ where
     }
     let status = response.status();
     if !status.is_success() {
+        let rule = if status == reqwest::StatusCode::NOT_FOUND {
+            ONLINE_USER_NOT_FOUND_RULE
+        } else {
+            ONLINE_API_ERROR_RULE
+        };
         return Err(Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            rule.to_string(),
             format!(
                 "GitHub user not found for {} (status: {})",
                 context_label, status
@@ -181,7 +187,7 @@ where
     let body = load_capped_body(response, subject).await?;
     serde_json::from_slice(&body).map_err(|e| {
         Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!("Failed to parse {}: {}", subject, e),
         )
     })
@@ -191,13 +197,13 @@ async fn load_capped_body(mut response: reqwest::Response, subject: &str) -> Res
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| {
         Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!("Failed to read {}: {}", subject, e),
         )
     })? {
         if body.len() + chunk.len() > MAX_GITHUB_RESPONSE_SIZE {
             return Err(Error::build_verification_error(
-                "V-GITHUB-API".to_string(),
+                ONLINE_API_ERROR_RULE.to_string(),
                 format!(
                     "{} exceeds the maximum size of {} bytes",
                     subject, MAX_GITHUB_RESPONSE_SIZE
@@ -279,7 +285,7 @@ async fn fetch_github_keys_with_url(
 ) -> Result<Vec<GitHubKeyRecord>> {
     let response = client.get(url.as_str()).send().await.map_err(|e| {
         Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!("Failed to fetch GitHub keys: {}", e),
         )
     })?;
@@ -292,7 +298,7 @@ async fn parse_github_keys(response: reqwest::Response) -> Result<Vec<GitHubKeyR
     }
     if !response.status().is_success() {
         return Err(Error::build_verification_error(
-            "V-GITHUB-API".to_string(),
+            ONLINE_API_ERROR_RULE.to_string(),
             format!("GitHub API returned status: {}", response.status()),
         ));
     }

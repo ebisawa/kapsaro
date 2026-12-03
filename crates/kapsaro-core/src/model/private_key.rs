@@ -115,10 +115,50 @@ pub struct PrivateKeyPlaintext {
 #[zeroize(drop)]
 #[serde(deny_unknown_fields)]
 pub struct IdentityKeysPrivate {
-    /// KEM key pair (X25519).
-    pub kem: JwkOkpPrivateKey,
+    /// KEM key pair (X25519 or X-Wing).
+    pub kem: JwkKemPrivateKey,
     /// Sig key pair (Ed25519).
     pub sig: JwkOkpPrivateKey,
+}
+
+/// KEM private key in either supported JWK form.
+///
+/// The two forms have disjoint field sets and each rejects unknown fields, so
+/// an object that mixes fields of both forms matches neither variant. Every
+/// variant zeroizes its secret on drop.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Zeroize)]
+#[serde(untagged)]
+pub enum JwkKemPrivateKey {
+    /// X25519 key pair (`kty = "OKP"`, `crv = "X25519"`).
+    Okp(JwkOkpPrivateKey),
+    /// X-Wing key pair (`kty = "AKP"`, `alg = "MLKEM768-X25519"`).
+    Akp(JwkAkpPrivateKey),
+}
+
+/// JWK/AKP private key for the X-Wing hybrid KEM.
+///
+/// `priv` is the 32-byte seed; `pub` is kept for PublicKey reconstruction.
+#[derive(Serialize, Deserialize, PartialEq, Zeroize)]
+#[zeroize(drop)]
+#[serde(deny_unknown_fields)]
+pub struct JwkAkpPrivateKey {
+    pub kty: String,
+    pub alg: String,
+    #[serde(rename = "pub")]
+    pub pub_: String,
+    #[serde(rename = "priv")]
+    pub priv_: String,
+}
+
+impl std::fmt::Debug for JwkAkpPrivateKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JwkAkpPrivateKey")
+            .field("kty", &self.kty)
+            .field("alg", &self.alg)
+            .field("pub", &self.pub_)
+            .field("priv", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// JWK/OKP private key (RFC 7517 / RFC 8037).

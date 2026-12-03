@@ -10,6 +10,7 @@ use crate::cli::key::find_kid_in_member_dir;
 use kapsaro_core::test_support::domain::private_key::PrivateKey;
 use kapsaro_core::test_support::domain::wire::format;
 use predicates::prelude::*;
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
@@ -477,4 +478,55 @@ fn test_key_new_no_activate_option() {
 
     // Keep temp directories alive
     drop(ssh_temp);
+}
+
+fn load_generated_kem_key(home: &Path) -> Value {
+    let member_dir = home.join("keys").join(TEST_MEMBER_HANDLE);
+    let kid = find_kid_in_member_dir(&member_dir);
+    let public_json = fs::read_to_string(member_dir.join(kid).join("public.json")).unwrap();
+    let public_key: Value = serde_json::from_str(&public_json).unwrap();
+    public_key["protected"]["keys"]["kem"].clone()
+}
+
+#[test]
+fn test_key_new_generates_xwing_kem_key_by_default() {
+    let temp_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+
+    build_auto_key_new_command(temp_dir.path(), temp_dir.path(), &ssh_priv)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+
+    let kem = load_generated_kem_key(temp_dir.path());
+    assert_eq!(kem["kty"], "AKP");
+    assert_eq!(kem["alg"], "MLKEM768-X25519");
+}
+
+#[test]
+fn test_key_new_no_pqc_generates_x25519_kem_key() {
+    let temp_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+
+    build_auto_key_new_command(temp_dir.path(), temp_dir.path(), &ssh_priv)
+        .arg("--no-pqc")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: X25519"));
+
+    let kem = load_generated_kem_key(temp_dir.path());
+    assert_eq!(kem["kty"], "OKP");
+    assert_eq!(kem["crv"], "X25519");
+}
+
+#[test]
+fn test_no_pqc_is_rejected_by_commands_that_do_not_generate_keys() {
+    for command in ["encrypt", "rewrap", "member"] {
+        cmd()
+            .arg(command)
+            .arg("--no-pqc")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("unexpected argument '--no-pqc'"));
+    }
 }

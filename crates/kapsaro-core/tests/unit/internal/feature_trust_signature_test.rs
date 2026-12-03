@@ -3,6 +3,7 @@
 
 //! Unit tests for trust store signing
 
+use crate::crypto::kem::KemKeyKind;
 use crate::feature::key::material::generate_keypairs;
 use crate::feature::trust::signature::sign_trust_store;
 use crate::format::codec::base64_public::encode_base64url_nopad;
@@ -26,15 +27,15 @@ fn build_self_signed_public_key(
     let sig_x = encode_base64url_nopad(&verifying_key.to_bytes());
 
     // Generate X25519 KEM key pair
-    let keypairs = generate_keypairs().unwrap();
-    let kem_x = encode_base64url_nopad(keypairs.kem_pk.as_bytes());
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    let kem_x = encode_base64url_nopad(keypairs.kem_pk.as_slice());
 
     let identity_keys = IdentityKeys {
-        kem: JwkOkpPublicKey {
+        kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: jwk::CURVE_X25519.to_string(),
             x: kem_x,
-        },
+        }),
         sig: JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: jwk::CURVE_ED25519.to_string(),

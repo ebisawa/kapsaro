@@ -1,7 +1,9 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::crypto::kem::{derive_public_key_from_secret, X25519PublicKey, X25519SecretKey};
+use crate::crypto::kem::{
+    derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519PublicKey, X25519SecretKey,
+};
 use crate::feature::context::crypto::decode_kem_secret_key;
 use crate::feature::decrypt::file::decrypt_file_payload;
 use crate::feature::envelope::binding::build_file_wrap_info;
@@ -77,8 +79,13 @@ pub(super) fn generate_x25519_keypair(seed: [u8; 32]) -> (X25519SecretKey, X2551
     clamped[31] &= 127;
     clamped[31] |= 64;
 
-    let secret = X25519SecretKey::from_bytes(clamped);
-    let public = derive_public_key_from_secret(&secret).unwrap();
+    let secret = KemSecretKey::X25519(X25519SecretKey::from_bytes(clamped));
+    let KemPublicKey::X25519(public) = derive_public_key_from_secret(&secret).unwrap() else {
+        panic!("an X25519 secret key must derive an X25519 public key");
+    };
+    let KemSecretKey::X25519(secret) = secret else {
+        unreachable!();
+    };
 
     (secret, public)
 }
@@ -108,11 +115,11 @@ pub(super) fn build_test_public_key(member_handle: &str, kid: &str, kem_pub: &st
             subject_handle: member_handle.to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: kem_pub.to_string(),
-                },
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -142,12 +149,12 @@ pub(super) fn build_test_private_key(
 
     PrivateKeyPlaintext {
         keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
+            kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: pk_b64,
                 d: sk_b64,
-            },
+            }),
             sig: JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),

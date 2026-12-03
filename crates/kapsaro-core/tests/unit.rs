@@ -30,6 +30,8 @@ pub mod file_input_concurrency_test;
 pub mod format_token_encode_test;
 #[path = "unit/external/golden_v0_99_compat_test.rs"]
 pub mod golden_v0_99_compat_test;
+#[path = "unit/external/golden_xwing_compat_test.rs"]
+pub mod golden_xwing_compat_test;
 #[path = "unit/external/io_keystore_paths_security_test.rs"]
 pub mod io_keystore_paths_security_test;
 #[path = "unit/external/io_ssh_protocol_key_descriptor_test.rs"]

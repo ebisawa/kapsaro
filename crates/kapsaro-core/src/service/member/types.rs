@@ -47,7 +47,7 @@ pub struct MemberDocumentView {
     pub kid: String,
     pub expires_at: String,
     pub created_at: Option<String>,
-    pub kem_curve: String,
+    pub kem_algorithm: String,
     pub sig_curve: String,
     pub ssh_attestation_fingerprint: String,
     pub github_claim: Option<MemberGithubClaim>,

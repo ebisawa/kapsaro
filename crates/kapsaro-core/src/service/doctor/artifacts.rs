@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::feature::artifact::{artifact_recipient_evidence, verify_artifact_signature};
+use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::trust::judgment::{
     build_active_members_by_kid, ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch,
 };
@@ -172,8 +173,31 @@ fn check_artifact(artifact: &ArtifactRef, active_members: &ActiveMemberIndex) ->
         checks.extend(check_signer(&proof, active_members_by_kid, &subject));
         checks.extend(check_recipients(&content, active_members_by_kid, &subject));
     }
+    checks.extend(check_hpke_suite(&content, &subject));
     checks.extend(check_disclosure_history(&content, &subject));
     checks
+}
+
+/// Report which suites protect the artifact; the answer is information only.
+///
+/// An artifact whose wraps cannot be read has already failed the signature
+/// check, so it has nothing to add here.
+fn check_hpke_suite(content: &EncContent, subject: &DoctorSubject) -> Option<DoctorCheck> {
+    let suites = WrapSuiteSet::from_content(content).ok()?;
+    let message = if suites.is_fully_hybrid() {
+        "All recipients use hybrid post-quantum (X-Wing) wraps".to_string()
+    } else {
+        format!(
+            "Not fully hybrid; X25519 recipients: {}",
+            suites.x25519_recipients().join(", ")
+        )
+    };
+    Some(DoctorCheck::ok(
+        "artifact.hpke_suite",
+        DoctorCategory::Artifacts,
+        subject.clone(),
+        message,
+    ))
 }
 
 enum ArtifactContentCheck {

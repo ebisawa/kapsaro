@@ -10,9 +10,11 @@ use crate::feature::context::crypto::DecryptionKeyInfo;
 use crate::format::content::EncContent;
 use crate::model::common::WrapItem;
 use crate::model::verification::SignatureVerificationProof;
+use crate::service::artifact_text::ArtifactLoadPolicy;
 use crate::service::key::KeyContext;
 use crate::service::operation::OperationOptions;
 use crate::service::trust::{ReadTrustExceptions, RecipientSetSubject};
+use crate::support::limits::{MAX_JSON_DOCUMENT_READ_SIZE, MAX_KV_ENC_FILE_SIZE};
 use crate::Result;
 
 /// Artifact kind bound into review and acceptance state.
@@ -20,6 +22,24 @@ use crate::Result;
 pub(crate) enum EncArtifactKind {
     File,
     Kv,
+}
+
+impl EncArtifactKind {
+    /// The kind of an artifact's serialized content.
+    pub(crate) fn of(content: &EncContent) -> Self {
+        match content {
+            EncContent::FileEnc(_) => Self::File,
+            EncContent::KvEnc(_) => Self::Kv,
+        }
+    }
+
+    /// The size limit readers apply to artifacts of this kind.
+    pub(crate) const fn load_policy(self) -> ArtifactLoadPolicy {
+        match self {
+            Self::File => ArtifactLoadPolicy::new(MAX_JSON_DOCUMENT_READ_SIZE, "file-enc artifact"),
+            Self::Kv => ArtifactLoadPolicy::new(MAX_KV_ENC_FILE_SIZE, "kv-enc artifact"),
+        }
+    }
 }
 
 /// Signature-verified artifact whose trust evaluation and key binding are

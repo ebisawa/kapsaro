@@ -3,20 +3,22 @@
 
 //! Unit tests for crypto module
 
-use crate::crypto::kem::{derive_public_key_from_secret, X25519PublicKey, X25519SecretKey};
+use crate::crypto::kem::{
+    derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519SecretKey,
+};
 use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
 use serde::{Deserialize, Serialize};
 
 // Test helper to generate X25519 keypair from seed
-fn generate_x25519_keypair(seed: [u8; 32]) -> (X25519SecretKey, X25519PublicKey) {
+fn generate_x25519_keypair(seed: [u8; 32]) -> (KemSecretKey, KemPublicKey) {
     // Apply X25519 clamping (RFC 7748 section 5)
     let mut clamped = seed;
     clamped[0] &= 248;
     clamped[31] &= 127;
     clamped[31] |= 64;
 
-    let secret = X25519SecretKey::from_bytes(clamped);
+    let secret = KemSecretKey::X25519(X25519SecretKey::from_bytes(clamped));
     let public = derive_public_key_from_secret(&secret).unwrap();
 
     (secret, public)
@@ -32,18 +34,6 @@ fn generate_ed25519_keypair(
 }
 
 // HPKE tests
-
-#[test]
-fn test_generate_keypair_public_key_matches_secret_key() {
-    use crate::crypto::kem::generate_keypair;
-
-    let (secret_key, public_key) = generate_keypair().unwrap();
-    let derived_public_key = derive_public_key_from_secret(&secret_key).unwrap();
-
-    assert_eq!(secret_key.as_bytes().len(), 32);
-    assert_eq!(public_key.as_bytes().len(), 32);
-    assert_eq!(derived_public_key.as_bytes(), public_key.as_bytes());
-}
 
 #[test]
 fn test_hpke_enc_length() {
@@ -187,11 +177,10 @@ fn test_hpke_open_error_message_sanitized() {
 
 #[test]
 fn test_hpke_invalid_enc_error_message_sanitized() {
-    use crate::crypto::kem::{open_base, X25519PublicKey};
+    use crate::crypto::kem::open_base;
     use crate::crypto::types::data::{Aad, Ciphertext, Enc, Info};
 
     let (sk, _) = generate_x25519_keypair([7u8; 32]);
-    let _unused_pk = X25519PublicKey::from_bytes([9u8; 32]);
     let enc = Enc::from(vec![0u8; 31]);
     let info = Info::from(b"test-info" as &[u8]);
     let aad = Aad::from(b"test-aad" as &[u8]);

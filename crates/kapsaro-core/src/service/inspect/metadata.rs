@@ -4,6 +4,7 @@
 //! Builds typed metadata for encrypted artifact inspection.
 //! Serialization and terminal rendering remain caller responsibilities.
 
+use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::verify::SignatureVerificationReport;
 use crate::format::content::EncContent;
 use crate::io::verify_online::{VerificationResult, VerificationStatus};
@@ -65,6 +66,10 @@ pub struct KvHeaderMetadata {
 pub struct WrapDataMetadata {
     pub recipients: Vec<String>,
     pub wrap_items: Vec<WrapItemMetadata>,
+    /// Every wrap uses the X-Wing suite.
+    pub hybrid_protected: bool,
+    /// Recipients wrapped under X25519, in wrap order.
+    pub x25519_recipients: Vec<String>,
     pub removed_recipients: Vec<RemovedRecipientMetadata>,
 }
 
@@ -149,8 +154,22 @@ pub struct SignerPublicKeyProtectedMetadata {
 
 #[derive(Debug, Clone)]
 pub struct IdentityKeysMetadata {
-    pub kem: JwkPublicKeyMetadata,
+    pub kem: KemPublicKeyMetadata,
     pub sig: JwkPublicKeyMetadata,
+}
+
+/// KEM public key metadata in either supported JWK form.
+#[derive(Debug, Clone)]
+pub enum KemPublicKeyMetadata {
+    Okp(JwkPublicKeyMetadata),
+    Akp(AkpPublicKeyMetadata),
+}
+
+#[derive(Debug, Clone)]
+pub struct AkpPublicKeyMetadata {
+    pub kty: String,
+    pub alg: String,
+    pub public_key: String,
 }
 
 #[derive(Debug, Clone)]
@@ -234,8 +253,25 @@ impl From<&crate::model::public_key::PublicKeyProtected> for SignerPublicKeyProt
 impl From<&crate::model::public_key::IdentityKeys> for IdentityKeysMetadata {
     fn from(keys: &crate::model::public_key::IdentityKeys) -> Self {
         Self {
-            kem: JwkPublicKeyMetadata::from(&keys.kem),
+            kem: KemPublicKeyMetadata::from(&keys.kem),
             sig: JwkPublicKeyMetadata::from(&keys.sig),
+        }
+    }
+}
+
+impl From<&crate::model::public_key::JwkKemPublicKey> for KemPublicKeyMetadata {
+    fn from(key: &crate::model::public_key::JwkKemPublicKey) -> Self {
+        match key {
+            crate::model::public_key::JwkKemPublicKey::Okp(okp) => {
+                Self::Okp(JwkPublicKeyMetadata::from(okp))
+            }
+            crate::model::public_key::JwkKemPublicKey::Akp(akp) => {
+                Self::Akp(AkpPublicKeyMetadata {
+                    kty: akp.kty.clone(),
+                    alg: akp.alg.clone(),
+                    public_key: akp.pub_.clone(),
+                })
+            }
         }
     }
 }
@@ -311,7 +347,7 @@ fn build_file_enc_metadata(
         wrap_data: build_wrap_data_metadata(
             &doc.protected.wrap,
             doc.protected.removed_recipients.as_deref(),
-        ),
+        )?,
         payload: build_file_payload_metadata(doc),
         signature: build_artifact_signature_metadata(&doc.signature)?,
         signature_verification,
@@ -355,7 +391,7 @@ fn build_kv_enc_metadata(
         wrap_data: build_wrap_data_metadata(
             &doc.wrap().wrap,
             doc.wrap().removed_recipients.as_deref(),
-        ),
+        )?,
         entries: doc.entries().iter().map(build_kv_entry_metadata).collect(),
         signature: build_artifact_signature_metadata(doc.signature())?,
         summary: KvSummaryMetadata {
@@ -380,19 +416,22 @@ fn build_kv_header_metadata(doc: &KvEncDocument) -> KvHeaderMetadata {
 fn build_wrap_data_metadata(
     wrap_items: &[WrapItem],
     removed_recipients: Option<&[RemovedRecipient]>,
-) -> WrapDataMetadata {
-    WrapDataMetadata {
+) -> Result<WrapDataMetadata> {
+    let suites = WrapSuiteSet::from_wrap_items(wrap_items)?;
+    Ok(WrapDataMetadata {
         recipients: wrap_items
             .iter()
             .map(|item| item.recipient_handle.clone())
             .collect(),
         wrap_items: wrap_items.iter().map(WrapItemMetadata::from).collect(),
+        hybrid_protected: suites.is_fully_hybrid(),
+        x25519_recipients: suites.x25519_recipients(),
         removed_recipients: removed_recipients
             .unwrap_or_default()
             .iter()
             .map(RemovedRecipientMetadata::from)
             .collect(),
-    }
+    })
 }
 
 fn build_kv_entry_metadata(entry: &KvEncEntry) -> KvEntryMetadata {
@@ -525,3 +564,7 @@ impl From<&RemovedRecipient> for RemovedRecipientMetadata {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_inspect_metadata_test.rs"]
+mod service_inspect_metadata_test;

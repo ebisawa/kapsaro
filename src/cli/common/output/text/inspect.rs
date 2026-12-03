@@ -150,8 +150,19 @@ fn build_wrap_lines(wrap: &WrapDataMetadata) -> Vec<String> {
     for (index, item) in wrap.wrap_items.iter().enumerate() {
         lines.extend(build_wrap_item_lines(index, item));
     }
+    lines.push(build_post_quantum_line(wrap));
     lines.extend(build_removed_recipient_lines(&wrap.removed_recipients));
     lines
+}
+
+fn build_post_quantum_line(wrap: &WrapDataMetadata) -> String {
+    if wrap.hybrid_protected {
+        return "  Post-quantum: yes".to_string();
+    }
+    format!(
+        "  Post-quantum: no (X25519 recipients: {})",
+        escape_field(&wrap.x25519_recipients.join(", "))
+    )
 }
 
 fn build_wrap_item_lines(index: usize, item: &WrapItemMetadata) -> Vec<String> {

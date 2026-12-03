@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::crypto::aead::xchacha;
+use crate::crypto::kem::KemKeyKind;
 use crate::crypto::types::data::Plaintext;
 use crate::crypto::types::primitives::{HkdfSalt, PrivateKeyIkmSalt};
 use crate::feature::key::material::{build_private_key_plaintext, generate_keypairs};
@@ -21,13 +22,8 @@ use std::collections::BTreeSet;
 const TEST_KID: &str = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
 
 fn build_test_plaintext() -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs().unwrap();
-    build_private_key_plaintext(
-        &keypairs.kem_sk,
-        &keypairs.kem_pk,
-        &keypairs.sig_sk,
-        &keypairs.sig_pk,
-    )
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
 }
 
 fn secret(value: &str) -> SecretString {

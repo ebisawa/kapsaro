@@ -3,6 +3,7 @@
 
 //! Unit tests for feature/encrypt/kv entry operations (set/unset) via KvDocumentBuilder
 
+use crate::crypto::kem::KemKeyKind;
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::key::material::generate_keypairs;
@@ -36,7 +37,7 @@ fn build_dummy_signer_pub(
 
     let vk = signing_key.verifying_key();
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs = generate_keypairs().unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
 
     PublicKey {
@@ -45,11 +46,11 @@ fn build_dummy_signer_pub(
             subject_handle: "test@example.com".to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "X25519".to_string(),
-                    x: b64url(kem_pk.as_bytes()),
-                },
+                    x: b64url(kem_pk.as_slice()),
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
@@ -81,7 +82,7 @@ fn build_verified_recipient_key_for_test(
     use ed25519_dalek::Signer;
 
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs = generate_keypairs().unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
     let vk = signing_key.verifying_key();
 
@@ -91,11 +92,11 @@ fn build_verified_recipient_key_for_test(
             subject_handle: "test@example.com".to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "X25519".to_string(),
-                    x: b64url(kem_pk.as_bytes()),
-                },
+                    x: b64url(kem_pk.as_slice()),
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),

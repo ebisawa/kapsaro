@@ -16,9 +16,10 @@ use crate::feature::trust::judgment::{
 };
 use crate::feature::trust::known_keys::{add_known_key, KnownKeyIdentity};
 use crate::feature::trust::recipient_sets::{
-    file_recipient_evidence, find_inactive_recipient_kid, find_recipient_handle_mismatch,
-    is_self_only_recipient_set, judge_recipient_set, kv_recipient_evidence, upsert_recipient_set,
-    ArtifactRecipientSet, RecipientSetJudgment,
+    collect_wrap_algs, enforce_wrap_algs_match_members, file_recipient_evidence,
+    find_inactive_recipient_kid, find_recipient_handle_mismatch, is_self_only_recipient_set,
+    judge_recipient_set, kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet,
+    RecipientSetJudgment, WrapAlgEntry,
 };
 use crate::feature::trust::signer_keys::document_signer_kid;
 use crate::feature::trust::store_mutation::{TrustStoreMutation, TrustStoreState};
@@ -51,6 +52,7 @@ use crate::support::time::generate_current_timestamp;
 use crate::support::warning::LocalStateWarningCapture;
 use crate::{Error, ErrorKind, Result};
 
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::service::artifact::verified::{
     EncArtifactKind, ReadableEncArtifact, VerifiedEncArtifact,
 };
@@ -138,6 +140,8 @@ pub struct VerifiedLocalTrustStore {
 pub struct RecipientSetSubject {
     inner: ArtifactRecipientSet,
     recipient_kids: Vec<Kid>,
+    /// Suites the artifact's wrap items declare; empty for recipients built from keys.
+    wrap_algs: Vec<WrapAlgEntry>,
 }
 
 /// Non-interactive trust decision.
@@ -924,6 +928,7 @@ impl TrustPolicyEvaluator {
 
     /// Re-evaluate pre-promotion input trust and post-promotion output trust,
     /// then issue the only capability that can invoke rewrap.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn evaluate_rewrap<'a, A: VerifiedEncArtifact>(
         &self,
         input_evaluator: &TrustPolicyEvaluator,
@@ -932,6 +937,7 @@ impl TrustPolicyEvaluator {
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
         acceptance: Option<RewrapAcceptance>,
+        suite: SuiteNotice,
     ) -> Result<TrustDecision<AuthorizedRewrapInput<'a>>> {
         let input = artifact.recipient_set_subject()?;
         let exceptions = self.rewrap_exceptions(
@@ -955,7 +961,7 @@ impl TrustPolicyEvaluator {
         if !requests.is_empty() {
             return Ok(TrustDecision::ReviewRequired(requests));
         }
-        AuthorizedRewrapInput::from_verified(artifact, recipients, key_ctx, options)
+        AuthorizedRewrapInput::from_verified(artifact, recipients, key_ctx, options, suite)
             .map(TrustDecision::Trusted)
     }
 
@@ -1012,7 +1018,7 @@ impl TrustPolicyEvaluator {
     ) -> Result<TrustDecision> {
         self.enforce_store_owner(key_ctx)?;
         let self_trust = build_self_trust(key_ctx)?;
-        let subject = RecipientSetSubject::from_inner(recipient_set.clone())?;
+        let subject = RecipientSetSubject::from_inner(recipient_set.clone(), Vec::new())?;
         let mut requests = Vec::new();
         self.evaluate_artifact_recipient_set(&subject, &self_trust, &mut requests)?;
         if requests.is_empty() {
@@ -1250,7 +1256,7 @@ impl TrustPolicyEvaluator {
         self_trust: &SelfTrustSet,
         requests: &mut Vec<TrustReviewRequest>,
     ) -> Result<Vec<Kid>> {
-        enforce_recipient_handle_consistency(subject, &self.members.members_by_kid)?;
+        enforce_recipient_consistency(subject, &self.members.members_by_kid)?;
         let mut public_keys = Vec::new();
         let mut unresolved = BTreeSet::new();
         for kid in &subject.recipient_kids {
@@ -1369,7 +1375,7 @@ impl TrustPolicyEvaluator {
     }
 
     fn enforce_artifact_recipients_current(&self, subject: &RecipientSetSubject) -> Result<()> {
-        enforce_recipient_handle_consistency(subject, &self.members.members_by_kid)?;
+        enforce_recipient_consistency(subject, &self.members.members_by_kid)?;
         match find_inactive_recipient_kid(&subject.inner, &self.members.members_by_kid) {
             Some(kid) => Err(build_inactive_recipient_error(kid)),
             None => Ok(()),
@@ -1538,6 +1544,15 @@ fn push_known_key_review_request(
     Ok(())
 }
 
+/// Check what the artifact says about its recipients against the active members.
+fn enforce_recipient_consistency(
+    subject: &RecipientSetSubject,
+    members_by_kid: &BTreeMap<String, PublicKey>,
+) -> Result<()> {
+    enforce_recipient_handle_consistency(subject, members_by_kid)?;
+    enforce_wrap_algs_match_members(&subject.wrap_algs, members_by_kid)
+}
+
 fn enforce_recipient_handle_consistency(
     subject: &RecipientSetSubject,
     members_by_kid: &BTreeMap<String, PublicKey>,
@@ -1582,13 +1597,15 @@ fn build_inactive_mutation_key_error(key_ctx: &KeyContext) -> Error {
 
 impl RecipientSetSubject {
     pub(crate) fn from_verified_file(document: &VerifiedFileEncDocument) -> Result<Self> {
+        let wrap_algs = collect_wrap_algs(&document.document().protected.wrap)?;
         file_recipient_evidence(document.document())
-            .and_then(|evidence| Self::from_inner(evidence.recipient_set))
+            .and_then(|evidence| Self::from_inner(evidence.recipient_set, wrap_algs))
     }
 
     pub(crate) fn from_verified_kv(document: &VerifiedKvEncDocument) -> Result<Self> {
+        let wrap_algs = collect_wrap_algs(&document.document().wrap.wrap)?;
         kv_recipient_evidence(document.document())
-            .and_then(|evidence| Self::from_inner(evidence.recipient_set))
+            .and_then(|evidence| Self::from_inner(evidence.recipient_set, wrap_algs))
     }
 
     fn from_kv_mutation(
@@ -1608,7 +1625,8 @@ impl RecipientSetSubject {
             .iter()
             .map(|key| key.document().clone())
             .collect::<Vec<_>>();
-        ArtifactRecipientSet::from_public_keys(sid, &public_keys).and_then(Self::from_inner)
+        ArtifactRecipientSet::from_public_keys(sid, &public_keys)
+            .and_then(|inner| Self::from_inner(inner, Vec::new()))
     }
 
     /// Return the artifact recipient-set ID.
@@ -1621,7 +1639,7 @@ impl RecipientSetSubject {
         &self.recipient_kids
     }
 
-    fn from_inner(inner: ArtifactRecipientSet) -> Result<Self> {
+    fn from_inner(inner: ArtifactRecipientSet, wrap_algs: Vec<WrapAlgEntry>) -> Result<Self> {
         let recipient_kids = inner
             .recipient_kids()
             .iter()
@@ -1631,6 +1649,7 @@ impl RecipientSetSubject {
         Ok(Self {
             inner,
             recipient_kids,
+            wrap_algs,
         })
     }
 }
@@ -1888,13 +1907,14 @@ impl KnownKeyReviewCandidate {
         fingerprint: Option<String>,
     ) -> Self {
         use crate::model::public_key::{
-            Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey,
-            PublicKeyProtected,
+            Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkKemPublicKey,
+            JwkOkpPublicKey, PublicKeyProtected,
         };
+        use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP};
         let subject_handle = MemberHandle::new(subject_handle).expect("valid test member handle");
         let kid = Kid::new(kid).expect("canonical test kid");
         let test_jwk = |curve: &str| JwkOkpPublicKey {
-            kty: "OKP".to_string(),
+            kty: KEY_TYPE_OKP.to_string(),
             crv: curve.to_string(),
             x: "test-only".to_string(),
         };
@@ -1904,8 +1924,8 @@ impl KnownKeyReviewCandidate {
                 subject_handle: subject_handle.to_string(),
                 kid: kid.to_string(),
                 keys: IdentityKeys {
-                    kem: test_jwk("X25519"),
-                    sig: test_jwk("Ed25519"),
+                    kem: JwkKemPublicKey::Okp(test_jwk(CURVE_X25519)),
+                    sig: test_jwk(CURVE_ED25519),
                 },
                 binding_claims: github_account_id.map(|id| BindingClaims {
                     github_account: Some(GithubAccount {

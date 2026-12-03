@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::model::public_key::{
-    Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey, PublicKey,
-    PublicKeyParts, PublicKeyProtected,
+    Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkAkpPublicKey, JwkKemPublicKey,
+    JwkOkpPublicKey, PublicKey, PublicKeyParts, PublicKeyProtected,
 };
 use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE};
+use serde_json::json;
 
 #[test]
 fn test_public_key_deserialization() {
@@ -45,11 +46,7 @@ fn test_public_key_deserialization() {
     );
     assert_eq!(pk.protected.subject_handle, ALICE_MEMBER_HANDLE);
     assert_eq!(pk.protected.kid, "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD");
-    assert_eq!(pk.protected.keys.kem.kty, "OKP");
-    assert_eq!(
-        pk.protected.keys.kem.crv,
-        crate::model::wire::jwk::CURVE_X25519
-    );
+    assert_eq!(pk.protected.keys.kem.suite_name(), "X25519");
     assert_eq!(
         pk.protected.attestation.method,
         crate::io::ssh::protocol::constants::ATTESTATION_METHOD_SSH_SIGN
@@ -64,11 +61,11 @@ fn test_public_key_serialization() {
             subject_handle: BOB_MEMBER_HANDLE.to_string(),
             kid: "4Z8N6K1W3Q7RT5YH9M2PC4XV8D1B6FJA".to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: "dGVzdGtleQ".to_string(),
-                },
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -111,11 +108,11 @@ fn test_public_key_new_preserves_binding_claims() {
         subject_handle: TEST_MEMBER_HANDLE.to_string(),
         kid: "6Q4T8N1R5K3VM7PH2C9XD4BJ8F6AW2YE".to_string(),
         keys: IdentityKeys {
-            kem: JwkOkpPublicKey {
+            kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: "a2VtcHVi".to_string(),
-            },
+            }),
             sig: JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -143,4 +140,97 @@ fn test_public_key_new_preserves_binding_claims() {
             .and_then(|claims| claims.github_account.as_ref()),
         Some(&github_account)
     );
+}
+
+fn okp_kem_json() -> serde_json::Value {
+    json!({"kty": "OKP", "crv": "X25519", "x": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU"})
+}
+
+fn akp_kem_json() -> serde_json::Value {
+    json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "cHVibGlj"})
+}
+
+#[test]
+fn test_kem_public_key_okp_round_trips_with_exact_wire_shape() {
+    let key: JwkKemPublicKey = serde_json::from_value(okp_kem_json()).unwrap();
+
+    assert!(matches!(key, JwkKemPublicKey::Okp(_)));
+    assert_eq!(key.suite_name(), "X25519");
+    assert_eq!(serde_json::to_value(&key).unwrap(), okp_kem_json());
+}
+
+#[test]
+fn test_kem_public_key_akp_round_trips_with_exact_wire_shape() {
+    let key: JwkKemPublicKey = serde_json::from_value(akp_kem_json()).unwrap();
+
+    assert_eq!(
+        key,
+        JwkKemPublicKey::Akp(JwkAkpPublicKey {
+            kty: "AKP".to_string(),
+            alg: "MLKEM768-X25519".to_string(),
+            pub_: "cHVibGlj".to_string(),
+        })
+    );
+    assert_eq!(key.suite_name(), "MLKEM768-X25519");
+    assert_eq!(serde_json::to_value(&key).unwrap(), akp_kem_json());
+}
+
+#[test]
+fn test_kem_public_key_rejects_mixed_and_unknown_fields() {
+    let mixed_okp_akp = json!({
+        "kty": "OKP", "crv": "X25519", "x": "AAAA", "pub": "AAAA"
+    });
+    let mixed_akp_okp = json!({
+        "kty": "AKP", "alg": "MLKEM768-X25519", "pub": "AAAA", "x": "AAAA"
+    });
+    let unknown_okp = json!({"kty": "OKP", "crv": "X25519", "x": "AAAA", "extra": 1});
+    let unknown_akp = json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "AAAA", "extra": 1});
+    let missing_okp = json!({"kty": "OKP", "crv": "X25519"});
+    let missing_akp = json!({"kty": "AKP", "alg": "MLKEM768-X25519"});
+
+    for value in [
+        mixed_okp_akp,
+        mixed_akp_okp,
+        unknown_okp,
+        unknown_akp,
+        missing_okp,
+        missing_akp,
+    ] {
+        assert!(
+            serde_json::from_value::<JwkKemPublicKey>(value.clone()).is_err(),
+            "accepted: {value}"
+        );
+    }
+}
+
+#[test]
+fn test_public_key_round_trips_with_akp_kem_key() {
+    let value = json!({
+        "protected": {
+            "format": "kapsaro:format:public-key@1",
+            "subject_handle": "alice@example.com",
+            "kid": "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD",
+            "keys": {
+                "kem": akp_kem_json(),
+                "sig": {
+                    "kty": "OKP",
+                    "crv": "Ed25519",
+                    "x": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU"
+                }
+            },
+            "attestation": {
+                "method": "ssh-sign",
+                "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGPf",
+                "sig": "c2lnbmF0dXJl"
+            },
+            "expires_at": "2025-01-15T00:00:00Z",
+            "created_at": "2024-01-15T00:00:00Z"
+        },
+        "signature": "c2VsZnNpZw"
+    });
+
+    let key: PublicKey = serde_json::from_value(value.clone()).unwrap();
+
+    assert!(matches!(key.protected.keys.kem, JwkKemPublicKey::Akp(_)));
+    assert_eq!(serde_json::to_value(&key).unwrap(), value);
 }

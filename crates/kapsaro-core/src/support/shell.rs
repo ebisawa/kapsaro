@@ -47,9 +47,23 @@ pub(crate) fn quote_posix_argument(path: &Path) -> Option<String> {
 /// cannot be quoted safely, rather than showing a command that would act on a
 /// different file once pasted into another working directory.
 pub(crate) fn format_repair_command(command: &str, path: &Path) -> Option<String> {
-    let absolute = absolute_command_path(path)?;
-    let argument = quote_posix_argument(&absolute)?;
+    let argument = quote_absolute_command_path(path)?;
     Some(format!("{command} -- {argument}"))
+}
+
+/// A command naming `path` as the value of `option`, absolute so it runs from anywhere.
+///
+/// The value is joined to the option as `option=value`, so it stays one word
+/// the command reads as a value even when the name starts with `-`. Returns
+/// `None` under the same conditions as [`format_repair_command`].
+pub(crate) fn format_option_command(command: &str, option: &str, path: &Path) -> Option<String> {
+    let argument = quote_absolute_command_path(path)?;
+    Some(format!("{command} {option}={argument}"))
+}
+
+/// The absolute form of `path`, quoted as one POSIX shell word.
+fn quote_absolute_command_path(path: &Path) -> Option<String> {
+    quote_posix_argument(&absolute_command_path(path)?)
 }
 
 /// Add the repair to an explanation, saying so when none can be shown.

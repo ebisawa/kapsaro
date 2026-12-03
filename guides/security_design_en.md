@@ -73,7 +73,7 @@ The following security claims are guaranteed by design, provided the implementat
 
 | Security Claim | Underlying Mechanism | Required Assumption | Residual Risk | Detailed Section |
 |----------------|----------------------|---------------------|---------------|------------------|
-| Confidentiality | HPKE seal/open (`hpke-32-1-3`) + XChaCha20-Poly1305 | Recipient long-term private keys remain uncompromised | Authorized recipients can exfiltrate decrypted plaintext out-of-band | §2, §4, §5 |
+| Confidentiality | HPKE seal/open (`hpke-25722-1-3` or `hpke-32-1-3`) + XChaCha20-Poly1305 | Recipient long-term private keys remain uncompromised | Authorized recipients can exfiltrate decrypted plaintext out-of-band | §2, §4, §5 |
 | Tamper Detection | Ed25519 digital signatures (PureEdDSA) | Signature verification pipeline is never bypassed | Malicious authorized signers can sign tampered data within their permission scope | §3 |
 | Self-Contained Verification | Embedded signer public key document (`signer_pub`) | Signed artifacts encapsulate the signer's public key document | Authorization of the signer requires separate trust policy evaluation | §3 |
 | Key Consistency | Strict self-signature verification over public key documents | Originating private key remains uncompromised | Does not prevent adversaries from minting entirely new, valid key pairs | §3.5 |
@@ -105,6 +105,7 @@ Kapsaro explicitly excludes the following capabilities from its threat model:
 | Strong forward secrecy across static wraps | Compromise of a recipient's long-term private key enables decryption of all historical wraps addressed to that key |
 | Cryptographic identity proof beyond TOFU | Self-signatures and SSH attestations establish key ownership and SSH binding, not verified legal or organizational identity |
 | Cryptographic detection of repository rollback | Context bindings ensure internal artifact consistency; they do not enforce monotonic revision counters across Git commits |
+| Protection of Ed25519 signatures against quantum computers | Ed25519 signatures and SSH attestations remain classical. Forging one requires a quantum computer at the time of the attack, and ciphertext collected today gives no advantage (§8.8.7) |
 | Resilience against identity provider compromise | If a user's GitHub account or identity provider infrastructure is compromised, external validation signals can be spoofed |
 
 ### 1.5 Implementation Invariants That Must Be Preserved
@@ -261,8 +262,9 @@ The following algorithms support Kapsaro's encryption and verification rules. Th
 
 | Cryptographic Primitive | Parameters & Identifiers | Normative Specification | Primary Operational Role |
 |-------------------------|--------------------------|-------------------------|--------------------------|
-| HPKE Base Mode | Suite `hpke-32-1-3` | RFC 9180 | Recipient Content Key encapsulation (seal/open) |
-| DHKEM(X25519, HKDF-SHA256) | `kem_id = 32` (`0x0020`) | RFC 9180 | Asymmetric key encapsulation mechanism |
+| HPKE Base Mode | Suites `hpke-25722-1-3` and `hpke-32-1-3` | RFC 9180 | Recipient Content Key encapsulation (seal/open) |
+| DHKEM(X25519, HKDF-SHA256) | `kem_id = 32` (`0x0020`) | RFC 9180 | Asymmetric key encapsulation mechanism for classic keys |
+| MLKEM768-X25519 (X-Wing) | `kem_id = 25722` (`0x647A`) | draft-ietf-hpke-pq | Hybrid post-quantum key encapsulation mechanism (ML-KEM-768 combined with X25519); the default for new keys |
 | HKDF-SHA256 | `kdf_id = 1` (`0x0001`); application schedule in §2.5 | RFC 5869 | Internal HPKE KDF, file payload and MAC keys, kv-enc Content Encryption Keys (CEKs) for individual entries, and the PrivateKey protection key `enc_key` (including Argon2id output; §7.3) |
 | ChaCha20-Poly1305 | `aead_id = 3` (`0x0003`) | RFC 8439 | Internal HPKE AEAD for MK encapsulation |
 | XChaCha20-Poly1305 | Nonce 24 bytes, key 32 bytes | draft-irtf-cfrg-xchacha (§D) | Symmetric encryption for file-enc payloads, kv-enc entries, and local keystore PrivateKeys |
@@ -274,7 +276,7 @@ The following algorithms support Kapsaro's encryption and verification rules. Th
 
 ### 2.2 Hybrid Public Key Encryption (RFC 9180 HPKE)
 
-Kapsaro utilizes HPKE in Base mode for recipient-specific key delivery.
+Kapsaro utilizes HPKE in Base mode for recipient-specific key delivery. It supports two ciphersuites, selected per recipient by the kind of KEM key that recipient holds (§2.2.5).
 
 <a id="architectural-rationale"></a>
 
@@ -287,7 +289,12 @@ Kapsaro utilizes HPKE in Base mode for recipient-specific key delivery.
 
 #### 2.2.2 Ciphersuite Configuration
 ```
-hpke-32-1-3
+hpke-25722-1-3  (hybrid post-quantum; default for new keys)
+├── kem_id  = 25722 (0x647A) MLKEM768-X25519 (X-Wing)
+├── kdf_id  = 1     (0x0001) HKDF-SHA256
+└── aead_id = 3     (0x0003) ChaCha20-Poly1305
+
+hpke-32-1-3  (classic; existing keys and keys created with --no-pqc)
 ├── kem_id  = 32 (0x0020) DHKEM(X25519, HKDF-SHA256)
 ├── kdf_id  = 1  (0x0001) HKDF-SHA256
 └── aead_id = 3  (0x0003) ChaCha20-Poly1305
@@ -304,7 +311,34 @@ hpke-32-1-3
 
 #### 2.2.4 Limitations
 - Base mode provides recipient confidentiality but does not authenticate the sender; author authenticity is independently enforced via Ed25519 signatures.
-- X25519 provides a 128-bit classical security strength level.
+- X25519 provides a 128-bit classical security strength level. It does not resist a quantum computer; the hybrid suite exists to address that (§2.2.5).
+- X-Wing has no authenticated encapsulation, so HPKE Auth mode is unavailable. Kapsaro uses Base mode only and relies on Ed25519 signatures and the key-possession MAC for authenticity, so this has no effect.
+
+<a id="post-quantum-hybrid-kem"></a>
+
+#### 2.2.5 Post-Quantum Hybrid KEM (X-Wing)
+
+Threat addressed: Encrypted artifacts live in Git history for a long time. An adversary who copies the repository today can attempt to open X25519 wraps years later with a quantum computer (harvest now, decrypt later). Recovering the Master Key (MK) from one wrap exposes the file payload or every kv-enc value. The hybrid suite addresses this threat for the key delivery step.
+
+Suite and key selection:
+- New keys: `key new`, `init`, and `join` create a key whose KEM key is MLKEM768-X25519 (X-Wing). The option `--no-pqc` on these three commands creates a classic X25519 key instead. No other command accepts `--no-pqc`, and no configuration value or environment variable selects the key kind.
+- Per-recipient wraps: Each wrap uses the suite that matches the recipient's KEM key: `hpke-25722-1-3` for X-Wing and `hpke-32-1-3` for X25519. No command-line option or setting overrides this choice. Decryption accepts both suites and opens each wrap with the suite named in `wrap_item.alg`.
+- Existing data: X25519 keys and X25519 wraps created before this feature remain valid.
+- Public key form: An X-Wing KEM key is a JWK with key type `AKP` and `alg = "MLKEM768-X25519"`; an X25519 key remains a JWK `OKP`. Kapsaro public keys are not intended for interoperability with other JOSE or COSE tooling.
+
+Why a hybrid: X-Wing combines ML-KEM-768 and X25519, and the shared secret stays confidential if either component remains secure. A future weakness or implementation defect in ML-KEM therefore leaves at least the strength of X25519 against classical attackers, and an adversary needs a quantum computer to defeat the X25519 part. The combination is defined as an HPKE KEM in draft-ietf-hpke-pq, so Kapsaro reuses the RFC 9180 key schedule and defines no combiner of its own. That draft is not yet an RFC; if the KEM definition or identifier changes in the final version, Kapsaro adds a new `wrap_item.alg` identifier and does not change the meaning of existing ones.
+
+When an artifact is protected: An artifact resists harvest-now-decrypt-later attacks only when every wrap uses `hpke-25722-1-3`. A single X25519 wrap lets an adversary recover the MK by breaking that wrap, so a mixed artifact has no post-quantum protection. Mixed artifacts are allowed because a workspace passes through that state while members replace their keys. Writes that produce a mixed artifact print a warning that names the X25519 recipients. `inspect` shows whether an artifact is fully hybrid, and `doctor` reports members with X25519 keys and artifacts with X25519 wraps as informational results.
+
+Content key and Git history: Adding a recipient or replacing a key keeps the MK, and only recipient removal and `rewrap --rotate-key` generate a new MK (§5.8). An artifact that becomes fully hybrid with an unchanged MK still has earlier versions in Git history whose X25519 wraps open the same MK. Kapsaro does not regenerate the MK on its own because of suite state. After a `rewrap` that keeps the MK and leaves no X25519 wrap, it prints a note recommending `rewrap --rotate-key --target` for that file, and the operator decides. `doctor` does not recommend rotation, because telling whether history holds an X25519 wrap of the same MK requires analyzing that history. Secrets whose future quantum decryption would matter should have their values replaced at the issuing service after migration.
+
+Downgrade resistance: The wrap items are part of the signed body and are covered by the Ed25519 artifact signature and the key-possession MAC, so rewriting a wrap's `alg` to X25519 fails verification. In addition, `wrap_item.alg` must match the kind of the recipient's KEM key. A mismatch is rejected on read when the recipient's public key can be resolved, and a decryption attempt whose own private key kind does not match `wrap_item.alg` fails without opening the wrap.
+
+Sizes: An X-Wing public key is 1216 bytes (1622 base64url characters, about 1.6 KB). The `enc` field of a wrap is 1120 bytes, and one wrap item is about 1.8 KB in JSON, against 32 bytes of `enc` for X25519. The `:WRAP` token of a kv-enc document may reach 4 MiB so that the limit of 1,000 wrap items stays usable (§9.2).
+
+Key storage: For an X-Wing KEM key, a PrivateKey stores the 32-byte seed as the private component (`priv`) together with the 1216-byte public key (`pub`). The expanded decapsulation key is not stored; it is derived when needed and zeroized after use, together with the seed.
+
+Out of scope: Ed25519 signatures, the public key self-signature, and SSH attestation are unchanged, and so are the 256-bit symmetric primitives (XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256). See §8.8.7.
 
 <a id="33-symmetric-aead-xchacha20-poly1305"></a>
 
@@ -372,7 +406,7 @@ HKDF-SHA256 derives cryptographically independent, purpose-separated symmetric k
 <a id="deployment-points"></a>
 
 #### 2.5.2 Deployment Points
-- HPKE internal key schedule: KDF utilized within the `hpke-32-1-3` ciphersuite (§2.2).
+- HPKE internal key schedule: KDF utilized within the `hpke-25722-1-3` and `hpke-32-1-3` ciphersuites (§2.2).
 - kv-enc entry key schedule: Derives per-entry Content Encryption Keys (CEKs) from the artifact Master Key (MK), salt, file ID (`sid`), and entry name (`k`).
 - PrivateKey protection pipeline: Derives local encryption keys (`enc_key`) from SSH signatures or Argon2id outputs, binding the resulting key to `kid` and `salt` (§7.2, §7.3).
 
@@ -429,13 +463,14 @@ These measures depend on a correctly operating CSPRNG and cryptographic derivati
 
 | Cryptographic Primitive | Parameter / Key Size | Classical Security Strength | Cryptanalytic Basis |
 |-------------------------|----------------------|----------------------------|---------------------|
+| MLKEM768-X25519 (X-Wing) | Public key: 1216 bytes; private key: 32-byte seed | ML-KEM-768 (NIST category 3) combined with X25519 (128 bits); secure if either component is secure | Module-LWE for ML-KEM-768 and ECDLP for X25519 |
 | X25519 (DHKEM) | 256 bits | 128 bits | Elliptic Curve Discrete Logarithm Problem (ECDLP) |
 | Ed25519 (Digital Signatures) | 256 bits | 128 bits | Elliptic Curve Discrete Logarithm Problem (ECDLP) |
 | XChaCha20-Poly1305 | Key: 256 bits, Nonce: 192 bits, Tag: 128 bits | 256-bit key search; authentication bounds depend on message length and verification attempts | ChaCha20 and Poly1305 assumptions |
 | ChaCha20-Poly1305 (HPKE) | Key: 256 bits, Nonce: 96 bits, Tag: 128 bits | 256-bit key search; authentication bounds depend on message length and verification attempts | ChaCha20 and Poly1305 assumptions |
 | HKDF-SHA256 | Output: 256 bits | Depends on input entropy and HMAC assumptions | HKDF extraction and expansion analysis |
 
-X25519 and Ed25519 set an approximately 128-bit classical security target. This is not a uniform bound on every attack: authentication also depends on message sizes and the number of forgery attempts. A 256-bit symmetric key does not make the complete protocol resistant to quantum attacks on its public-key algorithms. ChaCha20-Poly1305 uses a 128-bit authentication tag; see [RFC 8439, Section 2.8](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8).
+X25519 and Ed25519 set an approximately 128-bit classical security target. This is not a uniform bound on every attack: authentication also depends on message sizes and the number of forgery attempts. A 256-bit symmetric key does not make the complete protocol resistant to quantum attacks on its public-key algorithms. The hybrid KEM covers key delivery; Ed25519 remains a classical primitive (§2.2.5, §8.8.7). ChaCha20-Poly1305 uses a 128-bit authentication tag; see [RFC 8439, Section 2.8](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8).
 
 ---
 
@@ -453,21 +488,21 @@ The tables below distinguish member keys, content keys, and private-key protecti
 | Key Classification | Origin & Ownership | Operational Lifetime | Primary Cryptographic Functions | Reference |
 |--------------------|--------------------|----------------------|---------------------------------|-----------|
 | User SSH Ed25519 Key | External (operator-owned) | Long-term | Public key attestation; ephemeral IKM derivation for PrivateKey encryption | §3.6, §7.2 |
-| Kapsaro Key Pair (`kid`) | Internal (`key new`); X25519 + Ed25519 | Long-term (valid until `expires_at`) | HPKE key encapsulation/decapsulation; Ed25519 signing and verification | §3, §4, §5 |
+| Kapsaro Key Pair (`kid`) | Internal (`key new`); X-Wing (default) or X25519, plus Ed25519 | Long-term (valid until `expires_at`) | HPKE key encapsulation/decapsulation; Ed25519 signing and verification | §3, §4, §5 |
 | Content and protection keys (`MK`, `CEK`, `enc_key`) | CSPRNG or HKDF | Plaintext buffers are temporary; wrapped MKs and derivation inputs support later decryption | Payload encryption, entry AEAD, local keystore encryption | §4.3, §5.3, §7.2.1 |
 
 ```mermaid
 graph TB
     SSHKey["User SSH Ed25519 Key<br/>(External Identity Anchor)"]
     KapsaroKP["Kapsaro Key Pair<br/>Identified by canonical kid"]
-    KEM_PK["X25519 Public Key<br/>(HPKE Recipient Key)"]
-    KEM_SK["X25519 Private Key<br/>(HPKE Decapsulation Key)"]
+    KEM_PK["KEM Public Key (X-Wing or X25519)<br/>(HPKE Recipient Key)"]
+    KEM_SK["KEM Private Key (X-Wing seed or X25519)<br/>(HPKE Decapsulation Key)"]
     SIG_PK["Ed25519 Public Key<br/>(Signature Verification)"]
     SIG_SK["Ed25519 Private Key<br/>(Artifact Signing)"]
     FILE_MK["file-enc Master Key (MK)<br/>32 bytes (CSPRNG)"]
     KV_MK["kv-enc Master Key (MK)<br/>32 bytes (CSPRNG)"]
     CEK["Entry Content Encryption Key (CEK)<br/>32 bytes (HKDF-derived)"]
-    ProtectedKeys["Encrypted Kapsaro PrivateKey<br/>X25519 and Ed25519 secrets"]
+    ProtectedKeys["Encrypted Kapsaro PrivateKey<br/>KEM and Ed25519 secrets"]
     FileSignature["file-enc signed body and MAC"]
     KvSignature["kv-enc signed body and MAC"]
 
@@ -504,6 +539,8 @@ Reusing the same SSH key across both roles is cryptographically safe because the
 | Key Identifier | Bit Length | Generation Method | Operational Role | Context-Binding Contribution | Memory Zeroization |
 |----------------|------------|-------------------|------------------|------------------------------|--------------------|
 | SSH Ed25519 Private Key | 256 bits | External (operator-managed) | Attestation; local keystore unwrapping | Indirect; bound via attestation body and PrivateKey AAD | Managed by host OS / agent |
+| X-Wing Private Key (KEM) | 256 bits (32-byte seed) | CSPRNG | HPKE decapsulation (open); the seed is stored, the expanded key is not | Defines canonical `kid` (§B) | Mandatory (MUST) |
+| X-Wing Public Key (KEM) | 1216 bytes | Expanded from the seed | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
 | X25519 Private Key (KEM) | 256 bits | CSPRNG | HPKE decapsulation (open) | Defines canonical `kid` (§B) | Mandatory (MUST) |
 | X25519 Public Key (KEM) | 256 bits | Scalar multiplication of KEM SK | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
 | Ed25519 Private Key (Sign) | 256 bits | CSPRNG | Digital signature generation | Corresponds to artifact `kid` (§B) | Mandatory (MUST) |
@@ -730,7 +767,7 @@ SSH attestation provides cryptographic evidence linking Kapsaro key material (bo
 The signed message is the JCS-canonicalized JSON representation of the attestation body, containing:
 - `p = "kapsaro:sshsig:public-key:attestation@1"`
 - `subject_handle`
-- `keys` (X25519 and Ed25519 public keys)
+- `keys` (the KEM public key, X-Wing or X25519, and the Ed25519 public key)
 - Optional `binding_claims` (e.g., GitHub account)
 - Optional `created_at` and `expires_at`
 
@@ -751,7 +788,7 @@ This check serves as supplementary evidence for operator identity evaluation (La
 
 ## 4. file-enc Protocol
 
-The `file-enc` protocol encrypts a file for a recipient set. A random Master Key (MK) supplies the input to HKDF, which derives separate payload and MAC keys. XChaCha20-Poly1305 encrypts the file body with the payload key, and HPKE Base mode (`hpke-32-1-3`) wraps the MK for each recipient. An Ed25519 signature covers metadata, wraps, the payload, and the MAC before payload decryption.
+The `file-enc` protocol encrypts a file for a recipient set. A random Master Key (MK) supplies the input to HKDF, which derives separate payload and MAC keys. XChaCha20-Poly1305 encrypts the file body with the payload key, and HPKE Base mode wraps the MK for each recipient with the suite that matches the recipient's key (`hpke-25722-1-3` or `hpke-32-1-3`; §2.2.5). An Ed25519 signature covers metadata, wraps, the payload, and the MAC before payload decryption.
 
 <a id="61-data-structure-overview"></a>
 
@@ -814,7 +851,7 @@ The recipient handle field (`wrap[].rh`) is an informational label provided for 
 }
 ```
 
-The outer signature covers `wrap[]`, optional `removed_recipients`, and the nested `payload` inside `protected`. Separately, JCS-canonicalized `payload.protected` supplies the payload AEAD's authenticated additional data (AAD).
+In `wrap[]`, `alg` is `hpke-25722-1-3` for a recipient with an X-Wing key (a 1120-byte `enc`) and `hpke-32-1-3` for a recipient with an X25519 key (a 32-byte `enc`). The outer signature covers `wrap[]`, optional `removed_recipients`, and the nested `payload` inside `protected`. Separately, JCS-canonicalized `payload.protected` supplies the payload AEAD's authenticated additional data (AAD).
 
 <a id="62-encryption-workflow"></a>
 
@@ -860,7 +897,7 @@ graph TB
 ```
 
 1. Master Key Generation: Generate a fresh 32-byte Master Key (MK) using cryptographically secure randomness (CSPRNG).
-2. Recipient Encapsulation: For each recipient in `members/active/`, execute HPKE Base mode (`hpke-32-1-3`) seal to produce an encapsulated key (`enc`) and ciphertext (`ct`) for the MK.
+2. Recipient Encapsulation: For each recipient in `members/active/`, execute HPKE Base mode seal, using the suite that matches the recipient's KEM key (`hpke-25722-1-3` or `hpke-32-1-3`), to produce an encapsulated key (`enc`) and ciphertext (`ct`) for the MK.
 3. Payload AEAD Encryption: Derive the dedicated payload encryption key from the MK via HKDF-SHA256. Canonicalize `payload.protected` with RFC 8785 JCS, apply it as AEAD AAD, and encrypt the plaintext file using XChaCha20-Poly1305 with a fresh 24-byte nonce.
 4. Document Signing: Compute `signature.mac` (the key-possession proof) using the derived MAC key. Canonicalize the complete `protected` object with JCS, construct the length-framed signature input, and generate the Ed25519 signature.
 
@@ -878,7 +915,7 @@ Key wrapping distributes the MK, payload AAD binds the file context, and the sig
 
 ### 4.4 HPKE Key Encapsulation (Seal/Open)
 
-- Ciphersuite: Fixed to `hpke-32-1-3` (DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 + ChaCha20-Poly1305; see §2.2).
+- Ciphersuite: Chosen per recipient from the kind of the recipient's KEM key: `hpke-25722-1-3` (MLKEM768-X25519 + HKDF-SHA256 + ChaCha20-Poly1305) or `hpke-32-1-3` (DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 + ChaCha20-Poly1305). `wrap_item.alg` must match the recipient's key kind, and decryption fails without opening the wrap when it does not match the holder's private key (§2.2.5).
 - Wrap Context: The encapsulation context binds the recipient's `kid`, the protocol tag `p = "kapsaro:hpke-info:file:wrap@1"`, and the file UUID `sid`.
 - Unified Context Construction: Both HPKE `info` and `AAD` consume the exact same JCS-canonicalized context byte sequence (§B.3). This guarantees that any mismatch between the key-schedule path and AEAD path results in an immediate, fail-closed HPKE open failure.
 - Key Resolution: Encapsulation and decapsulation strictly identify recipients by canonical `kid`.
@@ -1058,6 +1095,7 @@ Here, `nonce` is the unpadded base64url string from the entry token. Generate it
 
 ### 5.5 HPKE Key Encapsulation for kv-enc (Seal/Open)
 
+- Each wrap in `:WRAP` uses the suite that matches its recipient's KEM key (§2.2.5, §4.4).
 - Wraps in `:WRAP` bind recipient `kid`, file UUID `sid`, and protocol tag `p = "kapsaro:hpke-info:kv:wrap@1"`.
 - Consistent with `file-enc`, HPKE `info` and `AAD` consume the exact same JCS-canonicalized context byte sequence (§B.3).
 
@@ -1182,7 +1220,7 @@ An artifact signed in the past that remains internally consistent with its histo
 
 ### 7.1 Overview
 
-Kapsaro's PrivateKey (comprising an X25519 KEM private key and an Ed25519 signing private key) is stored in the user's local keystore (`~/.config/kapsaro/keys/`) as an independent file, `private.json`, with one file maintained per key generation. HPKE unwrap (`open`) and Ed25519 signing operations consume the decrypted private key material extracted dynamically from that file.
+Kapsaro's PrivateKey (comprising a KEM private key, either an X-Wing seed or an X25519 key, and an Ed25519 signing private key) is stored in the user's local keystore (`~/.config/kapsaro/keys/`) as an independent file, `private.json`, with one file maintained per key generation. HPKE unwrap (`open`) and Ed25519 signing operations consume the decrypted private key material extracted dynamically from that file.
 
 PrivateKey protection is structured into two distinct defensive layers:
 
@@ -1217,6 +1255,8 @@ When resolving keys from the local keystore via `private.json`, the implementati
 
 - `protected`: Authenticated header fields including `subject_handle`, `kid`, `alg.fpr` (SSH protection only), `alg.ikm_salt`, `alg.hkdf_salt`, `created_at`, and `expires_at`. These define decryption parameters and the cryptographic tamper-detection scope.
 - `encrypted`: The ciphertext container holding the actual serialized Kapsaro private key material.
+
+For an X-Wing KEM key, the encrypted section holds the 32-byte seed (`priv`) and the public key (`pub`), not the expanded decapsulation key (§2.2.5).
 
 Here, `alg.fpr` serves strictly as an identifier for the SSH public key corresponding to the private key used for protection; it is never the SSH private key itself.
 
@@ -1504,6 +1544,7 @@ These attack scenarios share a common structural defense: context bindings (`sid
 | --- | --- |
 | Key Compromise and Forward Secrecy | If a recipient's long-term private key is compromised, all historical wraps addressed to that recipient become decryptable |
 | PrivateKey Protection | If an SSH private key (or signing authority) is compromised alongside `private.json`, the protected Kapsaro key is compromised |
+| Quantum Computers | A mixed or X25519-only artifact is not protected against harvest-now-decrypt-later attacks, and Git history can keep earlier X25519 wraps of the same MK. Ed25519 signatures remain classical |
 | Irrecoverable Past Disclosure | Cryptographic access cannot be revoked retroactively for plaintext previously decrypted by removed recipients |
 | Git-History Rollback | Older encrypted artifacts restored from Git history cannot be detected as stale by context bindings alone |
 | TOFU and Initial Identity Review | First-contact Man-in-the-Middle (MITM) attacks and whole-workspace substitution cannot be prevented cryptographically |
@@ -1588,6 +1629,18 @@ Kapsaro does not impose centralized access control policies dictating secret dis
 
 Plaintext compression is intentionally omitted prior to encryption to eliminate side-channel vulnerabilities associated with compression-oracle attacks (such as CRIME and BREACH).
 
+<a id="quantum-computers-and-remaining-classical-primitives"></a>
+
+#### 8.8.7 Quantum Computers and Remaining Classical Primitives
+
+The hybrid KEM (§2.2.5) protects key delivery against collection of ciphertext for later decryption. It does not change the following:
+
+- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts and any write that keeps the MK of a fully hybrid artifact while adding an X25519 wrap, including one that leaves only X25519 wraps. The `inspect` display shows both states, so that operators can see them.
+- Git history: Earlier versions of a fully hybrid artifact can still hold X25519 wraps of the current MK, because adding recipients and replacing keys keep the MK. `rewrap --rotate-key` replaces it, and the operator chooses whether to run it. It cannot protect old versions already copied by an adversary, so secrets that must not fall to a future quantum computer need their values replaced at the issuing service after migration.
+- Signatures: Ed25519 artifact signatures, public key self-signatures, and SSH attestations are not post-quantum. A collected signature gives an adversary nothing to attack later, but once a quantum computer exists, an adversary could forge a public key statement or attestation and have it approved as a recipient. Post-quantum signatures are separate future work.
+- Symmetric primitives: XChaCha20-Poly1305, HKDF-SHA256, and HMAC-SHA256 use 256-bit keys and are not changed.
+- Compatibility: Kapsaro versions that predate the hybrid suite cannot read X-Wing keys or `hpke-25722-1-3` wraps. Upgrade every member and CI runner before anyone creates a hybrid key.
+
 ---
 
 
@@ -1631,7 +1684,8 @@ Parsing and deserialization logic is fail-closed and strictly bounded. The wire 
 | Wrap items per document | 1,000 |
 | KEY lines per `kv-enc` document | 10,000 |
 | `kv-enc` document size | 16 MiB |
-| base64url token length | 1 MiB |
+| base64url token length (except the kv-enc `:WRAP` token) | 1 MiB |
+| kv-enc `:WRAP` token length | 4 MiB |
 | base64url ciphertext length | 16 MiB |
 
 The remaining thresholds serve as implementation guards. They constrain memory and CPU allocation prior to parser execution and may be calibrated without modifying wire-format specifications.
@@ -1655,7 +1709,7 @@ Key implementation audit requirements include:
 
 ### 9.3 Memory Handling of Secrets
 
-X25519 KEM private keys, Ed25519 signing private keys, Master Keys (MK), Content Encryption Keys (CEK), decrypted plaintext buffers, and raw Ed25519 signature bytes consumed as IKM in SSHSIG-based PrivateKey protection should be zeroized immediately after use to the fullest extent supported by the runtime and memory allocator.
+X-Wing seeds and expanded decapsulation keys, X25519 KEM private keys, Ed25519 signing private keys, Master Keys (MK), Content Encryption Keys (CEK), decrypted plaintext buffers, and raw Ed25519 signature bytes consumed as IKM in SSHSIG-based PrivateKey protection should be zeroized immediately after use to the fullest extent supported by the runtime and memory allocator.
 
 Implementations must keep sensitive values out of persistent buffers, production logs, `--debug` traces, panic diagnostics, and test snapshots. Kapsaro excludes `KAPSARO_PRIVATE_KEY` and `KAPSARO_KEY_PASSWORD` from child-process environments. Protecting the parent process from inspection remains a host and CI responsibility; environment-variable loading does not conceal credentials from a compromised runner.
 
@@ -1876,8 +1930,8 @@ graph TB
     end
 
     subgraph kapsaro_keys["Kapsaro key pair (kid: statement ID)"]
-        KEM_PK["X25519 public key"]
-        KEM_SK["X25519 private key"]
+        KEM_PK["KEM public key (X-Wing or X25519)"]
+        KEM_SK["KEM private key (X-Wing seed or X25519)"]
         SIG_PK["Ed25519 public key"]
         SIG_SK["Ed25519 private key"]
     end
@@ -1950,6 +2004,9 @@ This diagram illustrates key derivation relationships, showing which secret mate
 | RFC 4648 - The Base16, Base32, and Base64 Data Encodings | base64url encoding rules |
 | RFC 2119 - Key words for use in RFCs to Indicate Requirement Levels | Conformance requirement keywords |
 | OpenSSH PROTOCOL.sshsig | SSH signature format and namespaced verification |
+| draft-ietf-hpke-pq - Post-Quantum and Post-Quantum/Traditional Hybrid Algorithms for HPKE | MLKEM768-X25519 (X-Wing) KEM for HPKE |
+| draft-irtf-cfrg-concrete-hybrid-kems - Concrete Hybrid PQ/T Key Encapsulation Mechanisms | Definition of MLKEM768-X25519, identical to the X-Wing construction |
+| draft-reddy-cose-jose-pqc-hybrid-hpke - Post-Quantum Hybrid HPKE for JOSE and COSE | JWK `AKP` key representation for the hybrid KEM key |
 | IANA HPKE Registry | Standardized HPKE algorithm suite identifiers |
 
 ---

@@ -271,3 +271,52 @@ fn test_encrypt_rejects_trust_store_change_after_confirmation() {
         "{error}"
     );
 }
+
+fn collect_encrypt_warnings(bob_uses_x_wing: bool) -> Vec<String> {
+    let _guard = EnvGuard::new(&["KAPSARO_STRICT_KEY_CHECKING"]);
+    let (temp_dir, workspace_dir) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    activate_member_key(temp_dir.path(), ALICE_MEMBER_HANDLE);
+    if bob_uses_x_wing {
+        update_active_private_key_expires_at(
+            temp_dir.path(),
+            BOB_MEMBER_HANDLE,
+            &build_expiring_soon_timestamp(365),
+        );
+        save_active_public_key_to_workspace(temp_dir.path(), &workspace_dir, BOB_MEMBER_HANDLE)
+            .unwrap();
+    }
+    let options = build_test_signing_command_options(temp_dir.path(), &workspace_dir);
+    let session = resolve_test_write_session(&options, ALICE_MEMBER_HANDLE);
+    resolve_encrypt_file_command(
+        &session.directories,
+        &session.trust,
+        session.options,
+        b"secret".to_vec(),
+    )
+    .unwrap()
+    .suite_notice
+    .warnings(Path::new("/nonexistent/app.env.encrypted"))
+}
+
+#[test]
+fn test_encrypt_warns_about_the_x25519_recipient_beside_an_x_wing_recipient() {
+    let warnings = collect_encrypt_warnings(true);
+
+    assert!(
+        warnings.contains(&format!(
+            "/nonexistent/app.env.encrypted is not protected against future quantum attacks because these recipients still use X25519 keys: {ALICE_MEMBER_HANDLE}"
+        )),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn test_encrypt_raises_no_suite_warning_when_every_recipient_uses_x25519() {
+    let warnings = collect_encrypt_warnings(false);
+
+    assert!(
+        warnings.iter().all(|warning| !warning.contains("quantum")),
+        "{warnings:?}"
+    );
+}

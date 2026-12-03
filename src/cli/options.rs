@@ -7,6 +7,7 @@
 use clap::Args;
 use std::path::PathBuf;
 
+use kapsaro_core::api::key::generate::KemKeyKind;
 use kapsaro_core::api::ssh::SshSigningMethod;
 
 #[derive(Debug, Clone, Default)]
@@ -124,6 +125,24 @@ pub(crate) struct ForceOption {
     /// Proceed past the confirmation or safety check that would stop the command
     #[arg(long, short = 'f')]
     pub(crate) force: bool,
+}
+
+/// Selects the KEM suite of a newly generated key.
+#[derive(Debug, Clone, Args, Default)]
+pub(crate) struct NoPqcOption {
+    /// Generate the KEM key as X25519 instead of X-Wing (MLKEM768-X25519), only when a new key is generated
+    #[arg(long)]
+    pub(crate) no_pqc: bool,
+}
+
+impl NoPqcOption {
+    pub(crate) fn kem_kind(&self) -> KemKeyKind {
+        if self.no_pqc {
+            KemKeyKind::X25519
+        } else {
+            KemKeyKind::XWing
+        }
+    }
 }
 
 #[derive(Debug, Clone, Args, Default)]

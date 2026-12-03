@@ -97,7 +97,7 @@ fn test_shared_file_input_and_read_target_verify_and_decrypt_complete_content() 
     let recipient = MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap();
     let recipients = key_store.load_recipient_keys([recipient]).unwrap();
     let plaintext = vec![b'x'; 1024 * 1024];
-    let artifact = FileEncArtifact::encrypt_bytes(&plaintext, &recipients, &key_ctx).unwrap();
+    let (artifact, _) = FileEncArtifact::encrypt_bytes(&plaintext, &recipients, &key_ctx).unwrap();
     let path = workspace.join("concurrent.enc");
     std::fs::write(&path, artifact.as_str()).unwrap();
     let input = FileInputTarget::open(&path, None).unwrap();

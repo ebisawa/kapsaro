@@ -17,6 +17,7 @@ use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::ssh::SshDeterminismStatus;
 use crate::service::config::LocalStateSession;
+use crate::service::key::generate::KemKeyKind;
 use crate::service::online::OnlineVerificationStatus;
 use crate::service::ssh::SshSigningContextResolution;
 use crate::service_test_utils::add_generated_key;
@@ -146,6 +147,7 @@ fn test_a_key_lands_in_the_home_fixed_at_the_start_after_the_path_is_repointed()
         created_at: "2020-01-01T00:00:00Z".to_string(),
         expires_at: "2999-01-01T00:00:00Z".to_string(),
         no_activate: false,
+        kem_kind: KemKeyKind::XWing,
         github_account: None,
         github_verification: OnlineVerificationStatus::NotConfigured,
         ssh_ctx: build_test_ssh_context(temp.path()),
@@ -175,6 +177,7 @@ fn test_a_key_whose_expiry_was_reached_never_enters_the_keystore() {
         created_at: "2020-01-01T00:00:00Z".to_string(),
         expires_at: "2021-01-01T00:00:00Z".to_string(),
         no_activate: false,
+        kem_kind: KemKeyKind::XWing,
         github_account: None,
         github_verification: OnlineVerificationStatus::NotConfigured,
         ssh_ctx,
@@ -266,4 +269,37 @@ fn test_activation_failure_context_preserves_error_metadata() {
     );
     assert_eq!(verification_error.kind(), ErrorKind::Verify);
     assert_eq!(verification_error.rule(), Some("V-TEST-ACTIVATION"));
+}
+
+/// The suite the caller names decides the KEM key stored in the public document.
+#[test]
+fn test_generated_key_has_the_kem_suite_the_caller_requested() {
+    for kem_kind in [KemKeyKind::XWing, KemKeyKind::X25519] {
+        let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+
+        let saved = generate_and_save_key_with_access(LocalKeyGenerationOptions {
+            member_handle: BOB_MEMBER_HANDLE.to_string(),
+            home: KeyGenerationHome::fix(&LocalStateSession::open(home.path()).unwrap()).unwrap(),
+            created_at: "2020-01-01T00:00:00Z".to_string(),
+            expires_at: "2999-01-01T00:00:00Z".to_string(),
+            no_activate: false,
+            kem_kind,
+            github_account: None,
+            github_verification: OnlineVerificationStatus::NotConfigured,
+            ssh_ctx: build_test_ssh_context(home.path()),
+        })
+        .unwrap();
+
+        let public_key = crate::test_support::storage::keystore::storage::load_public_key(
+            &home.path().join("keys"),
+            BOB_MEMBER_HANDLE,
+            &saved.result.kid,
+        )
+        .unwrap();
+        assert_eq!(saved.result.kem_kind, kem_kind);
+        assert_eq!(
+            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem).unwrap(),
+            kem_kind
+        );
+    }
 }

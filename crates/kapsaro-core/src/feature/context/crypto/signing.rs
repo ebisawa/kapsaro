@@ -9,6 +9,7 @@ use std::ops::Deref;
 use ed25519_dalek::SigningKey;
 
 use crate::error::PRIVATE_KEY_MISMATCH_RULE;
+use crate::feature::verify::private_key::verify_private_kem_matches_public_key;
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,
 };
@@ -85,6 +86,7 @@ fn ensure_signer_public_key_matches_signing_key(
     key_ctx: &CryptoContext,
     signer_pub: &PublicKey,
 ) -> Result<()> {
+    verify_private_kem_matches_public_key(key_ctx.private_key().document(), signer_pub)?;
     if key_ctx
         .local_key_identity()
         .matches_public_key(signer_pub)?

@@ -10,6 +10,7 @@ use crate::feature::context::expiry::{
 };
 use crate::format::codec::base64_public::{decode_base64url_nopad, decode_base64url_nopad_array};
 use crate::format::jcs;
+use crate::format::kem_key::decode_kem_public_key;
 use crate::format::kid::derive_public_key_kid;
 use crate::format::public_key::AttestationBodyInput;
 use crate::io::ssh::verify::verify_attestation;
@@ -52,6 +53,7 @@ fn verify_public_key_self_signature_context(
     context: &str,
 ) -> Result<PublicKeySelfSignatureVerification> {
     verify_derived_kid(public_key)?;
+    decode_kem_public_key(&public_key.protected.keys.kem)?;
     log_public_key_verification(public_key, context, "self-signature");
 
     let protected_jcs = jcs::normalize(&public_key.protected).map_err(|e| {

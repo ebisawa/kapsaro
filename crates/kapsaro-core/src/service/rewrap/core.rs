@@ -8,10 +8,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::feature::rewrap::{rewrap_content, RewrapRequest};
+use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
+use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
+use crate::model::common::WrapItem;
+use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::suite_notice::assess_recipient_suites;
 use crate::service::artifact::verified::{EncArtifactKind, VerifiedEncArtifact};
 use crate::service::artifact::ReviewedTextFile;
 use crate::service::file::output::output_scope;
@@ -81,6 +85,7 @@ pub struct AuthorizedRewrapInput<'a> {
     recipients: RecipientKeys,
     key_ctx: &'a KeyContext,
     options: RewrapOptions,
+    suite: SuiteNotice,
     publish_target: Option<RewrapPublishTarget>,
 }
 
@@ -102,6 +107,7 @@ pub struct RewrapReview {
     reviewed: ReviewedTextFile,
     input_state: TrustPolicyEvaluator,
     post_promotion_members: Option<CurrentMemberSnapshot>,
+    suite: SuiteNotice,
 }
 
 /// Fixed workspace and local-state capabilities for pre/post rewrap evaluation.
@@ -206,6 +212,7 @@ struct RewrapReviewInput {
     input_state: TrustPolicyEvaluator,
     input_review: crate::service::trust::ReadTrustReview,
     reviewed: ReviewedTextFile,
+    suite: SuiteNotice,
 }
 
 /// Opaque review state for the exact verified non-member rewrap signer.
@@ -244,6 +251,20 @@ struct VerifiedRewrapArtifact<A> {
     operation: RewrapOperationBinding,
 }
 
+/// Assess the suites a rewrap leaves on its artifact.
+///
+/// Whether the content key is kept is what the rewrap plan decides.
+fn assess_rewrap_suites(
+    wrap_items: &[WrapItem],
+    recipients: &RecipientKeys,
+    options: RewrapOptions,
+) -> Result<SuiteNotice> {
+    let before = WrapSuiteSet::from_wrap_items(wrap_items)?;
+    let master_key =
+        rewrap_master_key_continuity(wrap_items, recipients.keys(), options.rotate_key);
+    assess_recipient_suites(Some(&before), recipients.keys(), master_key)
+}
+
 fn verify_rewrap_artifact<A: VerifiedEncArtifact>(
     reviewed: &ReviewedTextFile,
     options: RewrapOptions,
@@ -266,6 +287,7 @@ impl<'a> AuthorizedRewrapInput<'a> {
         recipients: RecipientKeys,
         key_ctx: &'a KeyContext,
         options: RewrapOptions,
+        suite: SuiteNotice,
     ) -> Result<Self> {
         key_ctx.enforce_decryption_key_not_expired(
             artifact.wrap_items(),
@@ -278,13 +300,23 @@ impl<'a> AuthorizedRewrapInput<'a> {
             recipients,
             key_ctx,
             options,
+            suite,
             publish_target: None,
         })
     }
 
+    /// The suites the rewrite leaves on the artifact, known before it is published.
+    pub fn suite_notice(&self) -> &SuiteNotice {
+        &self.suite
+    }
+
     /// Rewrite the exact artifact and recipient set authorized by trust policy.
+    ///
+    /// The text is refused when it exceeds what a reader accepts, so a rewrap
+    /// that grows the document past the limits never produces a file that
+    /// could not be read back.
     pub fn rewrite(&self) -> Result<String> {
-        rewrap_content(
+        let rewritten = rewrap_content(
             &self.content,
             &RewrapRequest {
                 member_handle: self.key_ctx.member_handle().as_str(),
@@ -293,18 +325,21 @@ impl<'a> AuthorizedRewrapInput<'a> {
                 rotate_key: self.options.rotate_key,
                 clear_disclosure_history: self.options.clear_disclosure_history,
             },
-        )
+        )?;
+        ensure_readable_output(EncArtifactKind::of(&self.content), &rewritten)?;
+        Ok(rewritten)
     }
 
     /// Rewrite and atomically publish through the reviewed filesystem capability.
-    pub fn publish(self) -> Result<()> {
+    pub fn publish(self) -> Result<SuiteNotice> {
         let rewritten = self.rewrite()?;
         let target = self.publish_target.ok_or_else(|| {
             crate::Error::build_invalid_operation_error(
                 "This rewrap authorization has no publish target".to_string(),
             )
         })?;
-        target.publish(&rewritten)
+        target.publish(&rewritten)?;
+        Ok(self.suite)
     }
 
     fn with_publish_target(mut self, target: RewrapPublishTarget) -> Self {
@@ -785,8 +820,14 @@ impl<'a> RewrapSession<'a> {
     ) -> Result<RewrapSessionDecision<AuthorizedRewrapInput<'s>>> {
         self.ensure_post_promotion_snapshot()?;
         let verified = verify_rewrap_artifact::<A>(&reviewed, options)?;
-        let prepared =
-            self.build_input_review_plan(&verified, target, reviewed, allow_non_member)?;
+        let suite = self.assess_suites(&verified.artifact, options)?;
+        let prepared = self.build_input_review_plan(
+            &verified,
+            target,
+            reviewed,
+            allow_non_member,
+            suite.clone(),
+        )?;
         let (target, reviewed) = match prepared {
             RewrapReviewPlan::Ready(ready) => *ready,
             RewrapReviewPlan::Review(review) => {
@@ -794,13 +835,22 @@ impl<'a> RewrapSession<'a> {
             }
         };
         self.decide_rewrap(
-            verified.artifact,
+            verified,
             self.load_trust_snapshot()?,
-            verified.operation,
-            verified.digest,
             None,
             RewrapPublishTarget::new(target, reviewed),
+            suite,
         )
+    }
+
+    /// Assess the suites a rewrap of this artifact leaves, for the recipients this session writes to.
+    fn assess_suites<A: VerifiedEncArtifact>(
+        &self,
+        artifact: &A,
+        options: RewrapOptions,
+    ) -> Result<SuiteNotice> {
+        let snapshot = self.ensure_post_promotion_snapshot()?;
+        assess_rewrap_suites(artifact.wrap_items(), snapshot.recipients(), options)
     }
 
     /// Read the input's trust state and settle on the review the rewrap needs.
@@ -814,6 +864,7 @@ impl<'a> RewrapSession<'a> {
         target: RewrapTarget,
         reviewed: ReviewedTextFile,
         allow_non_member: bool,
+        suite: SuiteNotice,
     ) -> Result<RewrapReviewPlan> {
         let input = self.load_input_evaluator()?;
         let subject = verified.artifact.recipient_set_subject()?;
@@ -831,6 +882,7 @@ impl<'a> RewrapSession<'a> {
                 input_state: input,
                 input_review,
                 reviewed,
+                suite,
             },
             &subject,
         )
@@ -855,38 +907,41 @@ impl<'a> RewrapSession<'a> {
         let acceptance =
             resolve_session_acceptance(acceptance, review.accepted_non_member, expected_review_id)?;
         self.decide_rewrap(
-            verified.artifact,
+            verified,
             snapshot,
-            verified.operation,
-            verified.digest,
             acceptance,
             RewrapPublishTarget::new(review.target, review.reviewed),
+            review.suite,
         )
     }
 
     /// Re-evaluate input and output trust, then bind the rewrap capability.
     fn decide_rewrap<'s, A: VerifiedEncArtifact>(
         &'s self,
-        artifact: A,
+        verified: VerifiedRewrapArtifact<A>,
         snapshot: RewrapTrustSnapshot,
-        operation: RewrapOperationBinding,
-        digest: [u8; 32],
         acceptance: Option<RewrapAcceptance>,
         publish_target: RewrapPublishTarget,
+        suite: SuiteNotice,
     ) -> Result<RewrapSessionDecision<AuthorizedRewrapInput<'s>>> {
         let retained_acceptance = acceptance.as_ref().map(RewrapAcceptance::duplicate);
+        let binding = DecisionBinding {
+            digest: verified.digest,
+            operation: verified.operation,
+            suite: suite.clone(),
+        };
         let decision = snapshot.output.evaluate_rewrap(
             &snapshot.input,
-            artifact,
+            verified.artifact,
             snapshot.recipients,
             self.key_ctx,
-            operation.options,
+            binding.operation.options,
             acceptance,
+            suite,
         )?;
         into_session_decision(
             decision,
-            digest,
-            operation,
+            binding,
             retained_acceptance,
             publish_target,
             snapshot.input,
@@ -917,6 +972,7 @@ impl<'a> RewrapSession<'a> {
             input_state,
             input_review,
             reviewed,
+            suite,
         } = input;
         let non_member = input_review.non_member_signer().map(|review| {
             RewrapNonMemberReview::from_verified(
@@ -938,6 +994,7 @@ impl<'a> RewrapSession<'a> {
             reviewed,
             input_state,
             post_promotion_members: Some(post_promotion_members),
+            suite,
         })))
     }
 
@@ -954,6 +1011,7 @@ impl<'a> RewrapSession<'a> {
             input_state,
             input_review,
             reviewed,
+            suite,
         } = input;
         let first_request_is_signer = input_review.first_request_is_signer();
         let mut requests = input_review.into_recipient_requests()?;
@@ -977,6 +1035,7 @@ impl<'a> RewrapSession<'a> {
             reviewed,
             input_state,
             post_promotion_members: Some(snapshot.members),
+            suite,
         })))
     }
 
@@ -1097,6 +1156,11 @@ impl RewrapReview {
         self.first_request_is_signer
     }
 
+    /// The suites the rewrite will leave on the artifact, known before any review prompt.
+    pub fn suite_notice(&self) -> &SuiteNotice {
+        &self.suite
+    }
+
     /// Return verified non-member review data for display.
     pub fn non_member_signer(&self) -> Option<&RewrapNonMemberReview> {
         self.non_member.as_ref()
@@ -1152,10 +1216,16 @@ impl RewrapReview {
     }
 }
 
-fn into_session_decision<'a>(
-    decision: TrustDecision<AuthorizedRewrapInput<'a>>,
+/// What a decision binds a review to once trust still asks for approval.
+struct DecisionBinding {
     digest: [u8; 32],
     operation: RewrapOperationBinding,
+    suite: SuiteNotice,
+}
+
+fn into_session_decision<'a>(
+    decision: TrustDecision<AuthorizedRewrapInput<'a>>,
+    binding: DecisionBinding,
     accepted_non_member: Option<RewrapAcceptance>,
     publish_target: RewrapPublishTarget,
     input_state: TrustPolicyEvaluator,
@@ -1170,8 +1240,8 @@ fn into_session_decision<'a>(
             Ok(RewrapSessionDecision::ReviewRequired(Box::new(
                 RewrapReview {
                     target,
-                    digest,
-                    operation,
+                    digest: binding.digest,
+                    operation: binding.operation,
                     requests,
                     first_request_is_signer: false,
                     non_member: None,
@@ -1179,6 +1249,7 @@ fn into_session_decision<'a>(
                     reviewed,
                     input_state,
                     post_promotion_members: Some(post_promotion_members),
+                    suite: binding.suite,
                 },
             )))
         }

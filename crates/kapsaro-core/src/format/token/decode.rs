@@ -8,9 +8,9 @@ use crate::format::token::TokenCodec;
 use crate::format::FormatError;
 use crate::Result;
 
-/// Decode a token's raw bytes.
+/// Decode a token's raw bytes, refusing a token longer than `max_len` characters.
 /// Returns (bytes, codec).
-pub fn decode_token_bytes(token: &str) -> Result<(Vec<u8>, TokenCodec)> {
+pub fn decode_token_bytes(token: &str, max_len: usize) -> Result<(Vec<u8>, TokenCodec)> {
     // CBOR tokens were supported in earlier versions and are no longer accepted.
     if token.starts_with("cb:") || token.starts_with("cz:") {
         return Err(FormatError::build_parse_error(
@@ -19,6 +19,6 @@ pub fn decode_token_bytes(token: &str) -> Result<(Vec<u8>, TokenCodec)> {
         .into());
     }
 
-    let data = decode_base64url_nopad_token(token, "token")?;
+    let data = decode_base64url_nopad_token(token, "token", max_len)?;
     Ok((data, TokenCodec::JsonJcs))
 }

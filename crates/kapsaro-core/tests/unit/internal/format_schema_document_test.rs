@@ -4,7 +4,8 @@
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::schema::document::{
     parse_file_enc_str, parse_kv_entry_token_with_source, parse_kv_head_token_with_source,
-    parse_kv_signature_token, parse_kv_wrap_token, parse_public_key_str, parse_trust_store_str,
+    parse_kv_signature_token, parse_kv_wrap_token, parse_kv_wrap_token_with_source,
+    parse_public_key_str, parse_trust_store_str,
 };
 use crate::format::token::TokenCodec;
 use crate::model::common::WrapItem;
@@ -12,7 +13,7 @@ use crate::model::kv_enc::entry::KvEntryValue;
 use crate::model::kv_enc::header::{KvFileAlgorithm, KvHeader, KvWrap};
 use crate::model::signature::ArtifactSignature;
 use crate::model::wire::{algorithm, format};
-use crate::support::limits::MAX_WRAP_ITEMS;
+use crate::support::limits::{MAX_BASE64_TOKEN_LENGTH, MAX_WRAP_ITEMS, MAX_WRAP_TOKEN_LENGTH};
 use crate::test_utils::keygen_helpers::{build_dummy_key_possession_proof, build_dummy_public_key};
 use uuid::Uuid;
 
@@ -585,4 +586,64 @@ fn test_parse_kv_wrap_token_rejects_duplicate_wrap_rh() {
         .unwrap_err()
         .to_string()
         .contains("E_DUPLICATE_RECIPIENT_HANDLE"));
+}
+
+fn build_xwing_wrap_token(recipients: usize) -> String {
+    let wrap_items = (0..recipients)
+        .map(|index| WrapItem {
+            recipient_handle: format!("member{index}@example.com"),
+            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
+            alg: algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305.to_string(),
+            enc: "A".repeat(1494),
+            ct: "A".repeat(64),
+        })
+        .collect();
+    let wrap = KvWrap {
+        wrap: wrap_items,
+        removed_recipients: None,
+    };
+    TokenCodec::encode(TokenCodec::JsonJcs, &wrap).unwrap()
+}
+
+#[test]
+fn test_wrap_token_between_one_and_four_mib_is_accepted() {
+    let token = build_xwing_wrap_token(MAX_WRAP_ITEMS);
+
+    assert!(token.len() > MAX_BASE64_TOKEN_LENGTH);
+    assert!(token.len() < MAX_WRAP_TOKEN_LENGTH);
+    let wrap = parse_kv_wrap_token_with_source(&token, "inline kv-enc").unwrap();
+    assert_eq!(wrap.wrap.len(), MAX_WRAP_ITEMS);
+}
+
+#[test]
+fn test_wrap_token_over_four_mib_is_rejected() {
+    let token = "A".repeat(MAX_WRAP_TOKEN_LENGTH + 1);
+
+    let error = parse_kv_wrap_token_with_source(&token, "inline kv-enc").unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("exceeds maximum base64url length"),
+        "got: {error}"
+    );
+}
+
+#[test]
+fn test_non_wrap_tokens_over_one_mib_are_rejected() {
+    let token = "A".repeat(MAX_BASE64_TOKEN_LENGTH + 1);
+
+    for result in [
+        parse_kv_head_token_with_source(&token, "inline kv-enc").map(|_| ()),
+        parse_kv_entry_token_with_source(&token, "inline kv-enc").map(|_| ()),
+        parse_kv_signature_token(&token).map(|_| ()),
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exceeds maximum base64url length"),
+            "got: {error}"
+        );
+    }
 }

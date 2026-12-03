@@ -9,6 +9,7 @@ pub use crate::service::registration::{
 };
 
 pub mod command {
+    pub use crate::service::key::generate::KemKeyKind;
     pub use crate::service::registration::command::{
         evaluate_registration_decision, execute_registration_decision,
         resolve_registration_command, RegistrationDecision,

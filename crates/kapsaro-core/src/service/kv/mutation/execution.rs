@@ -23,6 +23,8 @@ use crate::feature::kv::mutate::{
 use crate::feature::kv::types::KvInputEntry;
 use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
 use crate::format::content::KvEncContent;
+use crate::service::artifact::readable_output::ensure_readable_output;
+use crate::service::artifact::verified::EncArtifactKind;
 use crate::service::errors::build_kv_key_not_found_error;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::{AuthorizedKvMutation, KvEncArtifact, KvMutationOperation};
@@ -127,7 +129,7 @@ where
         |authorized| {
             authorized
                 .set_internal_entries(&entries)
-                .map(|artifact| artifact.as_str().to_owned())
+                .map(|(artifact, _)| artifact.as_str().to_owned())
         },
         confirm_recipient_set,
     )
@@ -153,7 +155,7 @@ where
         |authorized| {
             authorized
                 .unset_entry(key)
-                .map(|artifact| artifact.as_str().to_owned())
+                .map(|(artifact, _)| artifact.as_str().to_owned())
         },
         confirm_recipient_set,
     )
@@ -276,6 +278,7 @@ where
         plan.capabilities.key_context().inner(),
     );
     let encrypted = create_operation(None, plan.review.recipients(), &write_ctx)?;
+    ensure_readable_output(EncArtifactKind::Kv, &encrypted)?;
     let content = plan.review.encrypted_content(encrypted.clone());
     let sid = review_new_kv_recipient_set(plan, &content, confirm_recipient_set)?;
     run_post_recipient_approval_hook();

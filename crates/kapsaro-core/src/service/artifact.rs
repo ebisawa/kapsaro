@@ -10,7 +10,9 @@ use std::sync::Arc;
 use crate::format::content::EncContent;
 use crate::format::kv::KV_ENC_EXTENSION;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
+pub(crate) mod readable_output;
 pub(crate) mod review;
+pub(crate) mod suite_notice;
 pub(crate) mod verified;
 
 use crate::service::rewrap::RewrapTarget;

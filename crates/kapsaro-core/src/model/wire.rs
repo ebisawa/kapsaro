@@ -28,10 +28,18 @@ pub mod algorithm {
     pub const SIGNATURE_ED25519: &str = "eddsa-ed25519";
     /// HPKE identifier: X25519 + HKDF-SHA256 + ChaCha20-Poly1305.
     pub const HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305: &str = "hpke-32-1-3";
+    /// HPKE identifier: MLKEM768-X25519 (X-Wing) + HKDF-SHA256 + ChaCha20-Poly1305.
+    pub const HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305: &str = "hpke-25722-1-3";
 }
 
-/// JWK/OKP identifiers used in key documents.
+/// JWK identifiers used in key documents.
 pub mod jwk {
+    /// JWK key type of octet key pairs (X25519, Ed25519).
+    pub const KEY_TYPE_OKP: &str = "OKP";
+    /// JWK key type of algorithm key pairs (MLKEM768-X25519).
+    pub const KEY_TYPE_AKP: &str = "AKP";
+    /// AKP algorithm identifier of the X-Wing hybrid KEM.
+    pub const ALGORITHM_MLKEM768_X25519: &str = "MLKEM768-X25519";
     /// OKP curve for KEM.
     pub const CURVE_X25519: &str = "X25519";
     /// OKP curve for signatures.

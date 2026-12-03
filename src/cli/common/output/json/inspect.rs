@@ -6,9 +6,9 @@
 
 use kapsaro_core::api::inspect::{
     ArtifactSignatureMetadata, BindingClaimsMetadata, FileEncInspectMetadata, FilePayloadMetadata,
-    IdentityKeysMetadata, InspectMetadata, KvEncInspectMetadata, KvEntryMetadata,
-    OnlineVerificationMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
-    SignerPublicKeyProtectedMetadata, WrapDataMetadata,
+    IdentityKeysMetadata, InspectMetadata, KemPublicKeyMetadata, KvEncInspectMetadata,
+    KvEntryMetadata, OnlineVerificationMetadata, SignatureVerificationMetadata,
+    SignerPublicKeyMetadata, SignerPublicKeyProtectedMetadata, WrapDataMetadata,
 };
 use serde_json::{json, Value};
 
@@ -89,6 +89,8 @@ fn build_wrap_data_view(wrap: &WrapDataMetadata) -> Value {
             "enc": item.enc,
             "ct": item.ct,
         })).collect::<Vec<_>>(),
+        "hybrid_protected": wrap.hybrid_protected,
+        "x25519_recipients": wrap.x25519_recipients,
         "removed_recipients": wrap.removed_recipients.iter().map(|removed| json!({
             "recipient_handle": removed.recipient_handle,
             "kid": removed.kid,
@@ -144,17 +146,28 @@ fn build_signer_protected_view(protected: &SignerPublicKeyProtectedMetadata) -> 
 
 fn build_identity_keys_view(keys: &IdentityKeysMetadata) -> Value {
     json!({
-        "kem": {
-            "kty": keys.kem.kty,
-            "crv": keys.kem.crv,
-            "x": keys.kem.x,
-        },
+        "kem": build_kem_key_view(&keys.kem),
         "sig": {
             "kty": keys.sig.kty,
             "crv": keys.sig.crv,
             "x": keys.sig.x,
         },
     })
+}
+
+fn build_kem_key_view(kem: &KemPublicKeyMetadata) -> Value {
+    match kem {
+        KemPublicKeyMetadata::Okp(okp) => json!({
+            "kty": okp.kty,
+            "crv": okp.crv,
+            "x": okp.x,
+        }),
+        KemPublicKeyMetadata::Akp(akp) => json!({
+            "kty": akp.kty,
+            "alg": akp.alg,
+            "pub": akp.public_key,
+        }),
+    }
 }
 
 fn build_binding_claims_view(claims: &BindingClaimsMetadata) -> Value {
@@ -193,3 +206,7 @@ fn build_online_view(online: &OnlineVerificationMetadata) -> Value {
         "matched_key_id": online.matched_key_id,
     })
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/unit/internal/cli_common_output_json_inspect_test.rs"]
+mod cli_common_output_json_inspect_test;

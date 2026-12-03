@@ -6,6 +6,8 @@
 
 pub mod artifact;
 pub mod execution;
+#[cfg(unix)]
+pub mod mixed_suite;
 pub mod review;
 pub mod workspace;
 
@@ -28,6 +30,11 @@ pub use kapsaro_test_support::constants::{
     ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
 };
 pub use kapsaro_test_support::trust_store_state::save_trust_store_signed_by_active_key;
+#[cfg(unix)]
+pub use mixed_suite::{
+    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member, rewrap_std_command,
+    setup_workspace_with_x25519_member, Fixture, SERVICE_TOKEN_VALUE,
+};
 #[cfg(unix)]
 pub use review::{
     assert_member_set_review_success, encrypt_file_with_member_set_review,

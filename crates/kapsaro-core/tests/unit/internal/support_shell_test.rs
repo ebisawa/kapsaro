@@ -4,7 +4,9 @@
 //! Shell quoting for repair commands.
 //! Pins that a path stays one word whatever characters its name holds.
 
-use super::{append_repair_command, format_repair_command, quote_posix_argument};
+use super::{
+    append_repair_command, format_option_command, format_repair_command, quote_posix_argument,
+};
 use std::path::Path;
 
 #[test]
@@ -154,4 +156,18 @@ fn test_append_repair_command_never_contains_a_newline() {
         !message.contains('\n'),
         "a repair message must stay one line: {message:?}"
     );
+}
+
+#[test]
+fn test_format_option_command_joins_the_quoted_absolute_path_to_the_option() {
+    let command = format_option_command("tool run", "--target", Path::new("/tmp/a b; x")).unwrap();
+
+    assert_eq!(command, "tool run --target='/tmp/a b; x'");
+}
+
+#[test]
+fn test_format_option_command_refuses_a_path_with_a_newline() {
+    let command = format_option_command("tool", "--target", Path::new("/tmp/a\nb"));
+
+    assert_eq!(command, None);
 }

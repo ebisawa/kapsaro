@@ -333,3 +333,101 @@ fn test_join_stages_new_generation_for_existing_active_member() {
         "rotation join should stage a new kid"
     );
 }
+
+fn setup_joinable_workspace() -> TempDir {
+    let workspace_dir = TempDir::new().unwrap();
+    fs::create_dir_all(workspace_dir.path().join("members/active")).unwrap();
+    fs::create_dir_all(workspace_dir.path().join("members/incoming")).unwrap();
+    fs::create_dir_all(workspace_dir.path().join("secrets")).unwrap();
+    workspace_dir
+}
+
+fn joined_kem_key(workspace_dir: &std::path::Path) -> Value {
+    let member_file = workspace_dir
+        .join("members/incoming")
+        .join(format!("{TEST_MEMBER_HANDLE}.json"));
+    let document: Value = serde_json::from_str(&fs::read_to_string(member_file).unwrap()).unwrap();
+    document["protected"]["keys"]["kem"].clone()
+}
+
+#[test]
+fn test_join_generates_xwing_kem_key_by_default() {
+    let workspace_dir = setup_joinable_workspace();
+    let home_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+
+    cmd()
+        .arg("join")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+
+    let kem = joined_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "AKP");
+    assert_eq!(kem["alg"], "MLKEM768-X25519");
+}
+
+#[test]
+fn test_join_no_pqc_generates_x25519_kem_key() {
+    let workspace_dir = setup_joinable_workspace();
+    let home_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+
+    cmd()
+        .arg("join")
+        .arg("--no-pqc")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: X25519"));
+
+    let kem = joined_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "OKP");
+    assert_eq!(kem["crv"], "X25519");
+}
+
+#[test]
+fn test_join_no_pqc_keeps_an_existing_key_and_warns() {
+    let workspace_dir = setup_joinable_workspace();
+    let home_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+    cmd()
+        .arg("key")
+        .arg("new")
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .arg("-i")
+        .arg(ssh_priv.to_str().unwrap())
+        .env("KAPSARO_HOME", home_dir.path())
+        .assert()
+        .success();
+
+    cmd()
+        .arg("join")
+        .arg("--no-pqc")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "--no-pqc was not applied because an existing key is used",
+        ));
+
+    let kem = joined_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "AKP");
+}

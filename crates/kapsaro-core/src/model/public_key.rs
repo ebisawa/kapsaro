@@ -72,8 +72,31 @@ pub struct PublicKeyParts {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct IdentityKeys {
-    pub kem: JwkOkpPublicKey,
+    pub kem: JwkKemPublicKey,
     pub sig: JwkOkpPublicKey,
+}
+
+/// KEM public key in either supported JWK form.
+///
+/// The two forms have disjoint field sets and each rejects unknown fields, so
+/// an object that mixes fields of both forms matches neither variant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum JwkKemPublicKey {
+    /// X25519 key (`kty = "OKP"`, `crv = "X25519"`).
+    Okp(JwkOkpPublicKey),
+    /// X-Wing key (`kty = "AKP"`, `alg = "MLKEM768-X25519"`).
+    Akp(JwkAkpPublicKey),
+}
+
+impl JwkKemPublicKey {
+    /// Name of the KEM suite: the curve of an OKP key or the algorithm of an AKP key.
+    pub fn suite_name(&self) -> &str {
+        match self {
+            Self::Okp(okp) => &okp.crv,
+            Self::Akp(akp) => &akp.alg,
+        }
+    }
 }
 
 /// JWK/OKP public key (RFC 7517 / RFC 8037).
@@ -87,6 +110,16 @@ pub struct JwkOkpPublicKey {
     pub kty: String,
     pub crv: String,
     pub x: String,
+}
+
+/// JWK/AKP public key for the X-Wing hybrid KEM.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JwkAkpPublicKey {
+    pub kty: String,
+    pub alg: String,
+    #[serde(rename = "pub")]
+    pub pub_: String,
 }
 
 /// SSH attestation

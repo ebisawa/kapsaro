@@ -10,7 +10,9 @@ use super::{CryptoContext, LocalKeyAccess, LocalKeyIdentity, PrivateKeyLoadResul
 use crate::feature::context::expiry::{LocalKeyPairExpiry, VerifiedExpiresAt};
 use crate::feature::key::material::verify_private_key_material;
 use crate::feature::key::protection::encryption::decrypt_private_key;
-use crate::feature::verify::private_key::verify_private_key_matches_public_key;
+use crate::feature::verify::private_key::{
+    verify_private_kem_matches_public_key, verify_private_key_matches_public_key,
+};
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,
 };
@@ -207,6 +209,7 @@ fn decrypt_key_pair(
     verify_private_key_matches_public_key(&encrypted_private_key, verified_public_key.document())?;
 
     let plaintext = decrypt_private_key(&encrypted_private_key, backend, ssh_pubkey)?;
+    verify_private_kem_matches_public_key(&plaintext, verified_public_key.document())?;
     let private_key = build_verified_private_key_from_ssh(
         plaintext,
         &encrypted_private_key.protected.subject_handle,

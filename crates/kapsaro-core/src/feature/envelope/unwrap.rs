@@ -3,7 +3,7 @@
 
 //! Unwrap operations for v3 encryption
 
-use crate::crypto::kem::{open_base, X25519SecretKey};
+use crate::crypto::kem::{open_base, KemSecretKey};
 use crate::crypto::types::data::{Aad, Info, Plaintext};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::{decode_kem_secret_key, CryptoContext, DecryptionResult};
@@ -32,6 +32,19 @@ pub fn parse_master_key_from_plaintext(mk_plaintext: Zeroizing<Plaintext>) -> Re
     Ok(MasterKey::from_zeroizing(mk_array))
 }
 
+/// Refuse to open a wrap whose suite differs from the kind of the secret key.
+fn enforce_wrap_matches_secret_key(
+    wrap_item: &RecipientWrap,
+    kem_secret_key: &KemSecretKey,
+) -> Result<()> {
+    if wrap_item.alg().kind() == kem_secret_key.kind() {
+        return Ok(());
+    }
+    Err(wrap_item
+        .alg()
+        .build_mismatch_error(kem_secret_key.kind(), wrap_item.kid().as_str()))
+}
+
 /// Unwrap master key from a wrap item (common logic)
 ///
 /// This function performs the common HPKE unwrapping operation used by both
@@ -41,7 +54,7 @@ pub fn parse_master_key_from_plaintext(mk_plaintext: Zeroizing<Plaintext>) -> Re
 /// # Arguments
 /// * `wrap_item` - WrapItem to unwrap
 /// * `sid` - Session ID (UUID)
-/// * `kem_secret_key` - X25519 secret key for unwrapping
+/// * `kem_secret_key` - KEM secret key for unwrapping
 /// * `info_builder` - Function to build HPKE info
 /// * `caller` - Caller function name for debug logging
 ///
@@ -50,10 +63,11 @@ pub fn parse_master_key_from_plaintext(mk_plaintext: Zeroizing<Plaintext>) -> Re
 pub fn unwrap_master_key(
     wrap_item: &RecipientWrap,
     sid: &Uuid,
-    kem_secret_key: &X25519SecretKey,
+    kem_secret_key: &KemSecretKey,
     info_builder: fn(&Uuid, &str) -> Result<Info>,
     caller: &str,
 ) -> Result<MasterKey> {
+    enforce_wrap_matches_secret_key(wrap_item, kem_secret_key)?;
     let info = info_builder(sid, wrap_item.kid().as_str())?;
     let aad = Aad::from(info.as_bytes());
 
@@ -108,11 +122,11 @@ pub fn unwrap_master_key_for_file_with_context(
 /// # Arguments
 /// * `sid` - Session ID (UUID)
 /// * `wrap_item` - WrapItem to unwrap
-/// * `kem_secret_key` - X25519 secret key for unwrapping
+/// * `kem_secret_key` - KEM secret key for unwrapping
 pub fn unwrap_master_key_from_item(
     sid: &Uuid,
     wrap_item: &RecipientWrap,
-    kem_secret_key: &X25519SecretKey,
+    kem_secret_key: &KemSecretKey,
 ) -> Result<MasterKey> {
     unwrap_master_key(
         wrap_item,

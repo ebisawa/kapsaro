@@ -1,0 +1,27 @@
+{
+  "protected": {
+    "format": "kapsaro:format:public-key@1",
+    "subject_handle": "alice@example.com",
+    "kid": "DEHRXZ92ZA6TD9CHSDKYW1VZM85B4C3R",
+    "keys": {
+      "kem": {
+        "kty": "AKP",
+        "alg": "MLKEM768-X25519",
+        "pub": "fbImIRmdoDKmlquFAxscInxBSHakl9VhguWxMLFGO1Et8yd-VXJHjzJtzrGep4k-JZlOxPoPITK4VQjHg0jNKjIhBDUgDxm6rZUJo3NoMMonJZRgXYpOlusRJFsm8QyZnis_Qrat21lHDvNCAfWuJxIsT4JV81ZRSkAtIOI1HFGAuhJbEvBIU-caKBiQxja8YDSeKHhzmSV_ZUxzW5J4yBC9CxWuAxasvVh5S1qoTJaYXHhPtApfSSMpHjafL5ykq3i6mpytdKOR_CXIkTsZvUFMB3edFfdQl6OegJYK4UC6xYqesKBIoCefU-a75eyxwHFf2zIHI9fMF1MshGwc9KJjj7mrjnuNoKckRRi7IlNkYDzK9gAS_GJ6SMu_Ohlt2mhbErjFmDlSDGxtt5JgRzM4_HW0E3bLLYJFbTRla9tPohK9B4orwZnIe6auLGQ3I-yHRYyhtRBBwrzB0FRD1cQ03TZ_09Ievpos63BRS8g_syWqKAKYnxVd8GOkwmYf6YpDvZwv8Jgo43WFkPmABnUXIsJHJPsRZtpLtdovr8wwiWu_Nwm1opgNpNDKLQrMnAi8_hBGMTEDTylzeIk5wOJ5XYFwwmLJGOzAgjlhDkNKIKMNFBI-noqh8dxuAYm0uCnLkPCUvfFnQXrDBxlpNpObo0rJGTsgrLhB6NI_o_W3ZdMM52WRvRWT3sVBv5G74KDP8FmYBxHMhqoUWAwXSfKSaym8BplKCPNXSUh_-DBPRtW3G9A12obPPsm78hgfEKS-f9HAPOhYzFi2AlZaaTGa8ZmO9bgOraJdkLVe3Ee_epU7ylpvIEfKNZhM2bBxEbx4C7KgcESfkbyM0DO4Bkwn2SR_8ByghVJZFoMxvzZsOJIY7lupa5Kqtqkkz3kTDRsYy-gsEMSnHuZSTrxzz3CkvkxAUVjJZBFxSzPNUch2OTKDF0ATuJEBPEgadHAhNYR2U1fOk7Y6jBpuvpc4X7AK6QRre5YIygA0n8WNwyBTJ6qz-MomXwkevboMJbVlFvRQIbxnCMk7eQQmbPg-YtAdfVYrFrd3QaoyDwtF2GyYg_wz5YCraRlJgQEAfGJI33K9bTmFzIOAbGDCpSIzoWFQJFxIAckpztHE1-UtkrLLuTxmdQBr5mGXq0J-fTZtJ1OQjQB1A4JWpPvKfsmOdvcSs8UjIGbNRlKQBNBnkFcJePBBLQYBWQmXn9TDiHplS4exdFZ-vXqYDELC_Sq7-abAhHFhnYIV4iAmOoKyGIBNR3smmnWmJQxa5XB_SYwRcmBljBpjNamiv1Qr_4o-jyPN0ZmvMbh77PkKDxGI5hwnVHog8RhCg7UCAEaKzzhneQOaj-mpo5sDc9apaMWNYeVtC6eKele7xxvEFcCQnzA8ZiJl1PyQ5IQF2YaElpJJDGzN6OSTxiesqhcIwiShiyeI5jxllHtvCCNkdtzI3olhv2oDYNs-qlJAVoAcomp_LbzDG5tyirQu69NW0iyIxqWWLjyAN6KFZsGJg4qY7mG5vokoepbHbeBgXmc6qky0AEyQjiQWA5bGTQDIXk6KbY8V9N6h4NY0YZKg0Uqj1Hq-dUvOeTGMJ7PrjJ1Kj_UMBk6reRihd_eOFp20axiDAg"
+      },
+      "sig": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "cLRhW4BmLWfHgIlvCuZnNOy1D_NhmHB_8zIdKQ_v5ks"
+      }
+    },
+    "attestation": {
+      "method": "ssh-sign",
+      "pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJhsUQOYcxOpIqDlh/n9r+rDke1EI5a0bJ9RsrHSQJXe kapsaro-golden-fixture-do-not-use",
+      "sig": "IuLvb9NCJiTDNUaG5WSMhkSbVC5XRl712l20H-K-7KQZAFlK8S4bRVwDIuNhziFgXEfGSKWXVca64WuH7I5XCA"
+    },
+    "expires_at": "2126-01-01T00:00:00Z",
+    "created_at": "2026-12-03T14:59:51Z"
+  },
+  "signature": "OIEQrfO5S7yoeMsZr5FVEqZHsxRA-djyFwIbIH58WNr2OYJZzOPZTkTJBj5eWKBlttjTILPZp1Iy8zCspm4xAw"
+}

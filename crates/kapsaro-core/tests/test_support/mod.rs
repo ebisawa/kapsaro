@@ -24,6 +24,9 @@ pub mod crypto_context;
 pub mod ed25519_backend;
 #[path = "../../../kapsaro-test-support/src/fixture.rs"]
 mod fixture;
+#[path = "golden_fixture.rs"]
+#[allow(dead_code)]
+pub mod golden_fixture;
 #[path = "../../../kapsaro-test-support/src/guards.rs"]
 pub mod guards;
 #[path = "../../../kapsaro-test-support/src/keygen_helpers.rs"]

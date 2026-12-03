@@ -12,11 +12,11 @@ mod collection;
 mod metadata;
 
 pub use metadata::{
-    AeadAlgorithmMetadata, ArtifactSignatureMetadata, AttestationMetadata, BindingClaimsMetadata,
-    FileEncHeaderMetadata, FileEncInspectMetadata, FilePayloadMetadata,
+    AeadAlgorithmMetadata, AkpPublicKeyMetadata, ArtifactSignatureMetadata, AttestationMetadata,
+    BindingClaimsMetadata, FileEncHeaderMetadata, FileEncInspectMetadata, FilePayloadMetadata,
     FilePayloadProtectedMetadata, GithubAccountMetadata, IdentityKeysMetadata, InspectMetadata,
-    JwkPublicKeyMetadata, KvEncInspectMetadata, KvEntryMetadata, KvHeaderMetadata,
-    KvSummaryMetadata, OnlineVerificationMetadata, PayloadCiphertextMetadata,
+    JwkPublicKeyMetadata, KemPublicKeyMetadata, KvEncInspectMetadata, KvEntryMetadata,
+    KvHeaderMetadata, KvSummaryMetadata, OnlineVerificationMetadata, PayloadCiphertextMetadata,
     RemovedRecipientMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
     SignerPublicKeyProtectedMetadata, WrapDataMetadata, WrapItemMetadata,
 };

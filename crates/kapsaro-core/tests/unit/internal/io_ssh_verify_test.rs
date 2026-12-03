@@ -20,11 +20,11 @@ const ATTESTATION_EXPIRES_AT: &str = "2027-01-01T00:00:00Z";
 
 fn test_identity_keys() -> IdentityKeys {
     IdentityKeys {
-        kem: JwkOkpPublicKey {
+        kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: "X25519".to_string(),
             x: encode_base64url_nopad(&[1u8; 32]),
-        },
+        }),
         sig: JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: "Ed25519".to_string(),

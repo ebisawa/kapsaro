@@ -17,12 +17,16 @@ use crate::support::kid::format_kid_display_lossy;
 use crate::Result;
 use tracing::debug;
 
+/// KEM suite of a generated key, chosen by the caller.
+pub use crate::crypto::kem::KemKeyKind;
+
 /// Options for key generation.
 pub struct KeyGenerationOptions {
     pub member_handle: String,
     pub created_at: String,
     pub expires_at: String,
     pub github_account: Option<GithubAccount>,
+    pub kem_kind: KemKeyKind,
     /// Pre-resolved SSH signing context.
     pub ssh_binding: SshBindingContext,
 }
@@ -32,6 +36,7 @@ struct KeyDocumentParams<'a> {
     created_at: &'a str,
     expires_at: &'a str,
     github_account: Option<GithubAccount>,
+    kem_kind: KemKeyKind,
 }
 
 /// Generate a new key pair and return unsigned persistence inputs.
@@ -41,6 +46,7 @@ pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
         created_at,
         expires_at,
         github_account,
+        kem_kind,
         ssh_binding,
     } = opts;
 
@@ -57,6 +63,7 @@ pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
             created_at: &created_at,
             expires_at: &expires_at,
             github_account,
+            kem_kind,
         },
         &ssh_binding,
     )?;
@@ -92,7 +99,7 @@ fn build_key_documents(
     request: &KeyDocumentParams<'_>,
     ssh_binding: &SshBindingContext,
 ) -> Result<KeyDocumentSet> {
-    let key_material = material::generate_keypairs()?;
+    let key_material = material::generate_keypairs(request.kem_kind)?;
     let public_key = build_public_key_document(request, &key_material, ssh_binding)?;
     let kid = public_key.protected.kid.clone();
     debug!(
@@ -155,10 +162,9 @@ fn encrypt_private_key_document(
 ) -> Result<PrivateKey> {
     let plaintext = material::build_private_key_plaintext(
         &key_material.kem_sk,
-        &key_material.kem_pk,
         &key_material.sig_sk,
         &key_material.sig_pk,
-    );
+    )?;
     encrypt_private_key(&PrivateKeyEncryptionParams {
         plaintext: &plaintext,
         member_handle: request.member_handle.to_string(),

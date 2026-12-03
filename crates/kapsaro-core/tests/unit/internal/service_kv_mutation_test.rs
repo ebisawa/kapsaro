@@ -1741,3 +1741,36 @@ fn test_resolve_mutation_write_plan_includes_recipient_key_expiry_warning() {
         }));
     });
 }
+
+#[test]
+fn test_set_plan_names_the_x25519_recipient_beside_an_x_wing_recipient() {
+    let _guard = EnvGuard::new(&["KAPSARO_STRICT_KEY_CHECKING"]);
+
+    let (temp_dir, workspace_dir) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let options = build_test_signing_command_options(temp_dir.path(), &workspace_dir);
+    activate_fixture_key(temp_dir.path());
+    update_active_private_key_expires_at(
+        temp_dir.path(),
+        BOB_MEMBER_HANDLE,
+        &build_expiring_soon_timestamp(365),
+    );
+    save_active_public_key_to_workspace(temp_dir.path(), &workspace_dir, BOB_MEMBER_HANDLE)
+        .unwrap();
+
+    with_temp_cwd(temp_dir.path(), || {
+        let execution = resolve_test_write_session(&options, ALICE_MEMBER_HANDLE);
+        let plan = evaluate_write_plan(&execution, None, true);
+
+        let target = workspace_dir.join("secrets").join("default.kvenc");
+        let expected = format!(
+            "{} is not protected against future quantum attacks because these recipients still use X25519 keys: {}",
+            crate::support::path::format_path_relative_to_cwd(&target),
+            ALICE_MEMBER_HANDLE
+        );
+        assert_eq!(
+            plan.suite_notice.warnings(plan.target_path()),
+            vec![expected]
+        );
+    });
+}

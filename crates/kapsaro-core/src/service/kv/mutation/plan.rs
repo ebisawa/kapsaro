@@ -5,8 +5,10 @@
 //! Builds the immutable review snapshot consumed by mutation execution.
 
 use crate::feature::context::crypto::LocalKeyIdentity;
+use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::envelope::wrap_set::WrapSet;
 use crate::format::content::KvEncContent;
+use crate::service::artifact::suite_notice::assess_mutation_suites;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::KvEncArtifact;
 use crate::service::trust::{
@@ -28,6 +30,8 @@ pub struct MutationWriteTrustPlan<'a> {
     pub recipient_trust: RecipientTrustOutcome,
     pub(crate) trust_context: TrustContext,
     pub warnings: Vec<String>,
+    /// The suites the mutation will leave on the file it writes.
+    pub suite_notice: SuiteNotice,
     pub(super) review: MutationReviewSnapshot,
     command_warnings: Vec<String>,
     allow_missing: bool,
@@ -42,6 +46,11 @@ impl MutationWriteTrustPlan<'_> {
         self.capabilities.trust()
     }
 
+    /// The path of the file this mutation writes.
+    pub fn target_path(&self) -> &std::path::Path {
+        &self.review.target().file_path
+    }
+
     #[cfg(test)]
     pub(crate) fn secrets_directory(
         &self,
@@ -53,12 +62,14 @@ impl MutationWriteTrustPlan<'_> {
 struct ExistingSignerTrustEvaluation {
     signer_trust: Option<SignerTrustOutcome>,
     selected_key_expiry: Option<DecryptionKeyExpirySelection>,
+    existing_suites: Option<WrapSuiteSet>,
     warnings: Vec<String>,
 }
 
 struct DecryptionKeyExpirySelection {
     warning: Option<String>,
     key_identity: LocalKeyIdentity,
+    wrap_suites: WrapSuiteSet,
 }
 
 struct MutationWriteReviewContext {
@@ -66,6 +77,7 @@ struct MutationWriteReviewContext {
     review: MutationReviewSnapshot,
     signer_trust: Option<SignerTrustOutcome>,
     warnings: Vec<String>,
+    suite_notice: SuiteNotice,
 }
 
 pub fn resolve_mutation_write_plan<'a>(
@@ -142,6 +154,10 @@ fn resolve_mutation_write_review_context(
         command.capabilities,
         operation_options.allow_expired_key(),
     )?;
+    let suite_notice = assess_mutation_suites(
+        existing_signer.existing_suites.as_ref(),
+        &review.recipients().verified_members,
+    )?;
     let warnings = collect_mutation_write_warnings(
         command.warnings.clone(),
         existing_signer.selected_key_expiry,
@@ -153,6 +169,7 @@ fn resolve_mutation_write_review_context(
         review,
         signer_trust: existing_signer.signer_trust,
         warnings,
+        suite_notice,
     })
 }
 
@@ -170,6 +187,7 @@ fn build_mutation_write_trust_plan<'a>(
         recipient_trust: context.recipient_review.recipient_trust().clone(),
         trust_context: context.recipient_review.trust_context().clone(),
         warnings: context.warnings,
+        suite_notice: context.suite_notice,
         review: context.review,
         command_warnings,
         allow_missing,
@@ -247,9 +265,13 @@ fn evaluate_existing_signer_trust(
         allow_expired_key,
         &mut warnings,
     )?;
+    let existing_suites = selected_key_expiry
+        .as_ref()
+        .map(|expiry| expiry.wrap_suites.clone());
     Ok(ExistingSignerTrustEvaluation {
         signer_trust,
         selected_key_expiry,
+        existing_suites,
         warnings,
     })
 }
@@ -278,6 +300,7 @@ fn evaluate_existing_decryption_key_expiry(
     };
     let doc = content.parse()?;
     let wrap_set = WrapSet::parse(&doc.wrap().wrap, "Document")?;
+    let wrap_suites = WrapSuiteSet::from_wrap_items(&doc.wrap().wrap)?;
     let selected = capabilities
         .key_context()
         .inner()
@@ -288,6 +311,7 @@ fn evaluate_existing_decryption_key_expiry(
             .key_expiry
             .enforce_expired_usage(allow_expired_key)?,
         key_identity: selected.info().key_identity.clone(),
+        wrap_suites,
     }))
 }
 

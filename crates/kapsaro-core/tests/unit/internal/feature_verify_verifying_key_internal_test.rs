@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::crypto::kem::KemKeyKind;
 use crate::feature::context::expiry::{
     build_recipient_key_expiry_warning, enforce_recipient_key_not_expired,
 };
@@ -14,13 +15,13 @@ use crate::feature::verify::public_key::{
     build_public_key_expiry_warning, verify_public_key_for_verification_context,
     verify_public_key_with_attestation_context, verify_recipient_public_keys,
 };
-use crate::format::codec::base64_public::decode_base64url_nopad_array;
+use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
 use crate::format::public_key::AttestationBodyInput;
 use crate::io::ssh::backend::ssh_keygen::SshKeygenBackend;
 use crate::io::ssh::backend::SignatureBackend;
 use crate::io::ssh::external::keygen::DefaultSshKeygen;
 use crate::io::ssh::protocol::{build_sha256_fingerprint, SshKeyDescriptor};
-use crate::model::public_key::PublicKey;
+use crate::model::public_key::{JwkKemPublicKey, PublicKey};
 use crate::model::ssh::SshDeterminismStatus;
 use crate::model::verification::VerifyingKeySource;
 use std::path::Path;
@@ -60,11 +61,21 @@ fn generate_ssh_keypair() -> (tempfile::TempDir, std::path::PathBuf, String) {
 }
 
 fn build_test_public_key(expires_at: &str) -> (PublicKey, String) {
+    build_test_public_key_with(expires_at, KemKeyKind::X25519, |_| {})
+}
+
+/// Build a validly signed public key whose KEM key may be tampered with before signing.
+fn build_test_public_key_with(
+    expires_at: &str,
+    kem_kind: KemKeyKind,
+    tweak_kem: impl FnOnce(&mut JwkKemPublicKey),
+) -> (PublicKey, String) {
     let (ssh_temp, ssh_priv, ssh_pub_content) = generate_ssh_keypair();
     let ssh_context = build_test_ssh_context(&ssh_priv, &ssh_pub_content);
 
-    let keypairs = generate_keypairs().unwrap();
-    let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
+    let keypairs = generate_keypairs(kem_kind).unwrap();
+    let mut keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
+    tweak_kem(&mut keys.kem);
     let attestation = build_attestation(
         &ssh_context,
         &AttestationBodyInput {
@@ -253,4 +264,16 @@ fn test_build_recipient_key_expiry_warning_expired_none() {
     let attested = verify_public_key_with_attestation_context(&public_key, "test").unwrap();
     let warning = build_recipient_key_expiry_warning(&attested).unwrap();
     assert!(warning.is_none());
+}
+
+#[test]
+fn test_verify_recipient_public_keys_rejects_an_xwing_key_with_out_of_range_coefficients() {
+    let (public_key, _kid) =
+        build_test_public_key_with("2099-12-31T23:59:59Z", KemKeyKind::XWing, |kem| {
+            let JwkKemPublicKey::Akp(akp) = kem else {
+                panic!("expected an AKP key");
+            };
+            akp.pub_ = encode_base64url_nopad(&[0xFF; 1216]);
+        });
+    assert!(verify_recipient_public_keys(&[public_key]).is_err());
 }

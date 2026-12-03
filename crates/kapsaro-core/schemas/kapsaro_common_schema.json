@@ -47,6 +47,20 @@
       "maxLength": 43,
       "description": "Base64url (no padding) encoding of 32 bytes (43 characters)"
     },
+    "b64url_1120": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1493}[AQgw]$",
+      "minLength": 1494,
+      "maxLength": 1494,
+      "description": "Base64url (no padding) encoding of 1120 bytes (1494 characters)"
+    },
+    "b64url_1216": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1621}[AQgw]$",
+      "minLength": 1622,
+      "maxLength": 1622,
+      "description": "Base64url (no padding) encoding of 1216 bytes (1622 characters)"
+    },
     "b64url_48": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{64}$",
@@ -79,6 +93,16 @@
       },
       "required": ["kty", "crv", "x"]
     },
+    "jwk_akp_public_mlkem768_x25519": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kty": { "const": "AKP" },
+        "alg": { "const": "MLKEM768-X25519" },
+        "pub": { "$ref": "#/$defs/b64url_1216" }
+      },
+      "required": ["kty", "alg", "pub"]
+    },
     "jwk_okp_public_ed25519": {
       "type": "object",
       "additionalProperties": false,
@@ -100,13 +124,26 @@
         "kid": { "$ref": "#/$defs/kid" },
         "alg": {
           "type": "string",
-          "enum": ["hpke-32-1-3"],
+          "enum": ["hpke-25722-1-3", "hpke-32-1-3"],
           "description": "HPKE algorithm identifier"
         },
-        "enc": { "$ref": "#/$defs/b64url_32" },
+        "enc": {
+          "type": "string",
+          "description": "HPKE encapsulated key; its length is fixed by alg"
+        },
         "ct": { "$ref": "#/$defs/b64url_48" }
       },
-      "required": ["rh", "kid", "alg", "enc", "ct"]
+      "required": ["rh", "kid", "alg", "enc", "ct"],
+      "if": {
+        "properties": { "alg": { "const": "hpke-25722-1-3" } },
+        "required": ["alg"]
+      },
+      "then": {
+        "properties": { "enc": { "$ref": "#/$defs/b64url_1120" } }
+      },
+      "else": {
+        "properties": { "enc": { "$ref": "#/$defs/b64url_32" } }
+      }
     },
     "removed_recipient_item": {
       "type": "object",
@@ -162,7 +199,12 @@
       "additionalProperties": false,
       "description": "Identity keys (KEM + Sig)",
       "properties": {
-        "kem": { "$ref": "#/$defs/jwk_okp_public_x25519" },
+        "kem": {
+          "oneOf": [
+            { "$ref": "#/$defs/jwk_okp_public_x25519" },
+            { "$ref": "#/$defs/jwk_akp_public_mlkem768_x25519" }
+          ]
+        },
         "sig": { "$ref": "#/$defs/jwk_okp_public_ed25519" }
       },
       "required": ["kem", "sig"]

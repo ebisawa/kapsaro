@@ -15,6 +15,7 @@ use crate::model::public_key::PublicKey;
 use crate::model::signature::ArtifactSignature;
 use crate::model::trust_store::TrustStoreDocument;
 use crate::support::json_limits::validate_json_limits;
+use crate::support::limits::{MAX_BASE64_TOKEN_LENGTH, MAX_WRAP_TOKEN_LENGTH};
 use crate::{Error, Result};
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
@@ -93,6 +94,7 @@ pub fn parse_kv_signature_token(token: &str) -> Result<ArtifactSignature> {
 pub fn parse_kv_head_token_with_source(token: &str, source_name: &str) -> Result<KvHeader> {
     parse_json_token(
         token,
+        MAX_BASE64_TOKEN_LENGTH,
         "HEAD token",
         source_name,
         SchemaTarget::KvHead,
@@ -103,6 +105,7 @@ pub fn parse_kv_head_token_with_source(token: &str, source_name: &str) -> Result
 pub fn parse_kv_wrap_token_with_source(token: &str, source_name: &str) -> Result<KvWrap> {
     let wrap = parse_json_token(
         token,
+        MAX_WRAP_TOKEN_LENGTH,
         "WRAP token",
         source_name,
         SchemaTarget::KvWrap,
@@ -114,6 +117,7 @@ pub fn parse_kv_wrap_token_with_source(token: &str, source_name: &str) -> Result
 pub fn parse_kv_entry_token_with_source(token: &str, source_name: &str) -> Result<KvEntryValue> {
     parse_json_token(
         token,
+        MAX_BASE64_TOKEN_LENGTH,
         "KV entry token",
         source_name,
         SchemaTarget::KvEntry,
@@ -127,6 +131,7 @@ pub fn parse_kv_signature_token_with_source(
 ) -> Result<ArtifactSignature> {
     parse_json_token(
         token,
+        MAX_BASE64_TOKEN_LENGTH,
         "SIG token",
         source_name,
         SchemaTarget::ArtifactSignature,
@@ -166,6 +171,7 @@ where
 
 fn parse_json_token<T>(
     token: &str,
+    max_token_len: usize,
     token_name: &str,
     source_name: &str,
     target: SchemaTarget,
@@ -174,7 +180,7 @@ fn parse_json_token<T>(
 where
     T: DeserializeOwned,
 {
-    let (bytes, _) = decode_token_bytes(token)?;
+    let (bytes, _) = decode_token_bytes(token, max_token_len)?;
     validate_json_limits(&bytes)?;
     let value = parse_json_value(&bytes, source_name, token_name)?;
     validate(load_embedded_validator(target)?, &value)

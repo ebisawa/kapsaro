@@ -194,6 +194,50 @@ fn test_export_private_key_command_reencrypts_active_key() {
     assert!(result.password_warning.is_none());
 }
 
+/// A private key file whose KEM key belongs to another key pair than the
+/// public document beside it is refused before anything is exported.
+#[test]
+fn test_export_private_key_command_refuses_a_kem_key_that_does_not_match_the_public_key() {
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    let ssh_priv = temp_dir.path().join(".ssh/test_ed25519");
+    let ssh_pub = std::fs::read_to_string(temp_dir.path().join(".ssh/test_ed25519.pub"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let (_, published) = keygen_test(ALICE_MEMBER_HANDLE, &ssh_priv, &ssh_pub).unwrap();
+    let (other_plaintext, _) = keygen_test(ALICE_MEMBER_HANDLE, &ssh_priv, &ssh_pub).unwrap();
+    let kid = published.protected.kid.clone();
+    let swapped = build_test_private_key(
+        &other_plaintext,
+        ALICE_MEMBER_HANDLE,
+        &kid,
+        &ssh_priv,
+        &ssh_pub,
+    )
+    .unwrap();
+    save_key_pair_atomic(
+        &temp_dir.path().join("keys"),
+        ALICE_MEMBER_HANDLE,
+        &kid,
+        &swapped,
+        &published,
+    )
+    .unwrap();
+
+    let error = export_private_key_command(
+        temp_dir.path(),
+        ALICE_MEMBER_HANDLE.to_string(),
+        Some(kid),
+        &SecretString::new("correct horse battery staple".to_string()),
+        false,
+        build_test_ssh_context(temp_dir.path()),
+    )
+    .err()
+    .unwrap();
+
+    assert_eq!(error.rule(), Some("E_PRIVATE_KEY_MISMATCH"), "{error}");
+}
+
 #[test]
 fn test_activate_key_command_explicit_kid() {
     let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);

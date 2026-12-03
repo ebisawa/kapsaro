@@ -32,8 +32,12 @@ pub(crate) fn generate_secret_array<const N: usize>() -> Result<Zeroizing<[u8; N
     Ok(bytes)
 }
 
-pub(crate) fn hpke_sender_setup_rng() -> Result<BufferedCryptoRng<32>> {
-    Ok(BufferedCryptoRng::new(generate_secret_array::<32>()?))
+/// Build the OS-backed RNG handed to an HPKE sender setup.
+///
+/// `N` is the exact number of random bytes the KEM encapsulation draws:
+/// 32 for X25519 and 64 for X-Wing.
+pub(crate) fn hpke_sender_setup_rng<const N: usize>() -> Result<BufferedCryptoRng<N>> {
+    Ok(BufferedCryptoRng::new(generate_secret_array::<N>()?))
 }
 
 pub(crate) struct BufferedCryptoRng<const N: usize> {
@@ -49,6 +53,12 @@ impl<const N: usize> BufferedCryptoRng<N> {
             position: 0,
             invalid_consumption: false,
         }
+    }
+
+    /// Build an RNG that replays the given bytes, for deterministic known-answer tests.
+    #[cfg(test)]
+    pub(crate) fn from_fixed_bytes(bytes: [u8; N]) -> Self {
+        Self::new(Zeroizing::new(bytes))
     }
 
     pub(crate) fn ensure_consumed_exactly(self) -> Result<()> {

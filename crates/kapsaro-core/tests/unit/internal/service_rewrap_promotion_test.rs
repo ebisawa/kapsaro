@@ -32,11 +32,11 @@ fn public_key_for(member_handle: &str) -> PublicKey {
         subject_handle: member_handle.to_string(),
         kid: placeholder_kid_for(member_handle).to_string(),
         keys: IdentityKeys {
-            kem: JwkOkpPublicKey {
+            kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: "X25519".to_string(),
                 x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-            },
+            }),
             sig: JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: "Ed25519".to_string(),

@@ -5,6 +5,7 @@
 //! Keeps prompts, output, and per-target failure collection in the CLI.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::promotion::{confirm_incoming_promotions, print_promotion_summary};
 use super::RewrapArgs;
@@ -17,8 +18,10 @@ use crate::cli::common::read_review::{accept_rewrap_non_member, approve_next_rew
 use kapsaro_core::api::diagnostics::take_local_state_warnings;
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::rewrap::{
-    RewrapAcceptance, RewrapOptions, RewrapSession, RewrapSessionDecision, RewrapTarget,
+    AuthorizedRewrapInput, RewrapAcceptance, RewrapOptions, RewrapSession, RewrapSessionDecision,
+    RewrapTarget,
 };
+use kapsaro_core::api::suite::SuiteNotice;
 use kapsaro_core::api::trust::recovery::evaluate_trust_store_reset;
 use kapsaro_core::api::workspace::WorkspaceAccess;
 use kapsaro_core::{Error, Result};
@@ -111,9 +114,12 @@ fn execute_targets(
     for target in targets {
         let output_path = target.path().to_path_buf();
         match execute_target(session, target, options, allow_non_member) {
-            Ok(()) => outcome
-                .processed_files
-                .push(RewrapFileSuccess { output_path }),
+            Ok(published) => {
+                print_rotation_note(&published, &output_path);
+                outcome
+                    .processed_files
+                    .push(RewrapFileSuccess { output_path });
+            }
             Err(error) => {
                 if evaluate_trust_store_reset(&error).is_some() {
                     return Err(error);
@@ -134,8 +140,10 @@ fn execute_target(
     target: RewrapTarget,
     options: RewrapOptions,
     allow_non_member: bool,
-) -> Result<()> {
+) -> Result<SuiteNotice> {
+    let target_path = target.path().to_path_buf();
     let mut decision = session.begin_rewrap(target, options, allow_non_member)?;
+    print_warnings(&suite_warnings_of(&decision, &target_path));
     let mut acceptance: Option<RewrapAcceptance> = None;
     loop {
         decision = match decision {
@@ -158,5 +166,26 @@ fn execute_target(
                 session.resume_rewrap(review, options, acceptance.take())?
             }
         };
+    }
+}
+
+/// Advice is printed as soon as its artifact is saved, so an interrupted batch
+/// keeps the notes of the files already replaced. It reaches stderr whatever
+/// `--quiet` or `--json` say, as it is advice and not progress.
+fn print_rotation_note(published: &SuiteNotice, path: &Path) {
+    if let Some(note) = published.rotation_note(path) {
+        eprintln!("{note}");
+    }
+}
+
+/// The suite warnings are known once the artifact is read, so they are shown
+/// at the stage of the recipient-set review, before any prompt.
+fn suite_warnings_of(
+    decision: &RewrapSessionDecision<AuthorizedRewrapInput<'_>>,
+    path: &Path,
+) -> Vec<String> {
+    match decision {
+        RewrapSessionDecision::Authorized(authorized) => authorized.suite_notice().warnings(path),
+        RewrapSessionDecision::ReviewRequired(review) => review.suite_notice().warnings(path),
     }
 }

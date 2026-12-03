@@ -5,7 +5,9 @@ use super::setup_init_env;
 use crate::cli::common::{cmd, TEST_MEMBER_HANDLE};
 use crate::test_utils::EnvGuard;
 use predicates::prelude::*;
+use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 #[test]
 fn test_init_invalid_github_user_before_ssh_resolution_fails() {
@@ -161,4 +163,89 @@ fn test_init_uses_existing_key() {
 
     assert_eq!(kids_after.len(), 1);
     assert_eq!(kids_before, kids_after);
+}
+
+fn registered_kem_key(workspace_dir: &Path) -> Value {
+    let member_file = workspace_dir
+        .join("members")
+        .join("active")
+        .join(format!("{TEST_MEMBER_HANDLE}.json"));
+    let document: Value = serde_json::from_str(&fs::read_to_string(member_file).unwrap()).unwrap();
+    document["protected"]["keys"]["kem"].clone()
+}
+
+#[test]
+fn test_init_generates_xwing_kem_key_by_default() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
+
+    cmd()
+        .arg("init")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+
+    let kem = registered_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "AKP");
+    assert_eq!(kem["alg"], "MLKEM768-X25519");
+}
+
+#[test]
+fn test_init_no_pqc_generates_x25519_kem_key() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
+
+    cmd()
+        .arg("init")
+        .arg("--no-pqc")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("  KEM: X25519"));
+
+    let kem = registered_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "OKP");
+    assert_eq!(kem["crv"], "X25519");
+}
+
+#[test]
+fn test_init_no_pqc_keeps_an_existing_key_and_warns() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
+    cmd()
+        .arg("key")
+        .arg("new")
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .arg("-i")
+        .arg(ssh_priv.to_str().unwrap())
+        .env("KAPSARO_HOME", home_dir.path())
+        .assert()
+        .success();
+
+    cmd()
+        .arg("init")
+        .arg("--no-pqc")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "--no-pqc was not applied because an existing key is used",
+        ));
+
+    let kem = registered_kem_key(workspace_dir.path());
+    assert_eq!(kem["kty"], "AKP");
 }

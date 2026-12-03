@@ -6,7 +6,7 @@
 
 use crate::crypto::types::data::{Ciphertext, Enc};
 use crate::format::codec::base64_public::decode_base64url_nopad_array;
-use crate::format::wrap::validate_wrap_items;
+use crate::format::wrap::{validate_wrap_items, WrapAlg};
 use crate::model::common::WrapItem;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::support::kid::format_kid_display_lossy;
@@ -17,6 +17,7 @@ use crate::{Error, Result};
 pub struct RecipientWrap {
     recipient_handle: MemberHandle,
     kid: Kid,
+    alg: WrapAlg,
     enc: Enc,
     ct: Ciphertext,
 }
@@ -24,17 +25,19 @@ pub struct RecipientWrap {
 impl RecipientWrap {
     /// Convert one wire wrap item into its typed form.
     ///
-    /// The structural checks, the algorithm among them, run once in
-    /// `validate_wrap_items` before the set is converted, so this is conversion
-    /// only.
+    /// The structural checks run once in `validate_wrap_items` before the set
+    /// is converted. The algorithm is parsed again here to keep it as a typed
+    /// value, and `enc` is decoded with the fixed length of that algorithm.
     fn parse(item: &WrapItem) -> Result<Self> {
         let recipient_handle = MemberHandle::try_from(item.recipient_handle.clone())?;
         let kid = Kid::try_from(item.kid.clone())?;
-        let enc = Enc::from(decode_base64url_nopad_array::<32>(&item.enc, "enc")?.to_vec());
+        let alg = WrapAlg::parse(&item.alg)?;
+        let enc = alg.decode_enc(&item.enc)?;
         let ct = Ciphertext::from(decode_base64url_nopad_array::<48>(&item.ct, "ct")?.to_vec());
         Ok(Self {
             recipient_handle,
             kid,
+            alg,
             enc,
             ct,
         })
@@ -42,6 +45,10 @@ impl RecipientWrap {
 
     pub fn kid(&self) -> &Kid {
         &self.kid
+    }
+
+    pub fn alg(&self) -> WrapAlg {
+        self.alg
     }
 
     pub fn enc(&self) -> &Enc {
@@ -118,3 +125,7 @@ impl WrapSet {
             .map(|item| &item.kid)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/feature_envelope_wrap_set_test.rs"]
+mod feature_envelope_wrap_set_test;

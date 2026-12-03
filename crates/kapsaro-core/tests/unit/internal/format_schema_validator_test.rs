@@ -469,3 +469,109 @@ fn test_validator_allows_member_handle_without_at_in_wrap_rh() {
         result
     );
 }
+
+fn build_public_key_with_akp_kem(pub_len: usize) -> serde_json::Value {
+    let mut public_key = build_public_key_with_github_login("alice-gh");
+    public_key["protected"]["keys"]["kem"] = serde_json::json!({
+        "kty": "AKP",
+        "alg": "MLKEM768-X25519",
+        "pub": "A".repeat(pub_len),
+    });
+    public_key
+}
+
+#[test]
+fn test_validate_public_key_accepts_akp_kem_key_of_exact_length_only() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+
+    for (pub_len, accepted) in [(1621, false), (1622, true), (1623, false)] {
+        let result = validator.validate_public_key(&build_public_key_with_akp_kem(pub_len));
+        assert_eq!(result.is_ok(), accepted, "pub length {pub_len}: {result:?}");
+    }
+}
+
+#[test]
+fn test_validate_public_key_rejects_non_canonical_akp_tail_bits() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let mut public_key = build_public_key_with_akp_kem(1622);
+    let non_canonical = format!("{}B", "A".repeat(1621));
+    public_key["protected"]["keys"]["kem"]["pub"] = serde_json::Value::String(non_canonical);
+
+    assert!(validator.validate_public_key(&public_key).is_err());
+}
+
+#[test]
+fn test_validate_public_key_rejects_wrong_kem_identifiers_and_mixed_fields() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let invalid_kems = [
+        serde_json::json!({"kty": "OKP", "alg": "MLKEM768-X25519", "pub": "A".repeat(1622)}),
+        serde_json::json!({"kty": "AKP", "alg": "X25519", "pub": "A".repeat(1622)}),
+        serde_json::json!({"kty": "OKP", "crv": "Ed25519", "x": B64URL_32}),
+        serde_json::json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "A".repeat(1622), "x": B64URL_32}),
+        serde_json::json!({"kty": "OKP", "crv": "X25519", "x": B64URL_32, "pub": "A".repeat(1622)}),
+    ];
+
+    for kem in invalid_kems {
+        let mut public_key = build_public_key_with_github_login("alice-gh");
+        public_key["protected"]["keys"]["kem"] = kem.clone();
+        assert!(
+            validator.validate_public_key(&public_key).is_err(),
+            "accepted: {kem}"
+        );
+    }
+}
+
+fn file_enc_doc_with_wrap(alg: &str, enc: &str) -> serde_json::Value {
+    let mut doc = build_valid_file_enc_doc("alice@example.com");
+    doc["protected"]["wrap"][0]["alg"] = serde_json::Value::String(alg.to_string());
+    doc["protected"]["wrap"][0]["enc"] = serde_json::Value::String(enc.to_string());
+    doc
+}
+
+#[test]
+fn test_validate_file_enc_wrap_enc_length_is_tied_to_alg() {
+    let validator = load_embedded_validator(SchemaTarget::FileEnc).unwrap();
+    let xwing = algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305;
+    let x25519 = algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305;
+    let cases = [
+        (xwing, 1493, false),
+        (xwing, 1494, true),
+        (xwing, 1495, false),
+        (xwing, 43, false),
+        (x25519, 43, true),
+        (x25519, 1494, false),
+    ];
+
+    for (alg, enc_len, accepted) in cases {
+        let doc = file_enc_doc_with_wrap(alg, &"A".repeat(enc_len));
+        let result = validator.validate_file_enc_document(&doc);
+        assert_eq!(result.is_ok(), accepted, "{alg} enc {enc_len}: {result:?}");
+    }
+}
+
+#[test]
+fn test_validate_file_enc_rejects_unknown_wrap_alg() {
+    let validator = load_embedded_validator(SchemaTarget::FileEnc).unwrap();
+    let doc = file_enc_doc_with_wrap("hpke-99-1-3", B64URL_32);
+
+    assert!(validator.validate_file_enc_document(&doc).is_err());
+}
+
+#[test]
+fn test_validate_kv_wrap_enc_length_is_tied_to_alg() {
+    let validator = load_embedded_validator(SchemaTarget::KvWrap).unwrap();
+    let xwing = algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305;
+    let x25519 = algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305;
+
+    for (alg, enc_len, accepted) in [(xwing, 1494, true), (xwing, 43, false), (x25519, 43, true)] {
+        let wrap = serde_json::json!({"wrap": [{
+            "rh": "alice@example.com",
+            "kid": "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD",
+            "alg": alg,
+            "enc": "A".repeat(enc_len),
+            "ct": B64URL_48
+        }]});
+        let result = validator.validate_kv_wrap(&wrap);
+        assert_eq!(result.is_ok(), accepted, "{alg} enc {enc_len}: {result:?}");
+    }
+}

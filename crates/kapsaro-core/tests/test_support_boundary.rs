@@ -20,7 +20,7 @@ mod test_support_surface {
 
     pub mod primitives {
         pub mod kem {
-            pub use kapsaro_core::test_support::primitives::kem::generate_keypair;
+            pub use kapsaro_core::test_support::primitives::kem::{generate_keypair, KemKeyKind};
         }
     }
 
@@ -35,7 +35,9 @@ mod test_support_surface {
             pub use kapsaro_core::test_support::operations::key::generate::{
                 generate_key, KeyGenerationOptions,
             };
-            pub use kapsaro_core::test_support::operations::key::material::generate_keypairs;
+            pub use kapsaro_core::test_support::operations::key::material::{
+                build_identity_keys, build_private_key_plaintext, generate_keypairs,
+            };
             pub use kapsaro_core::test_support::operations::key::portable_export::{
                 export_private_key_portable, ExportPasswordPolicy, PortableExportOptions,
             };
@@ -127,8 +129,8 @@ mod test_support_surface {
             IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKey, PrivateKeyPlaintext,
         };
         pub use kapsaro_core::test_support::domain::public_key::{
-            build_unverified_recipient_key, Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey,
-            PublicKeyProtected, VerifiedRecipientKey,
+            build_unverified_recipient_key, Attestation, IdentityKeys, JwkKemPublicKey,
+            JwkOkpPublicKey, PublicKey, PublicKeyProtected, VerifiedRecipientKey,
         };
         pub use kapsaro_core::test_support::domain::signature::KeyPossessionProof;
         pub use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
@@ -144,7 +146,9 @@ mod test_support_surface {
             pub use kapsaro_core::test_support::domain::wire::format::{
                 FILE_ENC_V1, LOCAL_TRUST_V1, PRIVATE_KEY_V1, PUBLIC_KEY_V1,
             };
-            pub use kapsaro_core::test_support::domain::wire::jwk::{CURVE_ED25519, CURVE_X25519};
+            pub use kapsaro_core::test_support::domain::wire::jwk::{
+                CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP,
+            };
             pub use kapsaro_core::test_support::domain::wire::private_key::PROTECTION_KDF_SSHSIG_ED25519_HKDF_SHA256;
         }
     }

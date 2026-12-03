@@ -4,7 +4,9 @@
 //! Known-answer tests for the HPKE suite against RFC 9180 Appendix A.2.
 //! Pins interoperability of DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20Poly1305.
 
-use super::{derive_public_key_from_secret, open_base, X25519PublicKey, X25519SecretKey};
+use super::{
+    derive_public_key_from_secret, open_base, KemPublicKey, KemSecretKey, X25519SecretKey,
+};
 use crate::crypto::types::data::{Aad, Ciphertext, Enc, Info, Plaintext};
 
 // RFC 9180 A.2, Base mode setup information.
@@ -25,13 +27,17 @@ fn hex_array(value: &str) -> [u8; 32] {
     hex::decode(value).unwrap().try_into().unwrap()
 }
 
+fn x25519_secret_key() -> KemSecretKey {
+    KemSecretKey::X25519(X25519SecretKey::from_bytes(hex_array(SK_RM)))
+}
+
 /// The sender side draws an ephemeral key from the OS, so its output cannot be
 /// pinned. The receiver side takes every input as an argument and covers the
 /// same key schedule.
 #[test]
 fn test_open_base_matches_the_rfc9180_a2_vector() {
     let plaintext = open_base(
-        &X25519SecretKey::from_bytes(hex_array(SK_RM)),
+        &x25519_secret_key(),
         &Enc::from(hex::decode(ENC).unwrap()),
         &Info::from(hex::decode(INFO).unwrap()),
         &Aad::from(hex::decode(AAD).unwrap()),
@@ -48,11 +54,13 @@ fn test_open_base_matches_the_rfc9180_a2_vector() {
 
 #[test]
 fn test_derive_public_key_matches_the_rfc9180_a2_vector() {
-    let public_key =
-        derive_public_key_from_secret(&X25519SecretKey::from_bytes(hex_array(SK_RM))).unwrap();
+    let public_key = derive_public_key_from_secret(&x25519_secret_key()).unwrap();
 
+    let KemPublicKey::X25519(public_key) = public_key else {
+        panic!("an X25519 secret key must derive an X25519 public key");
+    };
     assert_eq!(
-        hex::encode(X25519PublicKey::as_bytes(&public_key)),
+        hex::encode(public_key.as_bytes()),
         PK_RM,
         "derived recipient public key must match the published vector",
     );
@@ -63,7 +71,7 @@ fn test_derive_public_key_matches_the_rfc9180_a2_vector() {
 #[test]
 fn test_open_base_rejects_a_modified_aad() {
     let result = open_base(
-        &X25519SecretKey::from_bytes(hex_array(SK_RM)),
+        &x25519_secret_key(),
         &Enc::from(hex::decode(ENC).unwrap()),
         &Info::from(hex::decode(INFO).unwrap()),
         &Aad::from(hex::decode("436f756e742d31").unwrap()),

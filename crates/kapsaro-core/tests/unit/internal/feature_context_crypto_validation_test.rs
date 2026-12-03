@@ -5,11 +5,13 @@
 //!
 //! Tests for private key material validation helpers.
 
-use crate::crypto::kem::{derive_public_key_from_secret, generate_keypair, X25519SecretKey};
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::feature::key::material::{
-    parse_okp_key, verify_ed25519_consistency, verify_x25519_consistency,
+    build_private_key_plaintext, generate_keypairs, parse_okp_key, verify_ed25519_consistency,
+    verify_kem_consistency, verify_private_key_material,
 };
 use crate::format::codec::base64_public::encode_base64url_nopad;
+use crate::model::private_key::{JwkKemPrivateKey, PrivateKeyPlaintext};
 use crate::support::secret::SecretArray;
 use ed25519_dalek::SigningKey;
 
@@ -98,24 +100,82 @@ fn test_validate_ed25519_consistency() {
 }
 
 #[test]
-fn test_validate_x25519_consistency_mismatch() {
-    let secret = X25519SecretKey::from_bytes([1u8; 32]);
-    let public = derive_public_key_from_secret(&secret).unwrap();
-    let wrong_secret = X25519SecretKey::from_bytes([7u8; 32]);
-    assert_ne!(wrong_secret.as_bytes(), secret.as_bytes());
+fn test_verify_kem_consistency_accepts_matching_pair_of_both_kinds() {
+    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
+        let (secret, public) = generate_keypair(kind).unwrap();
+        verify_kem_consistency(&secret, &public).unwrap();
+    }
+}
 
-    let d_bytes = SecretArray::new(*wrong_secret.as_bytes());
-    let result = verify_x25519_consistency(&d_bytes, public.as_bytes());
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
+#[test]
+fn test_verify_kem_consistency_rejects_mismatched_pair_of_both_kinds() {
+    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
+        let (secret, _) = generate_keypair(kind).unwrap();
+        let (_, other_public) = generate_keypair(kind).unwrap();
+        let msg = verify_kem_consistency(&secret, &other_public)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("key pair inconsistency"), "got: {msg}");
+    }
+}
+
+#[test]
+fn test_verify_kem_consistency_rejects_public_key_of_another_kind() {
+    let (secret, _) = generate_keypair(KemKeyKind::XWing).unwrap();
+    let (_, x25519_public) = generate_keypair(KemKeyKind::X25519).unwrap();
+    assert!(verify_kem_consistency(&secret, &x25519_public).is_err());
+}
+
+fn build_plaintext(kind: KemKeyKind) -> PrivateKeyPlaintext {
+    let keypairs = generate_keypairs(kind).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
+}
+
+#[test]
+fn test_verify_private_key_material_accepts_both_kinds() {
+    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
+        verify_private_key_material(&build_plaintext(kind)).unwrap();
+    }
+}
+
+#[test]
+fn test_verify_private_key_material_rejects_akp_seed_that_does_not_match_pub() {
+    let mut plaintext = build_plaintext(KemKeyKind::XWing);
+    let other = build_plaintext(KemKeyKind::XWing);
+    let (JwkKemPrivateKey::Akp(target), JwkKemPrivateKey::Akp(source)) =
+        (&mut plaintext.keys.kem, &other.keys.kem)
+    else {
+        panic!("expected AKP KEM keys");
+    };
+    target.priv_ = source.priv_.clone();
+
+    let msg = verify_private_key_material(&plaintext)
+        .unwrap_err()
+        .to_string();
     assert!(msg.contains("key pair inconsistency"), "got: {msg}");
 }
 
 #[test]
-fn test_validate_x25519_consistency() {
-    let (secret, public) = generate_keypair().unwrap();
-    let d_bytes = SecretArray::new(*secret.as_bytes());
+fn test_verify_private_key_material_rejects_okp_secret_that_does_not_match_x() {
+    let mut plaintext = build_plaintext(KemKeyKind::X25519);
+    let other = build_plaintext(KemKeyKind::X25519);
+    let (JwkKemPrivateKey::Okp(target), JwkKemPrivateKey::Okp(source)) =
+        (&mut plaintext.keys.kem, &other.keys.kem)
+    else {
+        panic!("expected OKP KEM keys");
+    };
+    target.d = source.d.clone();
 
-    let result = verify_x25519_consistency(&d_bytes, public.as_bytes());
-    assert!(result.is_ok());
+    assert!(verify_private_key_material(&plaintext).is_err());
+}
+
+#[test]
+fn test_verify_private_key_material_rejects_unsupported_akp_algorithm() {
+    let mut plaintext = build_plaintext(KemKeyKind::XWing);
+    let JwkKemPrivateKey::Akp(akp) = &mut plaintext.keys.kem else {
+        panic!("expected an AKP KEM key");
+    };
+    akp.alg = "MLKEM1024-X448".to_string();
+
+    assert!(verify_private_key_material(&plaintext).is_err());
 }

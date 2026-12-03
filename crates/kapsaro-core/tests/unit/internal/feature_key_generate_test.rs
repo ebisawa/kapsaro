@@ -8,9 +8,13 @@
 //! - save_and_activate (tested via public save_key_pair_atomic + set_active_kid)
 //! - build_public_key with github_account
 
-use crate::crypto::kem::{derive_public_key_from_secret, X25519SecretKey};
+use crate::crypto::kem::{
+    generate_keypair, KemKeyKind, KemSecretKey, X25519SecretKey, XWingSecretKey,
+};
 use crate::feature::key::generate::KeyGenerationOptions;
-use crate::feature::key::material::{build_identity_keys, generate_keypairs, KeypairMaterial};
+use crate::feature::key::material::{
+    build_identity_keys, build_private_key_plaintext, generate_keypairs, KeypairMaterial,
+};
 use crate::feature::key::public_key_document::{build_public_key, PublicKeyDocumentParams};
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::format::codec::base64_public::decode_base64url_nopad;
@@ -21,9 +25,14 @@ use crate::io::ssh::backend::SignatureBackend;
 use crate::io::ssh::protocol::constants::ATTESTATION_METHOD_SSH_SIGN;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::model::identity::MemberHandle;
-use crate::model::public_key::{Attestation, BindingClaims, GithubAccount, IdentityKeys};
+use crate::model::private_key::{JwkKemPrivateKey, JwkOkpPrivateKey};
+use crate::model::public_key::{
+    Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey,
+};
 use crate::model::ssh::SshDeterminismStatus;
-use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519};
+use crate::model::wire::jwk::{
+    ALGORITHM_MLKEM768_X25519, CURVE_ED25519, CURVE_X25519, KEY_TYPE_AKP, KEY_TYPE_OKP,
+};
 use crate::test_support::storage::keystore::active::load_active_kid;
 use crate::test_support::storage::keystore::storage::{list_kids, save_key_pair_atomic};
 use crate::test_utils::ALICE_MEMBER_HANDLE;
@@ -31,6 +40,20 @@ use crate::test_utils::{keygen_test, setup_test_keystore_from_fixtures};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use tempfile::TempDir;
 use zeroize::ZeroizeOnDrop;
+
+fn okp_private(key: &JwkKemPrivateKey) -> &JwkOkpPrivateKey {
+    match key {
+        JwkKemPrivateKey::Okp(okp) => okp,
+        JwkKemPrivateKey::Akp(_) => panic!("expected an OKP KEM key"),
+    }
+}
+
+fn okp_public(key: &JwkKemPublicKey) -> &JwkOkpPublicKey {
+    match key {
+        JwkKemPublicKey::Okp(okp) => okp,
+        JwkKemPublicKey::Akp(_) => panic!("expected an OKP KEM key"),
+    }
+}
 
 // ============================================================================
 // build_private_key_plaintext tests (indirect via keygen_test)
@@ -45,10 +68,11 @@ fn test_build_private_key_plaintext_fields() {
         keygen_test(ALICE_MEMBER_HANDLE, &ssh_priv, &ssh_pub_content).unwrap();
 
     // Verify KEM key fields
-    assert_eq!(plaintext.keys.kem.kty, "OKP");
-    assert_eq!(plaintext.keys.kem.crv, CURVE_X25519);
-    assert!(!plaintext.keys.kem.x.is_empty(), "kem.x must be non-empty");
-    assert!(!plaintext.keys.kem.d.is_empty(), "kem.d must be non-empty");
+    let kem = okp_private(&plaintext.keys.kem);
+    assert_eq!(kem.kty, KEY_TYPE_OKP);
+    assert_eq!(kem.crv, CURVE_X25519);
+    assert!(!kem.x.is_empty(), "kem.x must be non-empty");
+    assert!(!kem.d.is_empty(), "kem.d must be non-empty");
 
     // Verify signing key fields
     assert_eq!(plaintext.keys.sig.kty, "OKP");
@@ -66,11 +90,12 @@ fn test_build_private_key_plaintext_base64url_encoded() {
         keygen_test(ALICE_MEMBER_HANDLE, &ssh_priv, &ssh_pub_content).unwrap();
 
     // All x and d fields must be valid base64url
-    let kem_x = decode_base64url_nopad(&plaintext.keys.kem.x, "kem.x");
+    let kem = okp_private(&plaintext.keys.kem);
+    let kem_x = decode_base64url_nopad(&kem.x, "kem.x");
     assert!(kem_x.is_ok(), "kem.x must be valid base64url");
     assert_eq!(kem_x.unwrap().len(), 32, "X25519 public key is 32 bytes");
 
-    let kem_d = decode_base64url_nopad(&plaintext.keys.kem.d, "kem.d");
+    let kem_d = decode_base64url_nopad(&kem.d, "kem.d");
     assert!(kem_d.is_ok(), "kem.d must be valid base64url");
     assert_eq!(kem_d.unwrap().len(), 32, "X25519 secret key is 32 bytes");
 
@@ -93,7 +118,8 @@ fn test_build_private_key_plaintext_key_consistency() {
 
     // The public key's x field in kem should match the private key's x field in kem
     assert_eq!(
-        plaintext.keys.kem.x, public_key.protected.keys.kem.x,
+        okp_private(&plaintext.keys.kem).x,
+        okp_public(&public_key.protected.keys.kem).x,
         "KEM public key in private and public key documents must match"
     );
 
@@ -120,7 +146,7 @@ fn build_protected_without_kid_value(
 }
 
 fn generate_test_key_statement() -> (IdentityKeys, Attestation, ed25519_dalek::SigningKey) {
-    let keypairs = generate_keypairs().unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
     let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
     let attestation = Attestation {
         method: ATTESTATION_METHOD_SSH_SIGN.to_string(),
@@ -442,9 +468,18 @@ fn test_save_and_activate_no_activate() {
 
 #[test]
 fn test_generate_keypairs() {
-    let keypairs = generate_keypairs().unwrap();
-    assert_eq!(keypairs.kem_pk.as_bytes().len(), 32);
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    assert_eq!(keypairs.kem_pk.kind(), KemKeyKind::X25519);
+    assert_eq!(keypairs.kem_pk.as_slice().len(), 32);
     assert_eq!(keypairs.sig_pk.as_bytes().len(), 32);
+}
+
+#[test]
+fn test_generate_keypairs_xwing() {
+    let keypairs = generate_keypairs(KemKeyKind::XWing).unwrap();
+    assert_eq!(keypairs.kem_sk.kind(), KemKeyKind::XWing);
+    assert_eq!(keypairs.kem_pk.kind(), KemKeyKind::XWing);
+    assert_eq!(keypairs.kem_pk.as_slice().len(), 1216);
 }
 
 #[test]
@@ -452,27 +487,88 @@ fn test_generated_key_material_zeroize_on_drop_contract() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
     assert_zeroize_on_drop::<X25519SecretKey>();
+    assert_zeroize_on_drop::<XWingSecretKey>();
+    assert_zeroize_on_drop::<KemSecretKey>();
     assert_zeroize_on_drop::<KeypairMaterial>();
 }
 
 #[test]
 fn test_build_identity_keys() {
-    let kem_sk = X25519SecretKey::from_bytes([1u8; 32]);
-    let kem_pk = derive_public_key_from_secret(&kem_sk).unwrap();
+    let (_, kem_pk) = generate_keypair(KemKeyKind::X25519).unwrap();
     let sig_sk = SigningKey::from_bytes(&[2u8; 32]);
     let sig_pk: VerifyingKey = sig_sk.verifying_key();
 
     let identity_keys = build_identity_keys(&kem_pk, &sig_pk).unwrap();
 
-    assert_eq!(identity_keys.kem.crv, CURVE_X25519);
+    assert_eq!(okp_public(&identity_keys.kem).crv, CURVE_X25519);
     assert_eq!(identity_keys.sig.crv, CURVE_ED25519);
+}
+
+#[test]
+fn test_build_identity_keys_xwing() {
+    let (_, kem_pk) = generate_keypair(KemKeyKind::XWing).unwrap();
+    let sig_sk = SigningKey::from_bytes(&[2u8; 32]);
+
+    let identity_keys = build_identity_keys(&kem_pk, &sig_sk.verifying_key()).unwrap();
+
+    let JwkKemPublicKey::Akp(akp) = &identity_keys.kem else {
+        panic!("expected an AKP KEM key");
+    };
+    assert_eq!(akp.kty, KEY_TYPE_AKP);
+    assert_eq!(akp.alg, ALGORITHM_MLKEM768_X25519);
+    assert_eq!(akp.pub_.len(), 1622);
+}
+
+#[test]
+fn test_build_private_key_plaintext_xwing_matches_public_key() {
+    let keypairs = generate_keypairs(KemKeyKind::XWing).unwrap();
+
+    let plaintext =
+        build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap();
+    let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
+
+    let (JwkKemPrivateKey::Akp(private), JwkKemPublicKey::Akp(public)) =
+        (&plaintext.keys.kem, &keys.kem)
+    else {
+        panic!("expected AKP KEM keys");
+    };
+    assert_eq!(private.pub_, public.pub_);
+    assert_eq!(private.priv_.len(), 43);
+}
+
+#[test]
+fn test_kid_derivation_follows_the_akp_kem_key() {
+    let keypairs = generate_keypairs(KemKeyKind::XWing).unwrap();
+    let attestation = Attestation {
+        method: ATTESTATION_METHOD_SSH_SIGN.to_string(),
+        pub_: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE".to_string(),
+        sig: "dummy".to_string(),
+    };
+    let public_key = build_public_key(&PublicKeyDocumentParams {
+        member_handle: ALICE_MEMBER_HANDLE,
+        keys: build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap(),
+        binding_claims: None,
+        attestation,
+        created_at: "2024-01-01T00:00:00Z",
+        expires_at: "2025-01-01T00:00:00Z",
+        sig_sk: &keypairs.sig_sk,
+    })
+    .unwrap();
+
+    let value = build_protected_without_kid_value(&public_key);
+    assert_eq!(value["keys"]["kem"]["kty"], "AKP");
+    assert_eq!(value["keys"]["kem"]["alg"], "MLKEM768-X25519");
+    assert_eq!(
+        public_key.protected.kid,
+        derive_public_key_kid(&value).unwrap()
+    );
 }
 
 #[test]
 fn test_build_public_key() {
     let (_temp_dir, keypairs) = {
         let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-        let keypairs = generate_keypairs().unwrap();
+        let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
         (temp_dir, keypairs)
     };
     let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
@@ -553,6 +649,7 @@ fn test_generate_key_rejects_skipped_determinism() {
         created_at,
         expires_at,
         github_account: None,
+        kem_kind: KemKeyKind::XWing,
         ssh_binding,
     });
 

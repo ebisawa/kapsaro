@@ -19,6 +19,7 @@ use crate::model::wire::{algorithm, format};
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::{Error, Result};
 use tracing::debug;
+use zeroize::Zeroizing;
 
 pub(super) struct PrivateKeyProtectionMetadata<'a> {
     pub(super) member_handle: &'a str,
@@ -127,16 +128,40 @@ pub(super) fn decode_ikm_salt(private_key: &PrivateKey) -> Result<PrivateKeyIkmS
     Ok(PrivateKeyIkmSalt::new(bytes))
 }
 
+/// Counts the bytes written without keeping them.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serialize the plaintext into one exactly sized buffer so that no secret
+/// bytes are left behind in memory freed by a reallocation.
+fn serialize_private_key_plaintext(plaintext: &PrivateKeyPlaintext) -> Result<Plaintext> {
+    let build_error = |e: serde_json::Error| {
+        Error::build_crypto_error_with_source(format!("Failed to serialize plaintext: {}", e), e)
+    };
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, plaintext).map_err(build_error)?;
+    let mut buffer = Zeroizing::new(Vec::with_capacity(counter.0));
+    serde_json::to_writer(&mut *buffer, plaintext).map_err(build_error)?;
+    Ok(Plaintext::new(std::mem::take(&mut *buffer)))
+}
+
 pub(super) fn encrypt_private_key_plaintext(
     plaintext: &PrivateKeyPlaintext,
     enc_key: &XChaChaKey,
     protected: &PrivateKeyProtected,
     caller: &str,
 ) -> Result<PrivateKeyEncData> {
-    let plaintext_json = serde_json::to_vec(plaintext).map_err(|e| {
-        Error::build_crypto_error_with_source(format!("Failed to serialize plaintext: {}", e), e)
-    })?;
-    let plaintext = Plaintext::from(plaintext_json);
+    let plaintext = serialize_private_key_plaintext(plaintext)?;
     let aad = build_private_key_aad(protected)?;
     debug!(
         "[CRYPTO] XChaCha20-Poly1305: {}: encrypt (kid: {})",

@@ -16,12 +16,17 @@ use crate::api::trust::{
     LocalTrustStore, ReadSessionDecision, ReadTrustExceptions, TrustApproval, TrustDecision,
     TrustPolicyEvaluator, TrustReviewKind, WorkspaceReadSession,
 };
-use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
+use crate::feature::trust::recipient_sets::{collect_wrap_algs, ArtifactRecipientSet};
 use crate::feature::trust::signature::sign_trust_store;
+use crate::format::kem_key::encode_kem_public_key;
+use crate::format::kem_key::kem_public_key_kind;
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::io::workspace::members::load_active_member_files;
 use crate::io::workspace::members::test_support::remove_active_member as remove_member;
+use crate::model::common::WrapItem;
 use crate::model::trust_store::{RecipientHandleHint, TrustStoreProtected};
+use crate::model::wire::algorithm;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::test_support::storage::keystore::active::set_active_kid;
@@ -153,7 +158,8 @@ fn load_file_artifact(
         .load_recipient_keys(recipients.iter().map(|value| member_handle(*value)))
         .expect("load recipient keys");
     let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipient_keys, &signer_ctx)
-        .expect("encrypt file artifact");
+        .expect("encrypt file artifact")
+        .0;
     (artifact, signer_ctx)
 }
 
@@ -412,7 +418,8 @@ fn test_workspace_read_session_skips_current_kv_signer_key_review() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     let required_session = open_read_session(&home, &workspace, &decrypt_ctx);
 
@@ -494,7 +501,8 @@ fn test_workspace_read_session_retains_distinct_kv_signer_and_decryption_key_war
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "expiring.env", &artifact);
     let session = open_read_session(&home, &workspace, &decrypt_ctx)
         .with_known_key_review(KnownKeyReview::Skipped);
@@ -680,7 +688,8 @@ fn test_workspace_read_session_rejects_acceptance_for_another_kv_operation() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let session = open_read_session(&home, &workspace, &decrypt_ctx);
@@ -730,6 +739,7 @@ fn test_workspace_read_session_rejects_changed_kv_content_on_resume() {
             &signer_ctx,
         )
         .unwrap()
+        .0
     };
     save_kv_artifact(&workspace, "reviewed.env", &artifact("reviewed"));
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
@@ -769,7 +779,8 @@ fn test_workspace_read_session_environment_never_offers_non_member_review() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let session = open_read_session(&home, &workspace, &decrypt_ctx);
@@ -797,7 +808,8 @@ fn test_workspace_read_session_get_result_uses_one_authorized_capability() {
         &recipients,
         &key_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     save_kv_artifact(&workspace, "reviewed.env", &artifact);
     let session = open_read_session(&home, &workspace, &key_ctx);
 
@@ -1054,6 +1066,74 @@ fn test_preflight_read_keeps_unresolved_recipient_kids_when_review_is_skipped() 
     assert_eq!(review.unresolved_recipient_kids(), &[bob_kid]);
 }
 
+/// Turn the KEM key of every current member into the other suite, so the wrap
+/// algorithms a genuine artifact carries no longer match the keys they address.
+fn flip_member_kem_kinds(members: &mut CurrentMemberSnapshot) {
+    for key in members.members_by_kid.values_mut() {
+        let (_, other) = generate_keypair(
+            match kem_public_key_kind(&key.protected.keys.kem).unwrap() {
+                KemKeyKind::XWing => KemKeyKind::X25519,
+                KemKeyKind::X25519 => KemKeyKind::XWing,
+            },
+        )
+        .unwrap();
+        key.protected.keys.kem = encode_kem_public_key(&other);
+    }
+}
+
+fn assert_read_rejects_flipped_member_kem(
+    home: &tempfile::TempDir,
+    workspace: &std::path::Path,
+    artifact: &impl crate::service::trust::core::VerifiedEncArtifact,
+) {
+    let decrypt_ctx = load_key_context(home, ALICE_MEMBER_HANDLE);
+    let mut members = CurrentMemberSnapshot::load(&open_test_workspace(workspace)).unwrap();
+    flip_member_kem_kinds(&mut members);
+    let evaluator = TrustPolicyEvaluator::new(members, None);
+
+    let review = evaluator
+        .preflight_read(artifact, &decrypt_ctx, KnownKeyReview::Skipped, false)
+        .unwrap();
+    let error = review
+        .into_recipient_requests()
+        .expect_err("a wrap suite the member key cannot open must be rejected before decryption");
+
+    assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"));
+}
+
+#[test]
+fn test_preflight_read_rejects_file_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let (artifact, _signer_ctx) =
+        load_file_artifact(&home, ALICE_MEMBER_HANDLE, &[ALICE_MEMBER_HANDLE]);
+    let verified = artifact.verify(OperationOptions::default()).unwrap();
+
+    assert_read_rejects_flipped_member_kem(&home, &workspace, &verified);
+}
+
+#[test]
+fn test_preflight_read_rejects_kv_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let key_store = LocalKeyStore::open(home.path().join("keys")).unwrap();
+    let signer_ctx = load_key_context(&home, ALICE_MEMBER_HANDLE);
+    let recipients = key_store
+        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
+        .unwrap();
+    let artifact = KvEncArtifact::encrypt_entries(
+        vec![KvInputEntry::new(
+            "SECRET",
+            SecretString::new("value".to_string()),
+        )],
+        &recipients,
+        &signer_ctx,
+    )
+    .unwrap()
+    .0;
+    let verified = artifact.verify(OperationOptions::default()).unwrap();
+
+    assert_read_rejects_flipped_member_kem(&home, &workspace, &verified);
+}
+
 #[test]
 fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
@@ -1073,7 +1153,7 @@ fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
         }],
     )
     .unwrap();
-    let subject = super::RecipientSetSubject::from_inner(recipient_set).unwrap();
+    let subject = super::RecipientSetSubject::from_inner(recipient_set, Vec::new()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(
         CurrentMemberSnapshot::load(&open_test_workspace(&workspace)).expect("load members"),
         None,
@@ -1084,6 +1164,48 @@ fn test_active_recipient_kid_rejects_mismatched_handle_hint() {
         .expect_err("an active kid with a different handle must be rejected");
 
     assert_eq!(error.rule(), Some("E_RECIPIENT_SET_HANDLE_MISMATCH"));
+}
+
+#[test]
+fn test_active_recipient_kid_rejects_wrap_alg_that_differs_from_the_member_key() {
+    let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let key_store = LocalKeyStore::open(home.path().join("keys")).unwrap();
+    let alice_kid = key_store
+        .list_kids(&member_handle(ALICE_MEMBER_HANDLE))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let members = CurrentMemberSnapshot::load(&open_test_workspace(&workspace)).unwrap();
+    let member_kind = kem_public_key_kind(
+        &members.members_by_kid[alice_kid.as_str()]
+            .protected
+            .keys
+            .kem,
+    )
+    .unwrap();
+    let other_alg = match member_kind {
+        KemKeyKind::XWing => algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305,
+        KemKeyKind::X25519 => algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305,
+    };
+    let wrap_algs = collect_wrap_algs(&[WrapItem {
+        recipient_handle: ALICE_MEMBER_HANDLE.to_string(),
+        kid: alice_kid.to_string(),
+        alg: other_alg.to_string(),
+        enc: String::new(),
+        ct: String::new(),
+    }])
+    .unwrap();
+    let recipient_set =
+        ArtifactRecipientSet::new(uuid::Uuid::new_v4(), vec![alice_kid.to_string()]).unwrap();
+    let subject = super::RecipientSetSubject::from_inner(recipient_set, wrap_algs).unwrap();
+    let evaluator = TrustPolicyEvaluator::new(members, None);
+
+    let error = evaluator
+        .enforce_artifact_recipients_current(&subject)
+        .expect_err("a wrap suite the member key cannot open must be rejected");
+
+    assert_eq!(error.rule(), Some("E_WRAP_ALG_MISMATCH"));
 }
 
 #[test]
@@ -1152,7 +1274,8 @@ fn test_evaluate_kv_rejects_non_member_exception_for_environment() {
         &recipients,
         &signer_ctx,
     )
-    .unwrap();
+    .unwrap()
+    .0;
     remove_member(&workspace, BOB_MEMBER_HANDLE).unwrap();
     let verified = artifact.verify(OperationOptions::default()).unwrap();
     let bob_kid = key_store
@@ -1197,7 +1320,8 @@ fn test_evaluate_kv_self_artifact_trusted_for_bound_list() {
         &recipients,
         &key_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     let verified = artifact
         .verify(OperationOptions::default())
         .expect("verify artifact");
@@ -1246,7 +1370,8 @@ fn test_evaluate_kv_non_member_signer_hides_keys() {
         &recipients,
         &signer_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     remove_member(&workspace, BOB_MEMBER_HANDLE).expect("remove current signer");
     let verified = artifact
         .verify(OperationOptions::default())
@@ -1290,7 +1415,8 @@ fn test_evaluate_kv_current_recipient_key_requires_review() {
         &recipients,
         &key_ctx,
     )
-    .expect("encrypt KV artifact");
+    .expect("encrypt KV artifact")
+    .0;
     let verified = artifact
         .verify(OperationOptions::default())
         .expect("verify artifact");

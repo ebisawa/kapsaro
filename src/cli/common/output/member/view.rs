@@ -93,7 +93,10 @@ pub(crate) fn build_member_list_view(result: &MemberListResult) -> MemberListVie
 }
 
 pub(crate) fn build_member_show_view(result: &MemberShowResult) -> MemberShowView<'_> {
-    let algorithm = format!("{} + {}", result.member.kem_curve, result.member.sig_curve);
+    let algorithm = format!(
+        "{} + {}",
+        result.member.kem_algorithm, result.member.sig_curve
+    );
     MemberShowView {
         member_handle: &result.member.member_handle,
         kid: &result.member.kid,

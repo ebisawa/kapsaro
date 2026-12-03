@@ -4,22 +4,21 @@
 //! Key generation helpers for testing with real SSH attestation and encryption.
 //! All test keys use proper SSH attestation and real SSH key protection.
 
+use kapsaro_core::test_support::domain::wire::jwk::{CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP};
 use kapsaro_core::test_support::domain::{
-    private_key::{IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKey, PrivateKeyPlaintext},
+    private_key::{PrivateKey, PrivateKeyPlaintext},
     public_key::{
-        build_unverified_recipient_key, IdentityKeys, JwkOkpPublicKey, PublicKey,
+        build_unverified_recipient_key, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, PublicKey,
         VerifiedRecipientKey,
     },
     signature::KeyPossessionProof,
     ssh::SshDeterminismStatus,
     verified::{DecryptionProof, VerifiedPrivateKey},
 };
-use kapsaro_core::test_support::helpers::codec::base64_public::{
-    decode_base64url_nopad_array, encode_base64url_nopad,
+use kapsaro_core::test_support::helpers::codec::base64_public::encode_base64url_nopad;
+use kapsaro_core::test_support::operations::key::material::{
+    build_identity_keys, build_private_key_plaintext, generate_keypairs,
 };
-use kapsaro_core::test_support::helpers::codec::base64_secret::encode_base64url_nopad_secret_32;
-use kapsaro_core::test_support::helpers::secret::SecretArray;
-use kapsaro_core::test_support::operations::key::material::generate_keypairs;
 use kapsaro_core::test_support::operations::key::protection::encryption::{
     encrypt_private_key, PrivateKeyEncryptionParams,
 };
@@ -27,16 +26,14 @@ use kapsaro_core::test_support::operations::key::public_key_document::{
     build_attestation, build_public_key, PublicKeyDocumentParams,
 };
 use kapsaro_core::test_support::operations::key::ssh_binding::SshBindingContext;
-use kapsaro_core::test_support::primitives::kem::{
-    generate_keypair as generate_kem_material, KemKeyKind, KemPublicKey, KemSecretKey,
-};
+use kapsaro_core::test_support::primitives::kem::KemKeyKind;
 use kapsaro_core::test_support::storage::ssh::backend::ssh_keygen::SshKeygenBackend;
 use kapsaro_core::test_support::storage::ssh::backend::SignatureBackend;
 use kapsaro_core::test_support::storage::ssh::external::keygen::DefaultSshKeygen;
 use kapsaro_core::test_support::storage::ssh::protocol::fingerprint::build_sha256_fingerprint;
 use kapsaro_core::test_support::storage::ssh::protocol::key_descriptor::SshKeyDescriptor;
 use kapsaro_core::test_support::wire::public_key::AttestationBodyInput;
-use kapsaro_core::{Error, Result};
+use kapsaro_core::Result;
 use std::path::Path;
 use time::OffsetDateTime;
 
@@ -60,57 +57,6 @@ fn build_test_ssh_context(ssh_key_path: &Path, ssh_pubkey: &str) -> Result<SshBi
 }
 
 // ============================================================================
-// Helpers
-// ============================================================================
-
-/// Encode bytes to base64url (no padding)
-fn b64(data: &[u8]) -> String {
-    encode_base64url_nopad(data)
-}
-
-// ============================================================================
-// Key Pair Generation
-// ============================================================================
-
-/// Generate X25519 KEM key pair
-fn generate_kem_keypair() -> (JwkOkpPrivateKey, String) {
-    let (KemSecretKey::X25519(sk), KemPublicKey::X25519(pk)) =
-        generate_kem_material(KemKeyKind::X25519).unwrap()
-    else {
-        panic!("X25519 key generation must yield X25519 keys");
-    };
-
-    let pub_key = b64(pk.as_bytes());
-    let keypair = JwkOkpPrivateKey {
-        kty: "OKP".to_string(),
-        crv: kapsaro_core::test_support::domain::wire::jwk::CURVE_X25519.to_string(),
-        x: pub_key.clone(),
-        d: encode_base64url_nopad_secret_32(&SecretArray::new(*sk.as_bytes()))
-            .into_plain_string_for_output(),
-    };
-
-    (keypair, pub_key)
-}
-
-/// Generate Ed25519 signing key pair
-fn generate_sig_keypair() -> (JwkOkpPrivateKey, String) {
-    let generated = generate_keypairs().unwrap();
-    let sk = &generated.sig_sk;
-    let pk = &generated.sig_pk;
-
-    let pub_key = b64(&pk.to_bytes());
-    let keypair = JwkOkpPrivateKey {
-        kty: "OKP".to_string(),
-        crv: kapsaro_core::test_support::domain::wire::jwk::CURVE_ED25519.to_string(),
-        x: pub_key.clone(),
-        d: encode_base64url_nopad_secret_32(&SecretArray::new(sk.to_bytes()))
-            .into_plain_string_for_output(),
-    };
-
-    (keypair, pub_key)
-}
-
-// ============================================================================
 // Public API
 // ============================================================================
 
@@ -123,39 +69,27 @@ pub fn keygen_test(
     ssh_key_path: &Path,
     ssh_pubkey: &str,
 ) -> Result<(PrivateKeyPlaintext, PublicKey)> {
-    let (kem_keypair, kem_pub) = generate_kem_keypair();
-    let (sig_keypair, sig_pub) = generate_sig_keypair();
+    keygen_test_with_kem(KemKeyKind::X25519, member_handle, ssh_key_path, ssh_pubkey)
+}
+
+/// Generate a test key pair whose KEM key is of the given kind.
+pub fn keygen_test_with_kem(
+    kem_kind: KemKeyKind,
+    member_handle: &str,
+    ssh_key_path: &Path,
+    ssh_pubkey: &str,
+) -> Result<(PrivateKeyPlaintext, PublicKey)> {
+    let material = generate_keypairs(kem_kind)?;
+    let private_key =
+        build_private_key_plaintext(&material.kem_sk, &material.sig_sk, &material.sig_pk)?;
+    let keys = build_identity_keys(&material.kem_pk, &material.sig_pk)?;
+    let signing_key = material.sig_sk.clone();
 
     let now = OffsetDateTime::now_utc();
     let created_at = kapsaro_core::test_support::helpers::time::format_timestamp_rfc3339(now)?;
     let expires_at = kapsaro_core::test_support::helpers::time::format_timestamp_rfc3339(
         now + time::Duration::days(365),
     )?;
-
-    // Extract signing key from keypair before moving it
-    let sig_key_bytes = decode_base64url_nopad_array(&sig_keypair.d, "signing key")
-        .map_err(|e| Error::build_crypto_error(format!("Failed to decode signing key: {}", e)))?;
-    let signing_key = ed25519_dalek::SigningKey::from_bytes(&sig_key_bytes);
-
-    let private_key = PrivateKeyPlaintext {
-        keys: IdentityKeysPrivate {
-            kem: kem_keypair,
-            sig: sig_keypair,
-        },
-    };
-
-    let keys = IdentityKeys {
-        kem: JwkOkpPublicKey {
-            kty: "OKP".to_string(),
-            crv: kapsaro_core::test_support::domain::wire::jwk::CURVE_X25519.to_string(),
-            x: kem_pub,
-        },
-        sig: JwkOkpPublicKey {
-            kty: "OKP".to_string(),
-            crv: kapsaro_core::test_support::domain::wire::jwk::CURVE_ED25519.to_string(),
-            x: sig_pub,
-        },
-    };
 
     // Build real SSH attestation
     let ssh_context = build_test_ssh_context(ssh_key_path, ssh_pubkey)?;
@@ -236,22 +170,8 @@ pub fn build_verified_private_key(
 }
 
 fn clone_private_key_plaintext_for_test(plaintext: &PrivateKeyPlaintext) -> PrivateKeyPlaintext {
-    PrivateKeyPlaintext {
-        keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
-                kty: plaintext.keys.kem.kty.clone(),
-                crv: plaintext.keys.kem.crv.clone(),
-                x: plaintext.keys.kem.x.clone(),
-                d: plaintext.keys.kem.d.clone(),
-            },
-            sig: JwkOkpPrivateKey {
-                kty: plaintext.keys.sig.kty.clone(),
-                crv: plaintext.keys.sig.crv.clone(),
-                x: plaintext.keys.sig.x.clone(),
-                d: plaintext.keys.sig.d.clone(),
-            },
-        },
-    }
+    let value = serde_json::to_value(plaintext).expect("private key plaintext serializes");
+    serde_json::from_value(value).expect("private key plaintext deserializes")
 }
 
 /// Convert a slice of PublicKeys to VerifiedRecipientKey (for testing only).
@@ -285,14 +205,14 @@ pub fn build_dummy_public_key(kid: &str) -> PublicKey {
             subject_handle: "signer@test".to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
-                    kty: "OKP".to_string(),
-                    crv: "X25519".to_string(),
+                kem: JwkKemPublicKey::Okp(JwkOkpPublicKey {
+                    kty: KEY_TYPE_OKP.to_string(),
+                    crv: CURVE_X25519.to_string(),
                     x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-                },
+                }),
                 sig: JwkOkpPublicKey {
-                    kty: "OKP".to_string(),
-                    crv: "Ed25519".to_string(),
+                    kty: KEY_TYPE_OKP.to_string(),
+                    crv: CURVE_ED25519.to_string(),
                     x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
                 },
             },

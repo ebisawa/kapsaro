@@ -3,14 +3,15 @@
 
 //! Wrap item creation for v3 encryption
 
-use crate::crypto::kem::{seal_base, KemPublicKey, X25519PublicKey};
+use crate::crypto::kem::seal_base;
 use crate::crypto::types::data::{Aad, Info, Plaintext};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::envelope::binding::{build_file_wrap_info, build_kv_wrap_info};
-use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
+use crate::format::codec::base64_public::encode_base64url_nopad;
+use crate::format::kem_key::decode_kem_public_key;
+use crate::format::wrap::WrapAlg;
 use crate::model::common::WrapItem;
 use crate::model::public_key::VerifiedRecipientKey;
-use crate::model::wire::algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305;
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::support::limits::validate_wrap_count;
 use crate::Result;
@@ -45,9 +46,7 @@ fn build_wrap_item(
 ) -> Result<WrapItem> {
     let public_key = member.document();
     let info = info_builder(sid, &public_key.protected.kid)?;
-    let kem_pk_bytes: [u8; 32] =
-        decode_base64url_nopad_array(&public_key.protected.keys.kem.x, "KEM public key")?;
-    let kem_pk = KemPublicKey::X25519(X25519PublicKey::from_bytes(kem_pk_bytes));
+    let kem_pk = decode_kem_public_key(&public_key.protected.keys.kem)?;
 
     debug!(
         "[CRYPTO] HPKE: {}: seal_base (kid: {})",
@@ -63,7 +62,7 @@ fn build_wrap_item(
     Ok(WrapItem {
         recipient_handle: public_key.protected.subject_handle.clone(),
         kid: public_key.protected.kid.clone(),
-        alg: HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305.to_string(),
+        alg: WrapAlg::from_kind(kem_pk.kind()).as_str().to_string(),
         enc: encode_base64url_nopad(enc.as_bytes()),
         ct: encode_base64url_nopad(ct.as_bytes()),
     })

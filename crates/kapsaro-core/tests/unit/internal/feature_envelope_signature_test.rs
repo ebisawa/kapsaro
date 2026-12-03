@@ -26,11 +26,11 @@ fn build_dummy_public_key(kid: &str) -> PublicKey {
             subject_handle: "signer@test".to_string(),
             kid: kid.to_string(),
                             keys: IdentityKeys {
-                    kem: JwkOkpPublicKey {
+                    kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                         kty: "OKP".to_string(),
                         crv: "X25519".to_string(),
                         x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-                    },
+                    }),
                     sig: JwkOkpPublicKey {
                         kty: "OKP".to_string(),
                         crv: "Ed25519".to_string(),

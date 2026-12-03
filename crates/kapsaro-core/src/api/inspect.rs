@@ -5,11 +5,12 @@
 //! Re-exports semantic inspection results without CLI path rendering.
 
 pub use crate::service::inspect::{
-    inspect_file, AeadAlgorithmMetadata, ArtifactSignatureMetadata, AttestationMetadata,
-    BindingClaimsMetadata, FileEncHeaderMetadata, FileEncInspectMetadata, FilePayloadMetadata,
-    FilePayloadProtectedMetadata, GithubAccountMetadata, IdentityKeysMetadata, InspectMetadata,
-    InspectResult, JwkPublicKeyMetadata, KvEncInspectMetadata, KvEntryMetadata, KvHeaderMetadata,
-    KvSummaryMetadata, OnlineVerificationMetadata, PayloadCiphertextMetadata,
-    RemovedRecipientMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
-    SignerPublicKeyProtectedMetadata, WrapDataMetadata, WrapItemMetadata,
+    inspect_file, AeadAlgorithmMetadata, AkpPublicKeyMetadata, ArtifactSignatureMetadata,
+    AttestationMetadata, BindingClaimsMetadata, FileEncHeaderMetadata, FileEncInspectMetadata,
+    FilePayloadMetadata, FilePayloadProtectedMetadata, GithubAccountMetadata, IdentityKeysMetadata,
+    InspectMetadata, InspectResult, JwkPublicKeyMetadata, KemPublicKeyMetadata,
+    KvEncInspectMetadata, KvEntryMetadata, KvHeaderMetadata, KvSummaryMetadata,
+    OnlineVerificationMetadata, PayloadCiphertextMetadata, RemovedRecipientMetadata,
+    SignatureVerificationMetadata, SignerPublicKeyMetadata, SignerPublicKeyProtectedMetadata,
+    WrapDataMetadata, WrapItemMetadata,
 };

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::model::private_key::{
-    IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKey, PrivateKeyAlgorithm, PrivateKeyEncData,
-    PrivateKeyPlaintext, PrivateKeyProtected,
+    IdentityKeysPrivate, JwkAkpPrivateKey, JwkKemPrivateKey, JwkOkpPrivateKey, PrivateKey,
+    PrivateKeyAlgorithm, PrivateKeyEncData, PrivateKeyPlaintext, PrivateKeyProtected,
 };
 use crate::model::wire::private_key::PROTECTION_KDF_SSHSIG_ED25519_HKDF_SHA256;
 use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE};
@@ -88,12 +88,12 @@ fn test_private_key_serialization() {
 fn test_private_key_plaintext_serialization() {
     let plaintext = PrivateKeyPlaintext {
         keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
+            kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: "cHVibGlja2V5".to_string(),
                 d: "cHJpdmF0ZWtleQ".to_string(),
-            },
+            }),
             sig: JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -106,6 +106,7 @@ fn test_private_key_plaintext_serialization() {
     let json_value = serde_json::to_value(&plaintext).expect("serialization failed");
 
     assert_eq!(json_value["keys"]["kem"]["kty"], "OKP");
+    assert_eq!(json_value["keys"]["kem"]["d"], "cHJpdmF0ZWtleQ");
     assert_eq!(
         json_value["keys"]["kem"]["crv"],
         crate::model::wire::jwk::CURVE_X25519
@@ -121,12 +122,12 @@ fn test_private_key_plaintext_serialization() {
 fn test_private_key_plaintext_debug_redacts_secret_material() {
     let plaintext = PrivateKeyPlaintext {
         keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
+            kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: "public-kem".to_string(),
                 d: "private-kem".to_string(),
-            },
+            }),
             sig: JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -175,12 +176,12 @@ fn test_jwk_okp_private_key_debug_redacts_secret_component() {
 #[test]
 fn test_identity_keys_private_debug_redacts_nested_keys() {
     let keys = IdentityKeysPrivate {
-        kem: JwkOkpPrivateKey {
+        kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
             kty: "OKP".to_string(),
             crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
             x: "public-kem".to_string(),
             d: "private-kem".to_string(),
-        },
+        }),
         sig: JwkOkpPrivateKey {
             kty: "OKP".to_string(),
             crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -221,4 +222,64 @@ fn test_private_key_new_preserves_parts() {
 
     assert_eq!(key.protected, protected);
     assert_eq!(key.encrypted, encrypted);
+}
+
+fn okp_kem_json() -> serde_json::Value {
+    serde_json::json!({"kty": "OKP", "crv": "X25519", "x": "cHVibGlj", "d": "cHJpdmF0ZQ"})
+}
+
+fn akp_kem_json() -> serde_json::Value {
+    serde_json::json!({
+        "kty": "AKP", "alg": "MLKEM768-X25519", "pub": "cHVibGlj", "priv": "cHJpdmF0ZQ"
+    })
+}
+
+#[test]
+fn test_kem_private_key_okp_round_trips_with_exact_wire_shape() {
+    let key: JwkKemPrivateKey = serde_json::from_value(okp_kem_json()).unwrap();
+
+    assert!(matches!(key, JwkKemPrivateKey::Okp(_)));
+    assert_eq!(serde_json::to_value(&key).unwrap(), okp_kem_json());
+}
+
+#[test]
+fn test_kem_private_key_akp_round_trips_with_exact_wire_shape() {
+    let key: JwkKemPrivateKey = serde_json::from_value(akp_kem_json()).unwrap();
+
+    assert!(matches!(key, JwkKemPrivateKey::Akp(_)));
+    assert_eq!(serde_json::to_value(&key).unwrap(), akp_kem_json());
+}
+
+#[test]
+fn test_kem_private_key_rejects_mixed_unknown_and_missing_fields() {
+    let values = [
+        serde_json::json!({"kty": "OKP", "crv": "X25519", "x": "AAAA", "d": "AAAA", "priv": "AAAA"}),
+        serde_json::json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "AAAA", "priv": "AAAA", "d": "AAAA"}),
+        serde_json::json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "AAAA", "priv": "AAAA", "extra": 1}),
+        serde_json::json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": "AAAA"}),
+        serde_json::json!({"kty": "OKP", "crv": "X25519", "x": "AAAA"}),
+    ];
+
+    for value in values {
+        assert!(
+            serde_json::from_value::<JwkKemPrivateKey>(value.clone()).is_err(),
+            "accepted: {value}"
+        );
+    }
+}
+
+#[test]
+fn test_jwk_akp_private_key_debug_redacts_seed() {
+    let key = JwkAkpPrivateKey {
+        kty: "AKP".to_string(),
+        alg: "MLKEM768-X25519".to_string(),
+        pub_: "public-key".to_string(),
+        priv_: "private-seed".to_string(),
+    };
+
+    let debug = format!("{:?}", JwkKemPrivateKey::Akp(key));
+
+    assert!(debug.contains("public-key"));
+    assert!(!debug.contains("private-seed"));
+    assert!(debug.contains("REDACTED"));
 }

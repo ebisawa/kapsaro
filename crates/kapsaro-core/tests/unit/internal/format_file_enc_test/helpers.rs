@@ -115,11 +115,11 @@ pub(super) fn build_test_public_key(member_handle: &str, kid: &str, kem_pub: &st
             subject_handle: member_handle.to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: kem_pub.to_string(),
-                },
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
@@ -149,12 +149,12 @@ pub(super) fn build_test_private_key(
 
     PrivateKeyPlaintext {
         keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
+            kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: pk_b64,
                 d: sk_b64,
-            },
+            }),
             sig: JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),

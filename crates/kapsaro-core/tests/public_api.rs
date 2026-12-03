@@ -944,16 +944,16 @@ mod every_public_name {
         TrustedFileEncArtifact as _, VerifiedFileEncArtifact as _,
     };
     use kapsaro_core::api::inspect::{
-        inspect_file as _, AeadAlgorithmMetadata as _, ArtifactSignatureMetadata as _,
-        AttestationMetadata as _, BindingClaimsMetadata as _, FileEncHeaderMetadata as _,
-        FileEncInspectMetadata as _, FilePayloadMetadata as _, FilePayloadProtectedMetadata as _,
-        GithubAccountMetadata as _, IdentityKeysMetadata as _, InspectMetadata as _,
-        InspectResult as _, JwkPublicKeyMetadata as _, KvEncInspectMetadata as _,
-        KvEntryMetadata as _, KvHeaderMetadata as _, KvSummaryMetadata as _,
-        OnlineVerificationMetadata as _, PayloadCiphertextMetadata as _,
-        RemovedRecipientMetadata as _, SignatureVerificationMetadata as _,
-        SignerPublicKeyMetadata as _, SignerPublicKeyProtectedMetadata as _, WrapDataMetadata as _,
-        WrapItemMetadata as _,
+        inspect_file as _, AeadAlgorithmMetadata as _, AkpPublicKeyMetadata as _,
+        ArtifactSignatureMetadata as _, AttestationMetadata as _, BindingClaimsMetadata as _,
+        FileEncHeaderMetadata as _, FileEncInspectMetadata as _, FilePayloadMetadata as _,
+        FilePayloadProtectedMetadata as _, GithubAccountMetadata as _, IdentityKeysMetadata as _,
+        InspectMetadata as _, InspectResult as _, JwkPublicKeyMetadata as _,
+        KemPublicKeyMetadata as _, KvEncInspectMetadata as _, KvEntryMetadata as _,
+        KvHeaderMetadata as _, KvSummaryMetadata as _, OnlineVerificationMetadata as _,
+        PayloadCiphertextMetadata as _, RemovedRecipientMetadata as _,
+        SignatureVerificationMetadata as _, SignerPublicKeyMetadata as _,
+        SignerPublicKeyProtectedMetadata as _, WrapDataMetadata as _, WrapItemMetadata as _,
     };
     use kapsaro_core::api::key::generate::{
         generate_key_command as _, KeyExpiryRequest as _, KeyGenerationHome as _,

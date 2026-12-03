@@ -8,6 +8,7 @@
 //! - detection: Automatic input type detection
 //! - file: file-enc canonicalization helpers
 //! - jcs: JCS (JSON Canonicalization Scheme) normalization (RFC 8785) and token serialization
+//! - kem_key: KEM key JWK conversion to and from crypto keys
 //! - kv: KV format modules (dotenv and kv-enc)
 //! - public_key: PublicKey canonical binding input builders
 //! - signature: Artifact signature input byte builders
@@ -18,6 +19,7 @@ pub(crate) mod detection;
 pub(crate) mod error;
 pub(crate) mod file;
 pub(crate) mod jcs;
+pub(crate) mod kem_key;
 pub(crate) mod kid;
 pub(crate) mod kv;
 pub(crate) mod number;

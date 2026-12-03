@@ -65,11 +65,11 @@ pub(crate) fn build_test_public_key_document(
             subject_handle: member_handle.to_string(),
             kid: kid.to_string(),
             keys: IdentityKeys {
-                kem: JwkOkpPublicKey {
+                kem: crate::model::public_key::JwkKemPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: B64URL_32.to_string(),
-                },
+                }),
                 sig: JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),

@@ -1,6 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::crypto::kem::KemKeyKind;
 use crate::feature::key::material::{build_private_key_plaintext, generate_keypairs};
 use crate::feature::key::portable_export::{
     build_password_strength_warning, export_private_key_portable, ExportPasswordPolicy,
@@ -12,13 +13,8 @@ use crate::model::private_key::{PrivateKey, PrivateKeyPlaintext};
 use crate::support::secret::SecretString;
 
 fn build_test_plaintext() -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs().unwrap();
-    build_private_key_plaintext(
-        &keypairs.kem_sk,
-        &keypairs.kem_pk,
-        &keypairs.sig_sk,
-        &keypairs.sig_pk,
-    )
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
 }
 
 fn secret(value: &str) -> SecretString {

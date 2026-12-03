@@ -31,12 +31,12 @@ fn build_test_plaintext() -> PrivateKeyPlaintext {
     let b64 = |data: &[u8]| encode_base64url_nopad(data);
     PrivateKeyPlaintext {
         keys: IdentityKeysPrivate {
-            kem: JwkOkpPrivateKey {
+            kem: crate::model::private_key::JwkKemPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: b64(&[2u8; 32]),
                 d: b64(&[1u8; 32]),
-            },
+            }),
             sig: JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),

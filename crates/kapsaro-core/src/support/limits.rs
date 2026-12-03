@@ -96,6 +96,13 @@ pub const MAX_KV_KEY_LINES: usize = 10_000;
 /// Maximum length of a single base64url token in bytes
 pub const MAX_BASE64_TOKEN_LENGTH: usize = 1024 * 1024;
 
+/// Maximum length of a kv-enc `:WRAP` token in bytes (4 MiB).
+///
+/// A wrap item carrying an X-Wing encapsulated key is about 1.8 KB of JSON, so
+/// the documented maximum of [`MAX_WRAP_ITEMS`] recipients needs more room than
+/// the limit every other token keeps.
+pub const MAX_WRAP_TOKEN_LENGTH: usize = 4 * 1024 * 1024;
+
 /// Maximum length of base64url ciphertext in bytes (16 MiB)
 pub const MAX_BASE64_CIPHERTEXT_LENGTH: usize = 16 * 1024 * 1024;
 

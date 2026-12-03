@@ -32,6 +32,22 @@ pub fn parse_master_key_from_plaintext(mk_plaintext: Zeroizing<Plaintext>) -> Re
     Ok(MasterKey::from_zeroizing(mk_array))
 }
 
+/// Refuse to open a wrap whose suite differs from the kind of the secret key.
+fn enforce_wrap_matches_secret_key(
+    wrap_item: &RecipientWrap,
+    kem_secret_key: &KemSecretKey,
+) -> Result<()> {
+    if wrap_item.alg().kind() == kem_secret_key.kind() {
+        return Ok(());
+    }
+    Err(Error::build_crypto_error(format!(
+        "Wrap algorithm {} does not match the {:?} secret key (kid: {})",
+        wrap_item.alg().as_str(),
+        kem_secret_key.kind(),
+        format_kid_half_display_lossy(wrap_item.kid().as_str())
+    )))
+}
+
 /// Unwrap master key from a wrap item (common logic)
 ///
 /// This function performs the common HPKE unwrapping operation used by both
@@ -54,6 +70,7 @@ pub fn unwrap_master_key(
     info_builder: fn(&Uuid, &str) -> Result<Info>,
     caller: &str,
 ) -> Result<MasterKey> {
+    enforce_wrap_matches_secret_key(wrap_item, kem_secret_key)?;
     let info = info_builder(sid, wrap_item.kid().as_str())?;
     let aad = Aad::from(info.as_bytes());
 

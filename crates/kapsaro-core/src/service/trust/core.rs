@@ -1888,13 +1888,14 @@ impl KnownKeyReviewCandidate {
         fingerprint: Option<String>,
     ) -> Self {
         use crate::model::public_key::{
-            Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey,
-            PublicKeyProtected,
+            Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkKemPublicKey,
+            JwkOkpPublicKey, PublicKeyProtected,
         };
+        use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP};
         let subject_handle = MemberHandle::new(subject_handle).expect("valid test member handle");
         let kid = Kid::new(kid).expect("canonical test kid");
         let test_jwk = |curve: &str| JwkOkpPublicKey {
-            kty: "OKP".to_string(),
+            kty: KEY_TYPE_OKP.to_string(),
             crv: curve.to_string(),
             x: "test-only".to_string(),
         };
@@ -1904,8 +1905,8 @@ impl KnownKeyReviewCandidate {
                 subject_handle: subject_handle.to_string(),
                 kid: kid.to_string(),
                 keys: IdentityKeys {
-                    kem: test_jwk("X25519"),
-                    sig: test_jwk("Ed25519"),
+                    kem: JwkKemPublicKey::Okp(test_jwk(CURVE_X25519)),
+                    sig: test_jwk(CURVE_ED25519),
                 },
                 binding_claims: github_account_id.map(|id| BindingClaims {
                     github_account: Some(GithubAccount {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::crypto::kem::KemKeyKind;
 use crate::feature::context::expiry::{
     build_recipient_key_expiry_warning, enforce_recipient_key_not_expired,
 };
@@ -63,7 +64,7 @@ fn build_test_public_key(expires_at: &str) -> (PublicKey, String) {
     let (ssh_temp, ssh_priv, ssh_pub_content) = generate_ssh_keypair();
     let ssh_context = build_test_ssh_context(&ssh_priv, &ssh_pub_content);
 
-    let keypairs = generate_keypairs().unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
     let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
     let attestation = build_attestation(
         &ssh_context,

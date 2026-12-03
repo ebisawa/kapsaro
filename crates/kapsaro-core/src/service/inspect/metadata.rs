@@ -149,8 +149,22 @@ pub struct SignerPublicKeyProtectedMetadata {
 
 #[derive(Debug, Clone)]
 pub struct IdentityKeysMetadata {
-    pub kem: JwkPublicKeyMetadata,
+    pub kem: KemPublicKeyMetadata,
     pub sig: JwkPublicKeyMetadata,
+}
+
+/// KEM public key metadata in either supported JWK form.
+#[derive(Debug, Clone)]
+pub enum KemPublicKeyMetadata {
+    Okp(JwkPublicKeyMetadata),
+    Akp(AkpPublicKeyMetadata),
+}
+
+#[derive(Debug, Clone)]
+pub struct AkpPublicKeyMetadata {
+    pub kty: String,
+    pub alg: String,
+    pub public_key: String,
 }
 
 #[derive(Debug, Clone)]
@@ -234,8 +248,25 @@ impl From<&crate::model::public_key::PublicKeyProtected> for SignerPublicKeyProt
 impl From<&crate::model::public_key::IdentityKeys> for IdentityKeysMetadata {
     fn from(keys: &crate::model::public_key::IdentityKeys) -> Self {
         Self {
-            kem: JwkPublicKeyMetadata::from(&keys.kem),
+            kem: KemPublicKeyMetadata::from(&keys.kem),
             sig: JwkPublicKeyMetadata::from(&keys.sig),
+        }
+    }
+}
+
+impl From<&crate::model::public_key::JwkKemPublicKey> for KemPublicKeyMetadata {
+    fn from(key: &crate::model::public_key::JwkKemPublicKey) -> Self {
+        match key {
+            crate::model::public_key::JwkKemPublicKey::Okp(okp) => {
+                Self::Okp(JwkPublicKeyMetadata::from(okp))
+            }
+            crate::model::public_key::JwkKemPublicKey::Akp(akp) => {
+                Self::Akp(AkpPublicKeyMetadata {
+                    kty: akp.kty.clone(),
+                    alg: akp.alg.clone(),
+                    public_key: akp.pub_.clone(),
+                })
+            }
         }
     }
 }
@@ -525,3 +556,7 @@ impl From<&RemovedRecipient> for RemovedRecipientMetadata {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_inspect_metadata_test.rs"]
+mod service_inspect_metadata_test;

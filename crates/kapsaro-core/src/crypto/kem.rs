@@ -37,7 +37,7 @@ impl X25519SecretKey {
 }
 
 /// X25519 public key
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X25519PublicKey([u8; 32]);
 
 impl X25519PublicKey {
@@ -56,8 +56,9 @@ impl X25519PublicKey {
 pub const KEM_SECRET_KEY_SIZE: usize = 32;
 /// Size in bytes of an X-Wing public key.
 pub const XWING_PUBLIC_KEY_SIZE: usize = 1216;
+/// Size in bytes of an X25519 encapsulated key.
+pub const X25519_ENC_SIZE: usize = 32;
 /// Size in bytes of an X-Wing encapsulated key.
-#[cfg(test)]
 pub const XWING_ENC_SIZE: usize = 1120;
 
 /// Random bytes drawn by one X25519 encapsulation.
@@ -92,7 +93,7 @@ impl XWingSecretKey {
 }
 
 /// X-Wing public key
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XWingPublicKey(Box<[u8; XWING_PUBLIC_KEY_SIZE]>);
 
 impl XWingPublicKey {
@@ -117,6 +118,9 @@ pub enum KemSecretKey {
     XWing(XWingSecretKey),
 }
 
+// Every variant zeroizes its own memory on drop.
+impl ZeroizeOnDrop for KemSecretKey {}
+
 impl KemSecretKey {
     pub fn kind(&self) -> KemKeyKind {
         match self {
@@ -127,14 +131,20 @@ impl KemSecretKey {
 }
 
 /// Public key of either supported KEM suite
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KemPublicKey {
     X25519(X25519PublicKey),
     XWing(XWingPublicKey),
 }
 
 impl KemPublicKey {
-    #[cfg(test)]
+    pub fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::X25519(key) => key.as_bytes(),
+            Self::XWing(key) => key.as_bytes(),
+        }
+    }
+
     pub fn kind(&self) -> KemKeyKind {
         match self {
             Self::X25519(_) => KemKeyKind::X25519,

@@ -1,10 +1,12 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::feature::envelope::binding;
 use crate::feature::key::protection::binding as private_key_binding;
+use crate::format::kem_key::encode_kem_public_key;
 use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInput};
-use crate::model::public_key::{IdentityKeys, JwkOkpPublicKey};
+use crate::model::public_key::{IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey};
 use crate::model::wire::{algorithm, context as wire_context, format, jwk};
 use crate::test_utils::ALICE_MEMBER_HANDLE;
 use uuid::Uuid;
@@ -101,7 +103,7 @@ fn test_hpke_info_kv_file() {
 #[test]
 fn test_public_key_attestation_body_uses_context_golden_bytes() {
     let keys = IdentityKeys {
-        kem: jwk_public_key(jwk::CURVE_X25519, X25519_PUBLIC_KEY),
+        kem: JwkKemPublicKey::Okp(jwk_public_key(jwk::CURVE_X25519, X25519_PUBLIC_KEY)),
         sig: jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY),
     };
     let input = AttestationBodyInput {
@@ -126,6 +128,33 @@ fn test_public_key_attestation_body_uses_context_golden_bytes() {
             r#""subject_handle":"alice@example.com"}"#
         )
     );
+}
+
+#[test]
+fn test_public_key_attestation_body_carries_the_akp_kem_key() {
+    let (_, public) = generate_keypair(KemKeyKind::XWing).unwrap();
+    let keys = IdentityKeys {
+        kem: encode_kem_public_key(&public),
+        sig: jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY),
+    };
+    let input = AttestationBodyInput {
+        subject_handle: ALICE_MEMBER_HANDLE,
+        keys: &keys,
+        binding_claims: None,
+        created_at: None,
+        expires_at: "2027-01-15T00:00:00Z",
+    };
+
+    let body = build_attestation_body_bytes(&input).unwrap();
+
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        body["keys"]["kem"],
+        serde_json::to_value(&keys.kem).unwrap()
+    );
+    assert_eq!(body["keys"]["kem"]["kty"], "AKP");
+    assert_eq!(body["keys"]["kem"]["alg"], "MLKEM768-X25519");
+    assert_eq!(body["keys"]["kem"]["pub"].as_str().unwrap().len(), 1622);
 }
 
 /// Test HPKE info for file-enc - v7 format.

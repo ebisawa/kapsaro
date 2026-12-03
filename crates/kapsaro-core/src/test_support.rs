@@ -51,7 +51,9 @@ pub mod operations {
             pub use crate::feature::key::generate::{generate_key, KeyGenerationOptions};
         }
         pub mod material {
-            pub use crate::feature::key::material::generate_keypairs;
+            pub use crate::feature::key::material::{
+                build_identity_keys, build_private_key_plaintext, generate_keypairs,
+            };
         }
         pub mod portable_export {
             pub use crate::feature::key::portable_export::{
@@ -427,8 +429,8 @@ pub mod domain {
     }
     pub mod public_key {
         pub use crate::model::public_key::{
-            Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
-            VerifiedRecipientKey,
+            Attestation, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, PublicKey,
+            PublicKeyProtected, VerifiedRecipientKey,
         };
 
         use crate::model::public_key::{
@@ -485,7 +487,7 @@ pub mod domain {
             };
         }
         pub mod jwk {
-            pub use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519};
+            pub use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP};
         }
         pub mod private_key {
             pub use crate::model::wire::private_key::PROTECTION_KDF_SSHSIG_ED25519_HKDF_SHA256;

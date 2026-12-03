@@ -4,7 +4,7 @@
 //! Public base64/base64url helpers.
 
 use crate::crypto::types::data::Ciphertext;
-use crate::support::limits::{MAX_BASE64_CIPHERTEXT_LENGTH, MAX_BASE64_TOKEN_LENGTH};
+use crate::support::limits::MAX_BASE64_CIPHERTEXT_LENGTH;
 use crate::{Error, Result};
 
 use super::{
@@ -47,8 +47,13 @@ pub fn decode_base64url_nopad_array<const N: usize>(
     Ok(out)
 }
 
-pub fn decode_base64url_nopad_token(data: &str, field_name: &str) -> Result<Vec<u8>> {
-    decode_base64url_nopad_with_limit(data, field_name, MAX_BASE64_TOKEN_LENGTH)
+/// Decode a token, refusing one longer than `max_len` characters.
+pub fn decode_base64url_nopad_token(
+    data: &str,
+    field_name: &str,
+    max_len: usize,
+) -> Result<Vec<u8>> {
+    decode_base64url_nopad_with_limit(data, field_name, max_len)
 }
 
 pub fn decode_base64url_nopad_ciphertext(data: &str, field_name: &str) -> Result<Ciphertext> {

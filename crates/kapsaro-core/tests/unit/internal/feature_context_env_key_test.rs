@@ -1,6 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::crypto::kem::KemKeyKind;
 use crate::feature::context::env_key::{parse_env_key, EnvKeyParseResult};
 use crate::feature::key::material::{build_private_key_plaintext, generate_keypairs};
 use crate::feature::key::portable_export::{
@@ -38,13 +39,8 @@ fn load_private_key_from_env() -> crate::Result<EnvKeyParseResult> {
 }
 
 fn build_test_plaintext() -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs().unwrap();
-    build_private_key_plaintext(
-        &keypairs.kem_sk,
-        &keypairs.kem_pk,
-        &keypairs.sig_sk,
-        &keypairs.sig_pk,
-    )
+    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
 }
 
 fn build_exported_key(plaintext: &PrivateKeyPlaintext, password: &str) -> String {
@@ -107,10 +103,7 @@ fn test_decode_env_private_key() {
         result.verified_key.document().keys.sig.x,
         plaintext.keys.sig.x
     );
-    assert_eq!(
-        result.verified_key.document().keys.kem.x,
-        plaintext.keys.kem.x
-    );
+    assert_eq!(result.verified_key.document().keys.kem, plaintext.keys.kem);
 }
 
 #[test]

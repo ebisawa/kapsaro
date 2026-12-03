@@ -8,6 +8,7 @@
 //! error paths such as a wrap set with no entry for the local key, empty entries,
 //! and a wrap entry whose recipient handle contradicts the selected key.
 
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::decode_kem_secret_key;
 use crate::feature::context::crypto::CryptoContext;
@@ -19,11 +20,13 @@ use crate::feature::envelope::unwrap::{
     unwrap_master_key, unwrap_master_key_for_file_with_context,
 };
 use crate::feature::envelope::wrap::build_wrap_item_for_file;
+use crate::feature::envelope::wrap_set::WrapSet;
 use crate::feature::key::protection::encryption::decrypt_private_key;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::verify::file::verify_file_document;
 use crate::feature::verify::kv::signature::verify_kv_document;
+use crate::format::kem_key::encode_kem_public_key;
 use crate::format::kv::document::parse_kv_document;
 use crate::format::kv::dotenv::parse_dotenv;
 use crate::format::token::TokenCodec;
@@ -35,6 +38,7 @@ use crate::model::file_enc::FileEncDocument;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::kv_enc::document::KvEncDocument;
 use crate::model::public_key::PublicKey;
+use crate::model::wire::algorithm;
 use crate::test_support::storage::keystore::storage::{
     list_kids, load_private_key, load_public_key,
 };
@@ -526,4 +530,108 @@ fn test_hpke_aad_binding_defence_in_depth() {
         result.is_err(),
         "Unwrap with wrong AAD (empty instead of info) should fail"
     );
+}
+
+// ============================================================================
+// Wrap and unwrap for both KEM kinds
+// ============================================================================
+
+const WRAP_TEST_KID: &str = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
+
+/// A recipient holding a freshly generated KEM key of the given kind.
+fn build_recipient_with_kem(
+    kind: KemKeyKind,
+) -> (
+    crate::crypto::kem::KemSecretKey,
+    crate::model::public_key::VerifiedRecipientKey,
+) {
+    let (secret, public) = generate_keypair(kind).unwrap();
+    let mut public_key = crate::test_utils::keygen_helpers::build_dummy_public_key(WRAP_TEST_KID);
+    public_key.protected.keys.kem = encode_kem_public_key(&public);
+    (secret, build_verified_recipient_key(public_key))
+}
+
+fn unwrap_file_wrap(
+    wrap_item: crate::model::common::WrapItem,
+    sid: &Uuid,
+    secret: &crate::crypto::kem::KemSecretKey,
+) -> crate::Result<MasterKey> {
+    let wrap_set = WrapSet::parse(&[wrap_item], "Document")?;
+    let recipient = wrap_set.find_by_kid_for_member(
+        &Kid::new(WRAP_TEST_KID).unwrap(),
+        &MemberHandle::new("signer@test").unwrap(),
+    )?;
+    unwrap_master_key(
+        recipient,
+        sid,
+        secret,
+        build_file_wrap_info,
+        "test_unwrap_file_wrap",
+    )
+}
+
+#[test]
+fn test_wrap_and_unwrap_round_trip_for_both_kem_kinds() {
+    for (kind, alg) in [
+        (
+            KemKeyKind::XWing,
+            algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305,
+        ),
+        (
+            KemKeyKind::X25519,
+            algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305,
+        ),
+    ] {
+        let (secret, recipient) = build_recipient_with_kem(kind);
+        let sid = Uuid::new_v4();
+        let master_key = build_test_master_key();
+
+        let wrap_item = build_wrap_item_for_file(&recipient, &sid, &master_key).unwrap();
+        assert_eq!(wrap_item.alg, alg);
+
+        let unwrapped = unwrap_file_wrap(wrap_item, &sid, &secret).unwrap();
+        assert_eq!(unwrapped.as_bytes(), master_key.as_bytes());
+    }
+}
+
+#[test]
+fn test_xwing_wrap_item_has_the_fixed_enc_and_ct_lengths() {
+    let (_, recipient) = build_recipient_with_kem(KemKeyKind::XWing);
+
+    let wrap_item =
+        build_wrap_item_for_file(&recipient, &Uuid::new_v4(), &build_test_master_key()).unwrap();
+
+    assert_eq!(wrap_item.enc.len(), 1494);
+    assert_eq!(wrap_item.ct.len(), 64);
+}
+
+#[test]
+fn test_unwrap_rejects_wrap_whose_alg_does_not_match_secret_key_kind() {
+    for (wrap_kind, key_kind) in [
+        (KemKeyKind::XWing, KemKeyKind::X25519),
+        (KemKeyKind::X25519, KemKeyKind::XWing),
+    ] {
+        let (_, recipient) = build_recipient_with_kem(wrap_kind);
+        let (other_secret, _) = generate_keypair(key_kind).unwrap();
+        let sid = Uuid::new_v4();
+        let wrap_item =
+            build_wrap_item_for_file(&recipient, &sid, &build_test_master_key()).unwrap();
+
+        let error = unwrap_file_wrap(wrap_item, &sid, &other_secret)
+            .err()
+            .expect("mismatched wrap must be rejected");
+
+        assert!(error.to_string().contains("does not match"), "got: {error}");
+    }
+}
+
+#[test]
+fn test_unwrap_rejects_wrap_with_a_forged_alg_for_the_same_enc() {
+    let (secret, recipient) = build_recipient_with_kem(KemKeyKind::X25519);
+    let sid = Uuid::new_v4();
+    let mut wrap_item =
+        build_wrap_item_for_file(&recipient, &sid, &build_test_master_key()).unwrap();
+    wrap_item.alg = algorithm::HPKE_XWING_HKDF_SHA256_CHACHA20_POLY1305.to_string();
+
+    assert!(unwrap_file_wrap(wrap_item, &sid, &secret).is_err());
 }

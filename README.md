@@ -50,11 +50,12 @@ Kapsaro maintains a history of removed members and surfaces entry-level indicato
 
 `kapsaro` protects sensitive values—such as access tokens, API keys, and certificates—by ensuring each member decrypts using their own individual key material. Teams never need to distribute a shared master key or passphrase; only members explicitly designated as recipients can decrypt and read the content.
 
-The architecture is built around five core principles:
+The architecture is built around six core principles:
 
 - **Pre-commit encryption**: Encrypt secrets before storing them in the repository, making it safe to commit sensitive values to shared Git repositories.
 - **Recipient-specific public-key encryption**: Use public-key cryptography to share decryption keys individually with each authorized recipient rather than using a single shared password.
-- **Proven cryptographic standards**: Rely on modern, standards-based cryptographic schemes, including HPKE (RFC 9180), Ed25519 signatures, XChaCha20-Poly1305, and HKDF-SHA256.
+- **Proven cryptographic standards**: Rely on modern, standards-based cryptographic schemes, including HPKE (RFC 9180) with X25519 or a hybrid ML-KEM-768 + X25519 KEM (specified in an IETF draft), Ed25519 signatures, XChaCha20-Poly1305, and HKDF-SHA256.
+- **Hybrid post-quantum key encryption**: Protect each file's content key with MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519 that new keys use by default, to reduce the risk that ciphertext stored in Git today is decrypted later by a quantum computer ("harvest now, decrypt later"). The hybrid stays at least as strong as X25519 against classical attacks even if ML-KEM proves weak. A file gets this protection only when every recipient has a hybrid key; existing X25519 keys keep working, and `--no-pqc` creates one.
 - **Offline-first design**: Require no dedicated server or SaaS platform; encryption, decryption, verification, and recipient updates are all designed to work completely offline.
 - **Strict verification**: Verify cryptographic signatures and recipient information before decrypting or updating any encrypted artifact.
 

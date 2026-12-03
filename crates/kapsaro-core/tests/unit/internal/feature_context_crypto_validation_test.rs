@@ -5,13 +5,26 @@
 //!
 //! Tests for private key material validation helpers.
 
-use crate::crypto::kem::{derive_public_key_from_secret, generate_keypair, X25519SecretKey};
+use crate::crypto::kem::{
+    derive_public_key_from_secret, generate_keypair, KemKeyKind, KemPublicKey, KemSecretKey,
+    X25519PublicKey, X25519SecretKey,
+};
 use crate::feature::key::material::{
     parse_okp_key, verify_ed25519_consistency, verify_x25519_consistency,
 };
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::support::secret::SecretArray;
 use ed25519_dalek::SigningKey;
+
+fn into_x25519_pair(
+    secret: KemSecretKey,
+    public: KemPublicKey,
+) -> (X25519SecretKey, X25519PublicKey) {
+    match (secret, public) {
+        (KemSecretKey::X25519(secret), KemPublicKey::X25519(public)) => (secret, public),
+        _ => panic!("expected an X25519 key pair"),
+    }
+}
 
 // ============================================================================
 // parse_okp_key tests
@@ -99,8 +112,9 @@ fn test_validate_ed25519_consistency() {
 
 #[test]
 fn test_validate_x25519_consistency_mismatch() {
-    let secret = X25519SecretKey::from_bytes([1u8; 32]);
+    let secret = KemSecretKey::X25519(X25519SecretKey::from_bytes([1u8; 32]));
     let public = derive_public_key_from_secret(&secret).unwrap();
+    let (secret, public) = into_x25519_pair(secret, public);
     let wrong_secret = X25519SecretKey::from_bytes([7u8; 32]);
     assert_ne!(wrong_secret.as_bytes(), secret.as_bytes());
 
@@ -113,7 +127,8 @@ fn test_validate_x25519_consistency_mismatch() {
 
 #[test]
 fn test_validate_x25519_consistency() {
-    let (secret, public) = generate_keypair().unwrap();
+    let (secret, public) = generate_keypair(KemKeyKind::X25519).unwrap();
+    let (secret, public) = into_x25519_pair(secret, public);
     let d_bytes = SecretArray::new(*secret.as_bytes());
 
     let result = verify_x25519_consistency(&d_bytes, public.as_bytes());

@@ -4,8 +4,8 @@
 //! Pure key material builders used during key generation.
 
 use crate::crypto::kem::{
-    derive_public_key_from_secret, generate_keypair as generate_kem_keypair, X25519PublicKey,
-    X25519SecretKey,
+    derive_public_key_from_secret, generate_keypair as generate_kem_keypair, KemKeyKind,
+    KemPublicKey, KemSecretKey, X25519PublicKey, X25519SecretKey,
 };
 use crate::crypto::rng::generate_secret_array;
 use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
@@ -33,7 +33,13 @@ pub struct KeypairMaterial {
 
 /// Generate a new key pair (KEM and signing keys).
 pub fn generate_keypairs() -> Result<KeypairMaterial> {
-    let (kem_sk, kem_pk) = generate_kem_keypair()?;
+    let (KemSecretKey::X25519(kem_sk), KemPublicKey::X25519(kem_pk)) =
+        generate_kem_keypair(KemKeyKind::X25519)?
+    else {
+        return Err(Error::build_crypto_error(
+            "Generated KEM key pair is not an X25519 key pair".to_string(),
+        ));
+    };
 
     let sig_seed = generate_secret_array::<32>()?;
     let sig_sk = SigningKey::from_bytes(&sig_seed);
@@ -144,8 +150,12 @@ pub fn verify_x25519_consistency(
     kem_d_bytes: &SecretArray<32>,
     kem_x_bytes: &[u8; 32],
 ) -> Result<()> {
-    let secret_key = X25519SecretKey::from_bytes(*kem_d_bytes.as_array());
-    let derived_public = derive_public_key_from_secret(&secret_key)?;
+    let secret_key = KemSecretKey::X25519(X25519SecretKey::from_bytes(*kem_d_bytes.as_array()));
+    let KemPublicKey::X25519(derived_public) = derive_public_key_from_secret(&secret_key)? else {
+        return Err(Error::build_crypto_error(
+            "Derived KEM public key is not an X25519 key".to_string(),
+        ));
+    };
     if !bool::from(
         derived_public
             .as_bytes()

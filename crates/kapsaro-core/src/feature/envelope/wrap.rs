@@ -3,7 +3,7 @@
 
 //! Wrap item creation for v3 encryption
 
-use crate::crypto::kem::{seal_base, X25519PublicKey};
+use crate::crypto::kem::{seal_base, KemPublicKey, X25519PublicKey};
 use crate::crypto::types::data::{Aad, Info, Plaintext};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::envelope::binding::{build_file_wrap_info, build_kv_wrap_info};
@@ -47,7 +47,7 @@ fn build_wrap_item(
     let info = info_builder(sid, &public_key.protected.kid)?;
     let kem_pk_bytes: [u8; 32] =
         decode_base64url_nopad_array(&public_key.protected.keys.kem.x, "KEM public key")?;
-    let kem_pk = X25519PublicKey::from_bytes(kem_pk_bytes);
+    let kem_pk = KemPublicKey::X25519(X25519PublicKey::from_bytes(kem_pk_bytes));
 
     debug!(
         "[CRYPTO] HPKE: {}: seal_base (kid: {})",

@@ -8,7 +8,7 @@
 //! - save_and_activate (tested via public save_key_pair_atomic + set_active_kid)
 //! - build_public_key with github_account
 
-use crate::crypto::kem::{derive_public_key_from_secret, X25519SecretKey};
+use crate::crypto::kem::{X25519PublicKey, X25519SecretKey};
 use crate::feature::key::generate::KeyGenerationOptions;
 use crate::feature::key::material::{build_identity_keys, generate_keypairs, KeypairMaterial};
 use crate::feature::key::public_key_document::{build_public_key, PublicKeyDocumentParams};
@@ -457,8 +457,7 @@ fn test_generated_key_material_zeroize_on_drop_contract() {
 
 #[test]
 fn test_build_identity_keys() {
-    let kem_sk = X25519SecretKey::from_bytes([1u8; 32]);
-    let kem_pk = derive_public_key_from_secret(&kem_sk).unwrap();
+    let kem_pk = X25519PublicKey::from_bytes([1u8; 32]);
     let sig_sk = SigningKey::from_bytes(&[2u8; 32]);
     let sig_pk: VerifyingKey = sig_sk.verifying_key();
 

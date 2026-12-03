@@ -14,7 +14,7 @@ pub mod settings {
 }
 pub mod primitives {
     pub mod kem {
-        pub use crate::crypto::kem::generate_keypair;
+        pub use crate::crypto::kem::{generate_keypair, KemKeyKind, KemPublicKey, KemSecretKey};
     }
 }
 pub mod operations {

@@ -27,7 +27,9 @@ use kapsaro_core::test_support::operations::key::public_key_document::{
     build_attestation, build_public_key, PublicKeyDocumentParams,
 };
 use kapsaro_core::test_support::operations::key::ssh_binding::SshBindingContext;
-use kapsaro_core::test_support::primitives::kem::generate_keypair as generate_kem_material;
+use kapsaro_core::test_support::primitives::kem::{
+    generate_keypair as generate_kem_material, KemKeyKind, KemPublicKey, KemSecretKey,
+};
 use kapsaro_core::test_support::storage::ssh::backend::ssh_keygen::SshKeygenBackend;
 use kapsaro_core::test_support::storage::ssh::backend::SignatureBackend;
 use kapsaro_core::test_support::storage::ssh::external::keygen::DefaultSshKeygen;
@@ -72,7 +74,11 @@ fn b64(data: &[u8]) -> String {
 
 /// Generate X25519 KEM key pair
 fn generate_kem_keypair() -> (JwkOkpPrivateKey, String) {
-    let (sk, pk) = generate_kem_material().unwrap();
+    let (KemSecretKey::X25519(sk), KemPublicKey::X25519(pk)) =
+        generate_kem_material(KemKeyKind::X25519).unwrap()
+    else {
+        panic!("X25519 key generation must yield X25519 keys");
+    };
 
     let pub_key = b64(pk.as_bytes());
     let keypair = JwkOkpPrivateKey {

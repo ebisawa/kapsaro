@@ -363,23 +363,3 @@ fn test_decrypt_file_unsupported_aead() {
         "Expected 'Unsupported AEAD algorithm' in error, got: {err_msg}"
     );
 }
-
-#[test]
-fn test_decrypt_file_sid_mismatch() {
-    let (mut doc, key_ctx, kid, _temp_dir) = build_encrypted_file_for_error_tests();
-
-    // Tamper: change payload SID so it mismatches the outer SID
-    doc.protected.payload.protected.sid = uuid::Uuid::new_v4();
-
-    let verified = wrap_as_verified(doc, &kid);
-    let err_msg = expect_decryption_error(decrypt_file_document_with_context(
-        &verified,
-        ALICE_MEMBER_HANDLE,
-        &key_ctx,
-    ))
-    .to_string();
-    assert!(
-        err_msg.contains("SID mismatch"),
-        "Expected 'SID mismatch' in error, got: {err_msg}"
-    );
-}

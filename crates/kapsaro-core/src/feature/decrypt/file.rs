@@ -100,14 +100,6 @@ pub fn decrypt_file_document_with_context(
     validate_file_enc_document_format(verified_doc)?;
     validate_file_enc_document_payload(verified_doc)?;
 
-    let doc = verified_doc.document();
-    if doc.protected.payload.protected.sid != doc.protected.sid {
-        return Err(Error::build_crypto_error(format!(
-            "SID mismatch: payload.protected.sid ({}) != protected.sid ({})",
-            doc.protected.payload.protected.sid, doc.protected.sid
-        )));
-    }
-
     let content_key =
         unwrap_master_key_for_file_with_context(verified_doc, member_handle, key_ctx)?;
     let key_info = content_key.key_info;

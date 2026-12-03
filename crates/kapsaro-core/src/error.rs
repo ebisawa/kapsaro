@@ -38,6 +38,7 @@ pub(crate) const MEMBER_HANDLE_INVALID_RULE: &str = "E_MEMBER_HANDLE_INVALID";
 pub(crate) const KID_INVALID_RULE: &str = "E_KID_INVALID";
 
 // Verification rule codes carried on `Error::build_verification_error`.
+pub(crate) const SCHEMA_INVALID_RULE: &str = "E_SCHEMA_INVALID";
 pub(crate) const PRIVATE_KEY_MISMATCH_RULE: &str = "E_PRIVATE_KEY_MISMATCH";
 pub(crate) const ONLINE_KEY_MISMATCH_RULE: &str = "E_ONLINE_KEY_MISMATCH";
 pub(crate) const ONLINE_USER_NOT_FOUND_RULE: &str = "E_ONLINE_USER_NOT_FOUND";

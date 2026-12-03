@@ -4,6 +4,7 @@
 //! File-enc signature verification.
 
 use super::{append_operational_signer_expiry_warning, SignatureVerificationReport};
+use crate::error::SCHEMA_INVALID_RULE;
 use crate::feature::envelope::signature::verify_file_signature;
 use crate::format::content::FileEncContent;
 use crate::format::wrap::validate_wrap_items;
@@ -11,7 +12,7 @@ use crate::model::file_enc::FileEncDocument;
 use crate::model::file_enc::FileEncDocumentProtected;
 use crate::model::file_enc::VerifiedFileEncDocument;
 use crate::model::signature::ArtifactSignature;
-use crate::Result;
+use crate::{Error, Result};
 
 use super::report::build_signature_verification_report;
 use super::signature::verify_signature_with_loaded_key;
@@ -52,8 +53,22 @@ pub fn verify_file_document(doc: &FileEncDocument) -> Result<VerifiedFileEncDocu
     let proof = verify_signature_with_loaded_key(signature, |loaded| {
         verify_loaded_file_signature(protected, signature, loaded)
     })?;
+    validate_sid_consistency(doc)?;
 
     Ok(VerifiedFileEncDocument::new(doc.clone(), proof))
+}
+
+/// Reject a document whose outer and payload session ids disagree.
+fn validate_sid_consistency(doc: &FileEncDocument) -> Result<()> {
+    let outer = doc.protected.sid;
+    let payload = doc.protected.payload.protected.sid;
+    if outer == payload {
+        return Ok(());
+    }
+    Err(Error::build_verification_error(
+        SCHEMA_INVALID_RULE.to_string(),
+        format!("SID mismatch: payload.protected.sid ({payload}) != protected.sid ({outer})"),
+    ))
 }
 
 fn verify_loaded_file_signature(
@@ -71,3 +86,7 @@ mod feature_verify_file_operation_test;
 #[cfg(test)]
 #[path = "../../../tests/unit/internal/feature_verify_file_limits_test.rs"]
 mod feature_verify_file_limits_test;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/feature_verify_file_sid_test.rs"]
+mod feature_verify_file_sid_test;

@@ -790,7 +790,7 @@ Warning: secrets/app.kvenc is not protected against future quantum attacks becau
 
 wrap がすべてハイブリッドのファイルに X25519 の鍵を持つ受信者を加える場合は、警告に次の内容が加わります。現在のコンテンツ鍵が維持されるため、新しい X25519 の wrap から旧版のファイルも復号できるようになります。
 
-`set`、`unset`、`import`、`rewrap` の結果、ファイルに X25519 の wrap が残らなくなると、次の案内が表示されます。
+`rewrap` の結果、コンテンツ鍵を維持したままファイルから X25519 の wrap がなくなると、次の案内が表示されます。
 
 ```
 Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.

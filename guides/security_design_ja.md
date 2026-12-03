@@ -264,7 +264,7 @@ Kapsaro の暗号化と検証には、以下のアルゴリズムを使います
 |------------------|------------------------|----------|------------------|
 | HPKE Base Mode | スイート `hpke-25722-1-3` と `hpke-32-1-3` | RFC 9180 | 受信者コンテンツ鍵のカプセル化（seal/open） |
 | DHKEM(X25519, HKDF-SHA256) | `kem_id = 32`（`0x0020`） | RFC 9180 | 従来の鍵向けの非対称鍵カプセル化メカニズム |
-| MLKEM768-X25519（X-Wing） | `kem_id = 25722`（`0x647A`） | draft-ietf-hpke-pq | ハイブリッド耐量子の鍵カプセル化メカニズム（ML-KEM-768 と X25519 の組み合わせ）。新しい鍵の既定 |
+| MLKEM768-X25519（X-Wing） | `kem_id = 25722`（`0x647A`） | draft-ietf-hpke-pq | ハイブリッド耐量子暗号の鍵カプセル化メカニズム（ML-KEM-768 と X25519 の組み合わせ）。新しい鍵の既定 |
 | HKDF-SHA256 | `kdf_id = 1`（`0x0001`）; 用途別スケジュールは §2.5 | RFC 5869 | HPKE 内部 KDF、ファイルのペイロード鍵と MAC 鍵、kv-enc の各エントリを暗号化する鍵（CEK）、PrivateKey の保護鍵 `enc_key` の導出（Argon2id 出力を含む; §7.3） |
 | ChaCha20-Poly1305 | `aead_id = 3`（`0x0003`） | RFC 8439 | MK カプセル化のための HPKE 内部 AEAD |
 | XChaCha20-Poly1305 | Nonce 24 bytes、Key 32 bytes | draft-irtf-cfrg-xchacha（§D） | file-enc ペイロード、kv-enc エントリ、およびローカルキーストア PrivateKey の対称暗号化 |
@@ -289,7 +289,7 @@ Kapsaro は受信者ごとの鍵配送に HPKE を Base モードで使用しま
 
 #### 2.2.2 暗号スイート構成
 ```
-hpke-25722-1-3  （ハイブリッド耐量子。新しい鍵の既定）
+hpke-25722-1-3  （ハイブリッド耐量子暗号。新しい鍵の既定）
 ├── kem_id  = 25722 (0x647A) MLKEM768-X25519 (X-Wing)
 ├── kdf_id  = 1     (0x0001) HKDF-SHA256
 └── aead_id = 3     (0x0003) ChaCha20-Poly1305

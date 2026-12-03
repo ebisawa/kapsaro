@@ -281,7 +281,7 @@ Added 'alice@example.com' to members/active/
 `kapsaro init` は以下の処理を自動で実行します。
 
 - `.kapsaro/` ディレクトリ構造の作成
-- 手元の鍵ペアの利用、または必要に応じた `~/.config/kapsaro/keys/` 内での生成。新しい鍵はハイブリッド耐量子の鍵になります。X25519 の鍵にするには `--no-pqc` を付けます
+- 手元の鍵ペアの利用、または必要に応じた `~/.config/kapsaro/keys/` 内での生成。新しい鍵はハイブリッド耐量子暗号の鍵になります。X25519 の鍵にするには `--no-pqc` を付けます
 - `.kapsaro/members/active/alice@example.com.json` への初期公開鍵の登録
 
 すでにワークスペースに有効なメンバーが存在する場合、init は不足した構造だけを補完します。構造がそろっていれば変更せず終了します。既存ワークスペースへの鍵登録には kapsaro join を使用してください。
@@ -353,7 +353,7 @@ Added 'bob@example.com' to members/incoming/
 Ready! Create a PR to share your public key with the team.
 ```
 
-`join` は既存ワークスペースへの参加申請です。利用できる自分の鍵があればその公開鍵を使い、なければ鍵ペアを生成して、公開鍵を `members/incoming/` に配置します。新しく生成する鍵は、`--no-pqc` を付けない限りハイブリッド耐量子の鍵です。既存の鍵は種類が変わりません。`join` は既存メンバーの鍵更新にも使います。
+`join` は既存ワークスペースへの参加申請です。利用できる自分の鍵があればその公開鍵を使い、なければ鍵ペアを生成して、公開鍵を `members/incoming/` に配置します。新しく生成する鍵は、`--no-pqc` を付けない限りハイブリッド耐量子暗号の鍵です。既存の鍵は種類が変わりません。`join` は既存メンバーの鍵更新にも使います。
 
 #### ステップ 3: PR を作成して提出
 
@@ -1162,7 +1162,7 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 | | `kapsaro trust keys remove <kid>` | 特定の承認記録を削除 |
 | | `kapsaro trust recipients list` | レビュー済み受信者セットを表示 |
 | | `kapsaro trust resign` | 信頼ストアの署名を現在の有効鍵で再署名 |
-| 鍵管理 | `kapsaro key new [--no-pqc]` | 新しいローカル鍵ペアを生成（既定はハイブリッド耐量子。`--no-pqc` で X25519） |
+| 鍵管理 | `kapsaro key new [--no-pqc]` | 新しいローカル鍵ペアを生成（既定はハイブリッド耐量子暗号。`--no-pqc` で X25519） |
 | | `kapsaro key list` | 手元の鍵一覧とステータスを表示 |
 | | `kapsaro key activate <kid>` | 現在の有効鍵を切り替え |
 | | `kapsaro key remove <kid>` | ローカル鍵を削除 |
@@ -1231,7 +1231,7 @@ allow_non_member = "no"
 
 メンバーや鍵の変更に合わせて暗号化ファイルの受信者を同期し、承認した incoming の鍵を active に昇格する操作です。受信者の削除時、または `--rotate-key` 指定時には、内容の暗号化に使うマスター鍵も生成し直して全内容を再暗号化します。
 
-### ハイブリッド耐量子の鍵
+### ハイブリッド耐量子暗号の鍵
 
 公開鍵暗号の部分に MLKEM768-X25519（X-Wing）を使う鍵です。ML-KEM-768 と X25519 を組み合わせており、どちらか一方が安全であれば、将来の量子計算機に対してコンテンツ鍵を保護できます。新しい鍵の既定で、`--no-pqc` を付けると X25519 の鍵を作ります。Ed25519 の署名は変わりません。
 

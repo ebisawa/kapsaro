@@ -17,7 +17,8 @@ use crate::cli::common::read_review::{accept_rewrap_non_member, approve_next_rew
 use kapsaro_core::api::diagnostics::take_local_state_warnings;
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::rewrap::{
-    RewrapAcceptance, RewrapOptions, RewrapSession, RewrapSessionDecision, RewrapTarget,
+    RewrapAcceptance, RewrapOptions, RewrapOutcome, RewrapSession, RewrapSessionDecision,
+    RewrapTarget,
 };
 use kapsaro_core::api::trust::recovery::evaluate_trust_store_reset;
 use kapsaro_core::api::workspace::WorkspaceAccess;
@@ -111,9 +112,10 @@ fn execute_targets(
     for target in targets {
         let output_path = target.path().to_path_buf();
         match execute_target(session, target, options, allow_non_member) {
-            Ok(()) => outcome
-                .processed_files
-                .push(RewrapFileSuccess { output_path }),
+            Ok(published) => outcome.processed_files.push(RewrapFileSuccess {
+                output_path,
+                rotation_advised: published.rotation_advised,
+            }),
             Err(error) => {
                 if evaluate_trust_store_reset(&error).is_some() {
                     return Err(error);
@@ -134,12 +136,16 @@ fn execute_target(
     target: RewrapTarget,
     options: RewrapOptions,
     allow_non_member: bool,
-) -> Result<()> {
+) -> Result<RewrapOutcome> {
+    let target_path = target.path().to_path_buf();
     let mut decision = session.begin_rewrap(target, options, allow_non_member)?;
     let mut acceptance: Option<RewrapAcceptance> = None;
     loop {
         decision = match decision {
-            RewrapSessionDecision::Authorized(authorized) => return authorized.publish(),
+            RewrapSessionDecision::Authorized(authorized) => {
+                print_warnings(&authorized.suite_warnings(&target_path));
+                return authorized.publish();
+            }
             RewrapSessionDecision::ReviewRequired(mut review) => {
                 if review.non_member_signer().is_some() {
                     if !tty::is_interactive() {

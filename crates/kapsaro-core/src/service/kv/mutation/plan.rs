@@ -7,6 +7,7 @@
 use crate::feature::context::crypto::LocalKeyIdentity;
 use crate::feature::envelope::wrap_set::WrapSet;
 use crate::format::content::KvEncContent;
+use crate::service::artifact::suite_notice::build_recipient_suite_warnings;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::KvEncArtifact;
 use crate::service::trust::{
@@ -142,12 +143,16 @@ fn resolve_mutation_write_review_context(
         command.capabilities,
         operation_options.allow_expired_key(),
     )?;
-    let warnings = collect_mutation_write_warnings(
+    let mut warnings = collect_mutation_write_warnings(
         command.warnings.clone(),
         existing_signer.selected_key_expiry,
         existing_signer.warnings.clone(),
         recipient_review.warnings(),
     );
+    warnings.extend(build_recipient_suite_warnings(
+        &review.recipients().verified_members,
+        &command.target.file_path,
+    ));
     Ok(MutationWriteReviewContext {
         recipient_review,
         review,

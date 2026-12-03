@@ -8,10 +8,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::feature::rewrap::{rewrap_content, RewrapRequest};
+use crate::feature::envelope::suite::{assess_wrap_suites, SuiteAssessment, WrapSuiteSet};
+use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
+use crate::model::common::WrapItem;
+use crate::service::artifact::suite_notice::build_suite_warnings;
 use crate::service::artifact::verified::{EncArtifactKind, VerifiedEncArtifact};
 use crate::service::artifact::ReviewedTextFile;
 use crate::service::file::output::output_scope;
@@ -81,7 +84,16 @@ pub struct AuthorizedRewrapInput<'a> {
     recipients: RecipientKeys,
     key_ctx: &'a KeyContext,
     options: RewrapOptions,
+    suite: SuiteAssessment,
     publish_target: Option<RewrapPublishTarget>,
+}
+
+/// What a published rewrap tells the caller beyond the file it wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewrapOutcome {
+    /// The artifact became fully hybrid under a content key that earlier
+    /// versions still hold under X25519 wraps.
+    pub rotation_advised: bool,
 }
 
 /// Result of a fixed-session rewrap authorization attempt.
@@ -244,6 +256,21 @@ struct VerifiedRewrapArtifact<A> {
     operation: RewrapOperationBinding,
 }
 
+/// Assess the suites a rewrap leaves on its artifact.
+///
+/// Whether the content key is kept is what the rewrap plan decides.
+fn assess_rewrap_suites(
+    wrap_items: &[WrapItem],
+    recipients: &RecipientKeys,
+    options: RewrapOptions,
+) -> Result<SuiteAssessment> {
+    let before = WrapSuiteSet::from_wrap_items(wrap_items)?;
+    let after = WrapSuiteSet::from_recipients(recipients.keys());
+    let master_key =
+        rewrap_master_key_continuity(wrap_items, recipients.keys(), options.rotate_key);
+    Ok(assess_wrap_suites(Some(&before), &after, master_key))
+}
+
 fn verify_rewrap_artifact<A: VerifiedEncArtifact>(
     reviewed: &ReviewedTextFile,
     options: RewrapOptions,
@@ -273,13 +300,20 @@ impl<'a> AuthorizedRewrapInput<'a> {
         )?;
         key_ctx.inner().enforce_signing_key_not_expired()?;
         artifact.verify_key_possession(key_ctx)?;
+        let suite = assess_rewrap_suites(artifact.wrap_items(), &recipients, options)?;
         Ok(Self {
             content: artifact.into_enc_content(),
             recipients,
             key_ctx,
             options,
+            suite,
             publish_target: None,
         })
+    }
+
+    /// The warnings the rewrite owes the operator before it is published.
+    pub fn suite_warnings(&self, path: &Path) -> Vec<String> {
+        build_suite_warnings(&self.suite, path)
     }
 
     /// Rewrite the exact artifact and recipient set authorized by trust policy.
@@ -297,14 +331,17 @@ impl<'a> AuthorizedRewrapInput<'a> {
     }
 
     /// Rewrite and atomically publish through the reviewed filesystem capability.
-    pub fn publish(self) -> Result<()> {
+    pub fn publish(self) -> Result<RewrapOutcome> {
         let rewritten = self.rewrite()?;
         let target = self.publish_target.ok_or_else(|| {
             crate::Error::build_invalid_operation_error(
                 "This rewrap authorization has no publish target".to_string(),
             )
         })?;
-        target.publish(&rewritten)
+        target.publish(&rewritten)?;
+        Ok(RewrapOutcome {
+            rotation_advised: self.suite.rotation_advised,
+        })
     }
 
     fn with_publish_target(mut self, target: RewrapPublishTarget) -> Self {

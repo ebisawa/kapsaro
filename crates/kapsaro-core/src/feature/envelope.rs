@@ -9,6 +9,7 @@ pub mod key_possession;
 pub mod key_schedule;
 pub mod payload;
 pub mod signature;
+pub mod suite;
 pub mod unwrap;
 pub mod wrap;
 pub mod wrap_set;

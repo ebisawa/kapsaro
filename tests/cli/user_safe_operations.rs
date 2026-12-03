@@ -352,7 +352,7 @@ fn test_user_safe_key_rotation_backup_restore_and_trusted_ci_e2e() {
     );
 }
 
-fn add_bob_to_incoming(
+pub(super) fn add_bob_to_incoming(
     workspace_dir: &TempDir,
     home_dir: &TempDir,
     ssh_priv: &Path,
@@ -394,7 +394,11 @@ fn add_bob_to_incoming(
         .success();
 }
 
-fn approve_rewrap_with_new_member(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &Path) {
+pub(super) fn approve_rewrap_with_new_member(
+    workspace_dir: &TempDir,
+    home_dir: &TempDir,
+    ssh_priv: &Path,
+) -> String {
     let mut command = rewrap_std_command(workspace_dir.path(), home_dir.path(), ssh_priv);
     let result = run_command_with_pty_script(
         &mut command,
@@ -408,6 +412,7 @@ fn approve_rewrap_with_new_member(workspace_dir: &TempDir, home_dir: &TempDir, s
         "rewrap should approve new incoming member\n{}",
         result.output
     );
+    result.output
 }
 
 fn approve_rewrap_member_set(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &Path) {
@@ -415,7 +420,7 @@ fn approve_rewrap_member_set(workspace_dir: &TempDir, home_dir: &TempDir, ssh_pr
     assert_member_set_review_success(&mut command);
 }
 
-fn approve_member_key(
+pub(super) fn approve_member_key(
     workspace_dir: &TempDir,
     home_dir: &TempDir,
     ssh_priv: &Path,
@@ -612,7 +617,7 @@ fn assert_list_contains(workspace_dir: &TempDir, home_dir: &TempDir, ssh_priv: &
         .stdout(predicate::str::contains(key));
 }
 
-fn rewrap_std_command(workspace: &Path, home: &Path, ssh_priv: &Path) -> StdCommand {
+pub(super) fn rewrap_std_command(workspace: &Path, home: &Path, ssh_priv: &Path) -> StdCommand {
     let mut command = kapsaro_std_cmd();
     command
         .arg("rewrap")

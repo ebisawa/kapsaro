@@ -35,6 +35,16 @@ pub(crate) fn print_warning(message: &str) {
     eprintln!("{}", format_warning_text(message));
 }
 
+/// The advice shown once a rewrap leaves every recipient on hybrid keys.
+///
+/// It is not a status line: callers print it to stderr whatever `--quiet` says.
+pub(crate) fn format_rotation_note(display_path: &str) -> String {
+    format!(
+        "Note: All recipients of {} now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; run 'kapsaro rewrap --rotate-key' to replace it.",
+        display_path
+    )
+}
+
 pub(crate) fn print_warnings(warnings: &[String]) {
     for warning in warnings {
         print_warning(warning);

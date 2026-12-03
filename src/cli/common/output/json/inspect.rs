@@ -89,6 +89,8 @@ fn build_wrap_data_view(wrap: &WrapDataMetadata) -> Value {
             "enc": item.enc,
             "ct": item.ct,
         })).collect::<Vec<_>>(),
+        "hybrid_protected": wrap.hybrid_protected,
+        "x25519_recipients": wrap.x25519_recipients,
         "removed_recipients": wrap.removed_recipients.iter().map(|removed| json!({
             "recipient_handle": removed.recipient_handle,
             "kid": removed.kid,

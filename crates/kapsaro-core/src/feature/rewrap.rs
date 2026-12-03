@@ -9,6 +9,7 @@ pub(crate) mod kv;
 pub(crate) mod kv_op;
 
 use crate::feature::context::crypto::CryptoContext;
+use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::format::content::EncContent;
 use crate::format::token::TokenCodec;
 use crate::model::common::WrapItem;
@@ -157,6 +158,52 @@ pub(crate) fn build_rewrap_operation_plan(
     }
 }
 
+impl RewrapOperationPlan {
+    /// Whether applying the plan regenerates the master key.
+    ///
+    /// Removing a recipient and an explicit key rotation both do; adding a
+    /// recipient or rewriting a stale wrap keeps the key.
+    pub(crate) fn master_key(&self) -> MasterKeyContinuity {
+        if self.rotate_key || !self.remove_recipients.is_empty() {
+            MasterKeyContinuity::Rotated
+        } else {
+            MasterKeyContinuity::Kept
+        }
+    }
+}
+
+/// Plan a rewrap of an artifact from its stored wraps to the target members.
+pub(crate) fn plan_rewrap_for_wraps(
+    current_wrap: &[WrapItem],
+    target_members: &[VerifiedRecipientKey],
+    options: &RewrapOptions,
+) -> RewrapOperationPlan {
+    let current_recipients = current_wrap
+        .iter()
+        .map(|wrap| wrap.recipient_handle.clone())
+        .collect::<Vec<_>>();
+    build_rewrap_operation_plan(
+        &current_recipients,
+        &collect_target_member_handles(target_members),
+        &collect_stale_recipient_handles(current_wrap, target_members),
+        options,
+    )
+}
+
+/// What a rewrap of these wraps does to the master key, as the plan decides it.
+pub(crate) fn rewrap_master_key_continuity(
+    current_wrap: &[WrapItem],
+    target_members: &[VerifiedRecipientKey],
+    rotate_key: bool,
+) -> MasterKeyContinuity {
+    let options = RewrapOptions {
+        rotate_key,
+        clear_disclosure_history: false,
+        token_codec: None,
+    };
+    plan_rewrap_for_wraps(current_wrap, target_members, &options).master_key()
+}
+
 /// Apply a rewrap operation plan and return the signed rewritten content.
 pub(crate) fn rewrite_with_rewrap_operation_plan<E: RewrapExecutor>(
     mut executor: E,
@@ -272,20 +319,11 @@ pub(crate) fn rewrap_document_with_common_skeleton<A>(
 where
     A: RewrapDocumentAdapter,
 {
-    let all_members = collect_target_member_handles(target_members);
-
     let verified = A::verify_content(content)?;
-    let stale_recipients =
-        collect_stale_recipient_handles(verified.current_wrap_items(), target_members);
+    let plan = plan_rewrap_for_wraps(verified.current_wrap_items(), target_members, options);
 
     let ctx = RewrapContext::new(options, member_handle, key_ctx, target_members);
     let executor = A::build_executor(verified, &ctx)?;
-    let plan = build_rewrap_operation_plan(
-        &executor.current_recipients(),
-        &all_members,
-        &stale_recipients,
-        options,
-    );
     rewrite_with_rewrap_operation_plan(executor, plan)
 }
 

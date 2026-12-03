@@ -21,6 +21,7 @@ mod key;
 mod kv;
 mod member;
 mod output_permissions;
+mod pqc_notices;
 mod rewrap;
 mod run;
 mod trust;

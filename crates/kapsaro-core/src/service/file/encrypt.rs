@@ -4,9 +4,12 @@
 //! File encryption use case.
 //! Resolves recipients through fixed workspace directories, then encrypts and signs one file.
 
+use std::path::Path;
+
 use crate::feature::context::crypto::build_signing_context;
 use crate::feature::encrypt::encrypt_file_content;
 use crate::format::content::{EncContent, FileEncContent};
+use crate::service::artifact::suite_notice::build_recipient_suite_warnings;
 use crate::service::trust::review::{
     review_artifact_output_recipient_set, ArtifactOutputRecipientSetReviewInput,
 };
@@ -63,12 +66,19 @@ impl EncryptFileCommand<'_> {
     }
 }
 
+/// What the suite warnings call an artifact that is written to standard output.
+const STDOUT_ARTIFACT_LABEL: &str = "standard output";
+
 /// Resolve one file encryption against the identity the command already fixed.
+///
+/// `output_path` names the file the encryption will be saved to, or is absent
+/// when it goes to standard output; it only labels the warnings.
 pub fn resolve_encrypt_file_command<'a>(
     directories: &'a WorkspaceWriteDirectories,
     trust_session: &'a TrustCommandSession,
     options: WriteTrustOptions,
     input_bytes: Vec<u8>,
+    output_path: Option<&Path>,
 ) -> Result<EncryptFileCommand<'a>> {
     let capabilities = WorkspaceWriteCapabilities::new(directories, trust_session);
     capabilities
@@ -92,6 +102,10 @@ pub fn resolve_encrypt_file_command<'a>(
         .into_iter()
         .collect::<Vec<_>>();
     warnings.extend(trust_plan.warnings().iter().cloned());
+    warnings.extend(build_recipient_suite_warnings(
+        trust_plan.workspace_members().verified_recipients(),
+        output_path.unwrap_or_else(|| Path::new(STDOUT_ARTIFACT_LABEL)),
+    ));
 
     Ok(EncryptFileCommand {
         capabilities,

@@ -104,3 +104,22 @@ fn test_rewrite_with_rewrap_operation_plan_skips_empty_operations() {
 
     assert_eq!(result, "finalize");
 }
+
+#[test]
+fn test_plan_master_key_follows_removal_and_rotation_only() {
+    use crate::feature::envelope::suite::MasterKeyContinuity::{Kept, Rotated};
+    let alice = vec!["alice".to_string()];
+    let both = vec!["alice".to_string(), "bob".to_string()];
+    let plan = |current: &[String], target: &[String], stale: &[String], rotate| {
+        build_rewrap_operation_plan(current, target, stale, &options(rotate, false)).master_key()
+    };
+
+    assert_eq!(plan(&both, &both, &alice, false), Kept, "kid-only change");
+    assert_eq!(plan(&alice, &both, &[], false), Kept, "recipient added");
+    assert_eq!(
+        plan(&both, &alice, &[], false),
+        Rotated,
+        "recipient removed"
+    );
+    assert_eq!(plan(&both, &both, &[], true), Rotated, "explicit rotation");
+}

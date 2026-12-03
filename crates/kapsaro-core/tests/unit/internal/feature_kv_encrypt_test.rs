@@ -5,6 +5,7 @@
 //!
 //! Tests for KV operations (get/set/unset/list).
 
+use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::decrypt::decrypt_kv_single_entry_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
@@ -502,5 +503,64 @@ fn test_set_kv_entry_new_file_uses_recipients_snapshot_not_pub_key_source() {
             ALICE_MEMBER_HANDLE.to_string(),
             "bob@example.com".to_string()
         ]
+    );
+}
+
+/// The `:WRAP` token of 1000 X-Wing recipients is far past 1 MiB, and the document
+/// must still be written, parsed back and opened by one of them.
+#[test]
+fn test_kv_document_for_1000_x_wing_recipients_round_trips() {
+    use crate::format::kem_key::encode_kem_public_key;
+    use crate::test_support::storage::keystore::active::load_active_kid;
+    use crate::test_utils::keygen_helpers::build_dummy_public_key;
+    use crate::test_utils::{build_expiring_soon_timestamp, update_active_private_key_expires_at};
+
+    const RECIPIENT_COUNT: usize = 1000;
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    update_active_private_key_expires_at(
+        temp_dir.path(),
+        ALICE_MEMBER_HANDLE,
+        &build_expiring_soon_timestamp(365),
+    );
+    let keystore_root = temp_dir.path().join("keys");
+    let kid = load_active_kid(ALICE_MEMBER_HANDLE, &keystore_root)
+        .unwrap()
+        .expect("the generated key is active");
+    let alice = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &kid).unwrap();
+    let mut members = vec![alice.clone()];
+    for index in 1..RECIPIENT_COUNT {
+        let mut member = build_dummy_public_key(&format!("{index:032X}"));
+        member.protected.subject_handle = format!("user{index}@example.com");
+        let (_, public) = generate_keypair(KemKeyKind::XWing).unwrap();
+        member.protected.keys.kem = encode_kem_public_key(&public);
+        members.push(member);
+    }
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
+    let signing = SigningContext {
+        signing_key: key_ctx.signing_key(),
+        signer_kid: &kid,
+        signer_pub: alice,
+    };
+    let kv_map = std::collections::HashMap::from([("API_KEY".to_string(), "secret".to_string())]);
+
+    let encrypted = encrypt_kv_map_with_wrap_mutation(
+        &kv_map,
+        &build_verified_recipient_keys(&members),
+        &signing,
+        TokenCodec::JsonJcs,
+        false,
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    let wrap_line = encrypted
+        .lines()
+        .find(|line| line.starts_with(":WRAP"))
+        .expect("the document has a wrap line");
+    assert!(wrap_line.len() > 1024 * 1024, "{}", wrap_line.len());
+    let content = KvEncContent::new_unchecked(encrypted);
+    assert_eq!(
+        decrypt_kv_value(&content, ALICE_MEMBER_HANDLE, &key_ctx, "API_KEY").unwrap(),
+        "secret"
     );
 }

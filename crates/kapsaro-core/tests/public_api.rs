@@ -408,7 +408,7 @@ fn test_workspace_write_directories_and_resolvers_are_public() {
         options: kapsaro_core::api::trust::WriteTrustOptions,
         input: Vec<u8>,
     ) -> Result<EncryptFileCommand<'a>> {
-        resolve_encrypt_file_command(directories, trust, options, input)
+        resolve_encrypt_file_command(directories, trust, options, input, None)
     }
 
     fn resolve_mutation<'a>(
@@ -450,6 +450,7 @@ fn trust_evaluator_exposes_operation_bound_decisions() {
     let _evaluate_kv_mutation = TrustPolicyEvaluator::evaluate_kv_mutation;
     let _rewrite = AuthorizedRewrapInput::rewrite;
     let _publish = AuthorizedRewrapInput::publish;
+    let _suite_warnings = AuthorizedRewrapInput::suite_warnings;
     let _rewrap_options = RewrapOptions::new();
     let _open_rewrap_session = open_rewrap_session;
     let _open_rewrap_with_trust = open_rewrap_with_trust;
@@ -1028,9 +1029,10 @@ mod every_public_name {
     };
     use kapsaro_core::api::rewrap::{
         AuthorizedRewrapInput as _, RewrapAcceptance as _, RewrapDirectories as _,
-        RewrapNonMemberReview as _, RewrapOptions as _, RewrapPromotionOutcome as _,
-        RewrapPromotionReview as _, RewrapReview as _, RewrapSession as _,
-        RewrapSessionDecision as _, RewrapTarget as _, RewrapTargetListing as _,
+        RewrapNonMemberReview as _, RewrapOptions as _, RewrapOutcome as _,
+        RewrapPromotionOutcome as _, RewrapPromotionReview as _, RewrapReview as _,
+        RewrapSession as _, RewrapSessionDecision as _, RewrapTarget as _,
+        RewrapTargetListing as _,
     };
     use kapsaro_core::api::secret::{SecretBytes as _, SecretString as _};
     use kapsaro_core::api::ssh::{

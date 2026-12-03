@@ -998,3 +998,98 @@ fn test_rewrap_rejects_recipients_from_stale_post_promotion_snapshot() {
     drop(temp);
     assert_eq!(error.rule(), Some("E_TRUST_REJECTED"));
 }
+
+/// Encrypt for Alice and Bob under X25519, then swap the named members' keys for X-Wing ones.
+///
+/// Returns the wrap items written before the swap and the recipients after it.
+fn encrypt_then_replace_keys_with_x_wing(
+    replaced: &[&str],
+) -> (
+    Vec<crate::model::common::WrapItem>,
+    crate::api::key::RecipientKeys,
+    crate::api::key::RecipientKeys,
+) {
+    use crate::service::artifact::verified::VerifiedEncArtifact;
+    use crate::test_utils::update_active_private_key_expires_at;
+
+    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
+    let before_recipients = store
+        .load_recipient_keys([member(ALICE), member(BOB)])
+        .unwrap();
+    let wrap_items = FileEncArtifact::encrypt_bytes(b"secret", &before_recipients, &key_ctx)
+        .unwrap()
+        .verify(OperationOptions::default())
+        .unwrap()
+        .wrap_items()
+        .to_vec();
+    for handle in replaced {
+        update_active_private_key_expires_at(
+            temp.path(),
+            handle,
+            &crate::test_utils::build_expiring_soon_timestamp(365),
+        );
+    }
+    let after_recipients = store
+        .load_recipient_keys([member(ALICE), member(BOB)])
+        .unwrap();
+    (wrap_items, before_recipients, after_recipients)
+}
+
+#[test]
+fn test_rewrap_suite_assessment_warns_about_the_remaining_x25519_recipient() {
+    let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(&[BOB]);
+
+    let assessment =
+        super::assess_rewrap_suites(&wrap_items, &after, RewrapOptions::new()).unwrap();
+
+    let mixed = assessment.mixed.unwrap();
+    assert_eq!(mixed.x25519_recipients, vec![ALICE.to_string()]);
+    assert!(!mixed.history_exposure);
+    assert!(!assessment.rotation_advised);
+}
+
+#[test]
+fn test_rewrap_suite_assessment_stays_quiet_without_an_x_wing_recipient() {
+    let (wrap_items, before, _) = encrypt_then_replace_keys_with_x_wing(&[BOB]);
+
+    let assessment =
+        super::assess_rewrap_suites(&wrap_items, &before, RewrapOptions::new()).unwrap();
+
+    assert_eq!(assessment.mixed, None);
+    assert!(!assessment.rotation_advised);
+}
+
+#[test]
+fn test_rewrap_suite_assessment_advises_rotation_once_every_key_is_x_wing() {
+    let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(&[ALICE, BOB]);
+
+    let kept = super::assess_rewrap_suites(&wrap_items, &after, RewrapOptions::new()).unwrap();
+    assert_eq!(kept.mixed, None);
+    assert!(kept.rotation_advised);
+
+    let rotated = super::assess_rewrap_suites(
+        &wrap_items,
+        &after,
+        RewrapOptions::new().with_rotate_key(true),
+    )
+    .unwrap();
+    assert!(!rotated.rotation_advised);
+}
+
+#[test]
+fn test_rewrap_suite_assessment_treats_a_removed_recipient_as_a_new_content_key() {
+    let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(&[ALICE]);
+    let alice_only = crate::api::key::RecipientKeys::from_verified_parts(
+        vec![ALICE.to_string()],
+        after.keys()[..1].to_vec(),
+    )
+    .unwrap();
+
+    let assessment =
+        super::assess_rewrap_suites(&wrap_items, &alice_only, RewrapOptions::new()).unwrap();
+
+    assert_eq!(assessment.mixed, None);
+    assert!(!assessment.rotation_advised);
+}

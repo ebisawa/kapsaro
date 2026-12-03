@@ -4,6 +4,7 @@
 //! Text renderers for rewrap commands.
 
 use crate::cli::common::output::rewrap::RewrapBatchView;
+use crate::cli::common::output::text::format_rotation_note;
 use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::LineTarget;
 use crate::cli::error::format_stderr_error_message;
@@ -18,7 +19,10 @@ pub(crate) fn print_rewrap_batch_outcome(outcome: &RewrapBatchView) {
 fn format_rewrap_batch_outcome_lines(outcome: &RewrapBatchView) -> Vec<String> {
     let mut lines = Vec::new();
     for file in &outcome.processed_files {
-        lines.extend(layout::format_value_lines("Rewrapped: ", file));
+        lines.extend(layout::format_value_lines("Rewrapped: ", &file.path));
+        if file.rotation_advised {
+            lines.push(format_rotation_note(&file.path));
+        }
     }
     for file in &outcome.failed_files {
         lines.extend(format_rewrap_failure_lines(file));

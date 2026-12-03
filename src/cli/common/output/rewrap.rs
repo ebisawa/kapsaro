@@ -5,6 +5,7 @@
 
 use crate::cli::common::output::json::rewrap::print_rewrap_batch_outcome as print_rewrap_batch_json;
 use crate::cli::common::output::print_json_or_text;
+use crate::cli::common::output::text::format_rotation_note;
 use crate::cli::common::output::text::rewrap::print_rewrap_batch_outcome as print_rewrap_batch_text;
 use crate::cli::common::presentation::format_path_relative_to_cwd;
 use kapsaro_core::{Error, Result};
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 
 pub(crate) struct RewrapFileSuccess {
     pub(crate) output_path: PathBuf,
+    pub(crate) rotation_advised: bool,
 }
 
 pub(crate) struct RewrapFileFailure {
@@ -29,8 +31,13 @@ pub(crate) struct RewrapFailureView {
     pub(crate) error: String,
 }
 
+pub(crate) struct RewrapProcessedView {
+    pub(crate) path: String,
+    pub(crate) rotation_advised: bool,
+}
+
 pub(crate) struct RewrapBatchView {
-    pub(crate) processed_files: Vec<String>,
+    pub(crate) processed_files: Vec<RewrapProcessedView>,
     pub(crate) failed_files: Vec<RewrapFailureView>,
 }
 
@@ -43,7 +50,10 @@ pub(crate) fn print_rewrap_batch_outcome(
         processed_files: outcome
             .processed_files
             .iter()
-            .map(|file| format_path_relative_to_cwd(&file.output_path))
+            .map(|file| RewrapProcessedView {
+                path: format_path_relative_to_cwd(&file.output_path),
+                rotation_advised: file.rotation_advised,
+            })
             .collect(),
         failed_files: outcome
             .failed_files
@@ -54,15 +64,19 @@ pub(crate) fn print_rewrap_batch_outcome(
             })
             .collect(),
     };
+    let text_is_printed = !json_output && (!quiet || !view.failed_files.is_empty());
     print_json_or_text(
         json_output,
         || print_rewrap_batch_json(&view),
         || {
-            if !quiet || !view.failed_files.is_empty() {
+            if text_is_printed {
                 print_rewrap_batch_text(&view);
             }
         },
     )?;
+    if !text_is_printed {
+        print_rotation_notes(&view);
+    }
 
     if !view.failed_files.is_empty() {
         return Err(Error::build_config_error(format!(
@@ -72,4 +86,18 @@ pub(crate) fn print_rewrap_batch_outcome(
     }
 
     Ok(())
+}
+
+/// Print the rotation notes the text summary does not carry.
+///
+/// A note is advice, not progress: it reaches stderr under `--quiet` and
+/// beside a JSON result on stdout.
+fn print_rotation_notes(view: &RewrapBatchView) {
+    for file in view
+        .processed_files
+        .iter()
+        .filter(|file| file.rotation_advised)
+    {
+        eprintln!("{}", format_rotation_note(&file.path));
+    }
 }

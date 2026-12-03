@@ -8,7 +8,7 @@
 
 use clap::Args;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::cli::common::command::{
     open_cli_write_session, run_write_command_with_trust, CliWriteSession, WriteCommandLabels,
@@ -73,19 +73,25 @@ pub(crate) fn run(args: EncryptArgs) -> Result<()> {
         .map(|path| FileOutputTarget::open(path, context.optional_global_target()?))
         .transpose()?;
     let session = open_cli_write_session(&context, args.member.member_handle.clone(), false)?;
-    let encrypted = encrypt_under_trust_review(&session, &input_bytes)?;
+    let encrypted =
+        encrypt_under_trust_review(&session, &input_bytes, output.as_ref().map(|o| o.path()))?;
 
     save_encrypted_output(output.as_ref(), &encrypted, args.common.quiet.quiet)?;
     Ok(())
 }
 
-fn encrypt_under_trust_review(session: &CliWriteSession, input_bytes: &[u8]) -> Result<String> {
+fn encrypt_under_trust_review(
+    session: &CliWriteSession,
+    input_bytes: &[u8],
+    output_path: Option<&Path>,
+) -> Result<String> {
     run_with_trust_command_session_reset_recovery(session.trust(), || {
         let command = resolve_encrypt_file_command(
             session.directories(),
             session.trust(),
             session.options(),
             input_bytes.to_vec(),
+            output_path,
         )?;
         run_write_command_with_trust(
             &command,

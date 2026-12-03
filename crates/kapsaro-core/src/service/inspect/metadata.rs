@@ -4,6 +4,7 @@
 //! Builds typed metadata for encrypted artifact inspection.
 //! Serialization and terminal rendering remain caller responsibilities.
 
+use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::verify::SignatureVerificationReport;
 use crate::format::content::EncContent;
 use crate::io::verify_online::{VerificationResult, VerificationStatus};
@@ -65,6 +66,10 @@ pub struct KvHeaderMetadata {
 pub struct WrapDataMetadata {
     pub recipients: Vec<String>,
     pub wrap_items: Vec<WrapItemMetadata>,
+    /// Every wrap uses the X-Wing suite.
+    pub hybrid_protected: bool,
+    /// Recipients wrapped under X25519, in wrap order.
+    pub x25519_recipients: Vec<String>,
     pub removed_recipients: Vec<RemovedRecipientMetadata>,
 }
 
@@ -342,7 +347,7 @@ fn build_file_enc_metadata(
         wrap_data: build_wrap_data_metadata(
             &doc.protected.wrap,
             doc.protected.removed_recipients.as_deref(),
-        ),
+        )?,
         payload: build_file_payload_metadata(doc),
         signature: build_artifact_signature_metadata(&doc.signature)?,
         signature_verification,
@@ -386,7 +391,7 @@ fn build_kv_enc_metadata(
         wrap_data: build_wrap_data_metadata(
             &doc.wrap().wrap,
             doc.wrap().removed_recipients.as_deref(),
-        ),
+        )?,
         entries: doc.entries().iter().map(build_kv_entry_metadata).collect(),
         signature: build_artifact_signature_metadata(doc.signature())?,
         summary: KvSummaryMetadata {
@@ -411,19 +416,22 @@ fn build_kv_header_metadata(doc: &KvEncDocument) -> KvHeaderMetadata {
 fn build_wrap_data_metadata(
     wrap_items: &[WrapItem],
     removed_recipients: Option<&[RemovedRecipient]>,
-) -> WrapDataMetadata {
-    WrapDataMetadata {
+) -> Result<WrapDataMetadata> {
+    let suites = WrapSuiteSet::from_wrap_items(wrap_items)?;
+    Ok(WrapDataMetadata {
         recipients: wrap_items
             .iter()
             .map(|item| item.recipient_handle.clone())
             .collect(),
         wrap_items: wrap_items.iter().map(WrapItemMetadata::from).collect(),
+        hybrid_protected: suites.is_fully_hybrid(),
+        x25519_recipients: suites.x25519_recipients(),
         removed_recipients: removed_recipients
             .unwrap_or_default()
             .iter()
             .map(RemovedRecipientMetadata::from)
             .collect(),
-    }
+    })
 }
 
 fn build_kv_entry_metadata(entry: &KvEncEntry) -> KvEntryMetadata {

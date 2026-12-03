@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 
 use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
+use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::member::verification::{
     derive_member_handle_from_path, verify_member_public_key_file, VerifiedMemberFile,
 };
@@ -48,13 +49,33 @@ fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
     }
 
     let mut checks = vec![check_present_active_members(documents.names().len())];
-    extend_member_document_checks(
+    let verified_keys = extend_member_document_checks(
         &mut checks,
         documents,
         "members.active.file",
         DoctorCategory::MembersActive,
     );
+    checks.push(check_active_member_kem(&verified_keys));
     checks
+}
+
+/// Report which active members still hold X25519 keys; the answer is information only.
+fn check_active_member_kem(verified_keys: &[PublicKey]) -> DoctorCheck {
+    let suites = WrapSuiteSet::from_public_keys(verified_keys.iter());
+    let message = if suites.x25519_recipients().is_empty() {
+        "All active members use hybrid post-quantum (X-Wing) keys".to_string()
+    } else {
+        format!(
+            "Active members with X25519 keys: {}",
+            suites.x25519_recipients().join(", ")
+        )
+    };
+    DoctorCheck::ok(
+        "members.active.kem",
+        DoctorCategory::MembersActive,
+        DoctorSubject::General("members/active".to_string()),
+        message,
+    )
 }
 
 fn check_missing_active_members(active_dir: &Path) -> DoctorCheck {
@@ -115,9 +136,28 @@ fn extend_member_document_checks(
     documents: &MemberDocuments,
     id: &'static str,
     category: DoctorCategory,
-) {
+) -> Vec<PublicKey> {
+    let mut verified_keys = Vec::new();
     for name in documents.names() {
-        checks.extend(verify_member_document(id, category, documents, name));
+        let verified = verify_member_document(id, category, documents, name);
+        checks.extend(verified.checks);
+        verified_keys.extend(verified.public_key);
+    }
+    verified_keys
+}
+
+/// The findings for one member document, with its key when it verified.
+struct MemberDocumentChecks {
+    checks: Vec<DoctorCheck>,
+    public_key: Option<PublicKey>,
+}
+
+impl MemberDocumentChecks {
+    fn failed(check: DoctorCheck) -> Self {
+        Self {
+            checks: vec![check],
+            public_key: None,
+        }
     }
 }
 
@@ -126,19 +166,19 @@ fn verify_member_document(
     category: DoctorCategory,
     documents: &MemberDocuments,
     name: &str,
-) -> Vec<DoctorCheck> {
+) -> MemberDocumentChecks {
     let path = documents.document_path(name);
     let member_handle = derive_member_handle_from_path(&path);
     let public_key = match documents.load(name) {
         Ok(public_key) => public_key,
         Err(error) => {
-            return vec![build_unloadable_member_check(
+            return MemberDocumentChecks::failed(build_unloadable_member_check(
                 id,
                 category,
                 &path,
                 &member_handle,
                 error.format_user_message(),
-            )]
+            ))
         }
     };
 
@@ -147,13 +187,16 @@ fn verify_member_document(
         Some(&member_handle),
         &format_path_relative_to_cwd(&path),
     ) {
-        Ok(verified) => build_verified_member_checks(id, category, &path, verified),
-        Err(error) => vec![check_failed_member_verification(
+        Ok(verified) => MemberDocumentChecks {
+            public_key: Some(verified.public_key.clone()),
+            checks: build_verified_member_checks(id, category, &path, verified),
+        },
+        Err(error) => MemberDocumentChecks::failed(check_failed_member_verification(
             id,
             category,
             &path,
             error.format_user_message(),
-        )],
+        )),
     }
 }
 

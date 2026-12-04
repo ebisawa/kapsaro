@@ -4,7 +4,8 @@
 //! Trust store file I/O with atomic writes and permission enforcement.
 //! Reads published trust snapshots and commits mutations atomically.
 
-use crate::error::{LOCAL_STATE_PATH_UNSAFE_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
+use crate::error::codes::TRUST_STORE_FILENAME_MISMATCH_RULE;
+use crate::error::codes::{LOCAL_STATE_PATH_UNSAFE_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
 use crate::format::schema::document::parse_trust_store_str;
 use crate::io::document_store;
 use crate::io::trust::paths::get_trust_store_owner_handle;
@@ -309,7 +310,7 @@ fn validate_filename_matches_owner(path: &Path, document: &TrustStoreDocument) -
 
     if stem != document.protected.owner_handle {
         return Err(Error::build_verification_error(
-            "E_TRUST_STORE_FILENAME_MISMATCH".to_string(),
+            TRUST_STORE_FILENAME_MISMATCH_RULE.to_string(),
             format!(
                 "File name stem '{}' does not match owner_handle '{}'",
                 stem, document.protected.owner_handle

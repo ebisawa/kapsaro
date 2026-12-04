@@ -4,6 +4,7 @@
 //! Decides the overall trust judgment for a document's signer.
 //! Combines active-member and known-key matching into one Trusted/NeedsApproval/NonMember/anomaly outcome.
 
+use crate::error::codes::{TRUST_ACTIVE_MEMBER_MISMATCH_RULE, TRUST_NON_MEMBER_RULE};
 use crate::feature::trust::known_keys::build_kid_integrity_anomaly_error;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::{Error, Result};
@@ -164,7 +165,7 @@ pub fn enforce_signer_judgment(judgment: TrustJudgment) -> Result<SignerAcceptan
 
 fn build_non_member_error(member_handle: &MemberHandle, kid: &Kid) -> Error {
     Error::build_verification_error(
-        "E_TRUST_NON_MEMBER".to_string(),
+        TRUST_NON_MEMBER_RULE.to_string(),
         format!(
             "Signer is not in active members.\nsigner: {}\nkid: {}",
             member_handle, kid
@@ -178,7 +179,7 @@ fn build_active_member_mismatch_error(
     active_member_handle: &MemberHandle,
 ) -> Error {
     Error::build_verification_error(
-        "E_TRUST_ACTIVE_MEMBER_MISMATCH".to_string(),
+        TRUST_ACTIVE_MEMBER_MISMATCH_RULE.to_string(),
         format!(
             "Signer '{}' (kid: {}) does not match current active member '{}'",
             member_handle, kid, active_member_handle

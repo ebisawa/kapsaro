@@ -12,6 +12,10 @@ use crate::cli::common::trust::{
     build_recipient_rows, format_key_approval_review_lines,
     format_recipient_set_member_review_lines, ArtifactRecipientReviewRow,
 };
+use kapsaro_core::api::error_codes::{
+    RECIPIENT_SET_CHANGED_RULE, RECIPIENT_TRUST_MISSING_RULE, TRUST_RECIPIENT_UNKNOWN_RULE,
+    TRUST_REJECTED_RULE, TRUST_TARGET_CHANGED_RULE, TRUST_UNKNOWN_SIGNER_RULE,
+};
 use kapsaro_core::api::key::format_kid_display_lossy;
 use kapsaro_core::api::online::{GitHubOnlineVerifier, VerifiedGitHubEvidence};
 use kapsaro_core::api::rewrap::{RewrapAcceptance, RewrapReview, RewrapSession};
@@ -410,7 +414,7 @@ fn build_non_interactive_key_error(
 ) -> Error {
     if signer_request {
         return Error::build_verification_error(
-            "E_TRUST_UNKNOWN_SIGNER",
+            TRUST_UNKNOWN_SIGNER_RULE,
             format!(
                 "Unknown signer kid '{}' (member: {}) in non-interactive mode",
                 candidate.kid(),
@@ -419,7 +423,7 @@ fn build_non_interactive_key_error(
         );
     }
     Error::build_verification_error(
-        "E_TRUST_RECIPIENT_UNKNOWN",
+        TRUST_RECIPIENT_UNKNOWN_RULE,
         format!(
             "Unknown recipient kid requires approval.\nRecipients: '{}' ({})\nAction: Run kapsaro member verify --approve first.",
             candidate.kid(),
@@ -431,12 +435,12 @@ fn build_non_interactive_key_error(
 fn build_non_interactive_recipient_set_error(kind: TrustReviewKind) -> Error {
     match kind {
         TrustReviewKind::RecipientSet => Error::build_verification_error(
-            "E_RECIPIENT_TRUST_MISSING",
+            RECIPIENT_TRUST_MISSING_RULE,
             "This secret's member set has not been reviewed locally.\n\
              Action: Run the command interactively to review it first.",
         ),
         TrustReviewKind::ChangedRecipientSet => Error::build_verification_error(
-            "E_RECIPIENT_SET_CHANGED",
+            RECIPIENT_SET_CHANGED_RULE,
             "This secret's member set changed since local review.\n\
              Action: Run the command interactively to review it first.",
         ),
@@ -447,11 +451,11 @@ fn build_non_interactive_recipient_set_error(kind: TrustReviewKind) -> Error {
 }
 
 fn build_rejected_error(message: &str) -> Error {
-    Error::build_verification_error("E_TRUST_REJECTED", message)
+    Error::build_verification_error(TRUST_REJECTED_RULE, message)
 }
 
 fn build_target_changed_error(message: &str) -> Error {
-    Error::build_verification_error("E_TRUST_TARGET_CHANGED", message)
+    Error::build_verification_error(TRUST_TARGET_CHANGED_RULE, message)
 }
 
 #[cfg(test)]

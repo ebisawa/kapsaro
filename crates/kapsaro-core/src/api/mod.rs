@@ -7,6 +7,7 @@
 pub mod config;
 pub mod diagnostics;
 pub mod doctor;
+pub mod error_codes;
 pub mod file;
 pub mod inspect;
 pub mod key;

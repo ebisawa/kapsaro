@@ -14,7 +14,7 @@ use crate::crypto::sign::{
     derive_signing_key, generate_signing_key_seed, SigKeyKind, SigPublicKey, SigningKeySeed,
     ED25519_SEED_SIZE, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SEED_SIZE,
 };
-use crate::error::PRIVATE_KEY_MISMATCH_RULE;
+use crate::error::codes::PRIVATE_KEY_MISMATCH_RULE;
 use crate::format::kem_key::encode_kem_public_key;
 use crate::format::sig_key::{
     decode_sig_private_key, encode_sig_private_key, encode_sig_public_key,

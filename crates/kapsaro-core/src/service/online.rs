@@ -3,6 +3,10 @@
 
 //! Standard blocking online verification operations.
 
+use crate::error::codes::{
+    ONLINE_VERIFICATION_EVIDENCE_MISMATCH_RULE, ONLINE_VERIFICATION_FAILED_RULE,
+    ONLINE_VERIFICATION_IDENTITY_MISMATCH_RULE,
+};
 use crate::io::github::account::resolve_github_account_by_login;
 use crate::io::verify_online::github::preflight::verify_ssh_key_on_github;
 use crate::io::verify_online::github::verify_github_account;
@@ -159,13 +163,13 @@ impl VerifiedGitHubEvidence {
     ) -> Result<Self> {
         if result.status != VerificationStatus::Verified {
             return Err(crate::Error::build_verification_error(
-                "E_ONLINE_VERIFICATION_FAILED".to_string(),
+                ONLINE_VERIFICATION_FAILED_RULE.to_string(),
                 result.message,
             ));
         }
         let verified = result.verified_github.ok_or_else(|| {
             crate::Error::build_verification_error(
-                "E_ONLINE_VERIFICATION_FAILED".to_string(),
+                ONLINE_VERIFICATION_FAILED_RULE.to_string(),
                 "Successful GitHub verification did not return verified identity evidence"
                     .to_string(),
             )
@@ -217,13 +221,13 @@ fn enforce_reviewed_candidate_identity(
 ) -> Result<()> {
     if member_handle != candidate.subject_handle().as_str() {
         return Err(crate::Error::build_verification_error(
-            "E_ONLINE_VERIFICATION_IDENTITY_MISMATCH".to_string(),
+            ONLINE_VERIFICATION_IDENTITY_MISMATCH_RULE.to_string(),
             "GitHub verification result belongs to a different member".to_string(),
         ));
     }
     if candidate.github_account_id() != Some(verified.id) {
         return Err(crate::Error::build_verification_error(
-            "E_ONLINE_VERIFICATION_IDENTITY_MISMATCH".to_string(),
+            ONLINE_VERIFICATION_IDENTITY_MISMATCH_RULE.to_string(),
             "Verified GitHub account id differs from the reviewed binding claim".to_string(),
         ));
     }
@@ -256,7 +260,7 @@ fn enforce_result_matches_identity(
 
 fn build_evidence_mismatch_error(message: &str) -> crate::Error {
     crate::Error::build_verification_error(
-        "E_ONLINE_VERIFICATION_EVIDENCE_MISMATCH".to_string(),
+        ONLINE_VERIFICATION_EVIDENCE_MISMATCH_RULE.to_string(),
         message.to_string(),
     )
 }

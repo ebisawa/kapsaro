@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::error::codes::KEY_EXPIRED_RULE;
 use crate::feature::artifact::{
     artifact_recipient_evidence, verify_artifact_signature_for_operation,
 };
@@ -116,7 +117,7 @@ fn scan_artifacts_for_member(
 /// The kind is checked alongside the rule because coded operation errors carry
 /// rules too, and only a verification failure means the signing key expired.
 fn is_expired_signing_key(error: &Error) -> bool {
-    error.kind() == ErrorKind::Verify && error.rule() == Some("E_KEY_EXPIRED")
+    error.kind() == ErrorKind::Verify && error.rule() == Some(KEY_EXPIRED_RULE)
 }
 
 /// Remove the member the report was built for.

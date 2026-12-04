@@ -4,6 +4,7 @@
 //! Reviews recipient trust outcomes that need manual approval.
 //! Verifies each candidate online, then delegates the accept/reject decision to a caller-supplied confirmation callback.
 
+use crate::error::codes::TRUST_REJECTED_RULE;
 use crate::service::trust::approval::ApprovedKnownKey;
 use crate::service::trust::{RecipientTrustOutcome, TrustApprovalCandidate};
 use crate::{Error, Result};
@@ -76,7 +77,7 @@ where
     let approved = confirm_recipients(&reviewed, context_label)?;
     if approved.len() != reviewed.len() {
         return Err(Error::build_verification_error(
-            "E_TRUST_REJECTED".to_string(),
+            TRUST_REJECTED_RULE.to_string(),
             "Trust approval rejected for one or more recipients".to_string(),
         ));
     }

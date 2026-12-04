@@ -6,7 +6,7 @@
 //! Shared between pre-flight key verification, online verification, and
 //! key-generation account lookup.
 
-use crate::error::{ONLINE_API_ERROR_RULE, ONLINE_USER_NOT_FOUND_RULE};
+use crate::error::codes::{ONLINE_API_ERROR_RULE, ONLINE_USER_NOT_FOUND_RULE};
 use crate::model::public_key::GithubAccount;
 use crate::support::limits::MAX_GITHUB_RESPONSE_SIZE;
 use crate::support::validation;

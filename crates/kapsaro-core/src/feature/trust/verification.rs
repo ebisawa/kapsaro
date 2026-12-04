@@ -4,7 +4,12 @@
 //! Trust Store document verification.
 
 use crate::crypto::sign::{verify_detached_signature, SigPublicKey};
-use crate::error::TRUST_SIGNER_KEY_MISSING_RECOVERY;
+use crate::error::codes::TRUST_SIGNER_KEY_MISSING_RECOVERY;
+use crate::error::codes::{
+    RECIPIENT_SET_DUPLICATE_SID_RULE, TRUST_DUPLICATE_KID_RULE, TRUST_FORMAT_MISMATCH_RULE,
+    TRUST_KID_MISMATCH_RULE, TRUST_OWNER_MISMATCH_RULE, TRUST_TIMESTAMP_INVALID_RULE,
+    TRUST_TIMESTAMP_NOT_UTC_RULE,
+};
 use crate::feature::trust::recipient_sets::validate_recipient_set_record;
 use crate::feature::trust::signer_keys::{build_signer_key_recovery_hint, SignerKeySnapshot};
 use crate::feature::verify::public_key::{
@@ -86,7 +91,7 @@ fn validate_schema(doc: &TrustStoreDocument) -> Result<()> {
 fn validate_format(doc: &TrustStoreDocument) -> Result<()> {
     if doc.protected.format != LOCAL_TRUST_V1 {
         return Err(Error::build_verification_error(
-            "E_TRUST_FORMAT_MISMATCH".to_string(),
+            TRUST_FORMAT_MISMATCH_RULE.to_string(),
             format!(
                 "Expected format '{}', got '{}'",
                 LOCAL_TRUST_V1, doc.protected.format
@@ -121,7 +126,7 @@ fn resolve_signer_public_key(
 
 fn build_snapshot_owner_mismatch_error(owner: &MemberHandle, expected: &MemberHandle) -> Error {
     Error::build_verification_error(
-        "E_TRUST_OWNER_MISMATCH".to_string(),
+        TRUST_OWNER_MISMATCH_RULE.to_string(),
         format!(
             "protected.owner_handle '{}' != signer key owner '{}'",
             owner, expected
@@ -183,7 +188,7 @@ pub fn verify_trust_store_bytes(
 fn validate_kid_match(doc: &TrustStoreDocument, signer_public_key: &PublicKey) -> Result<()> {
     if doc.signature.kid != signer_public_key.protected.kid {
         return Err(Error::build_verification_error(
-            "E_TRUST_KID_MISMATCH".to_string(),
+            TRUST_KID_MISMATCH_RULE.to_string(),
             format!(
                 "signature.kid '{}' != keystore public key kid '{}'",
                 doc.signature.kid, signer_public_key.protected.kid
@@ -196,7 +201,7 @@ fn validate_kid_match(doc: &TrustStoreDocument, signer_public_key: &PublicKey) -
 fn validate_owner_match(doc: &TrustStoreDocument, signer_public_key: &PublicKey) -> Result<()> {
     if signer_public_key.protected.subject_handle != doc.protected.owner_handle {
         return Err(Error::build_verification_error(
-            "E_TRUST_OWNER_MISMATCH".to_string(),
+            TRUST_OWNER_MISMATCH_RULE.to_string(),
             format!(
                 "keystore public key member_handle '{}' != protected.owner_handle '{}'",
                 signer_public_key.protected.subject_handle, doc.protected.owner_handle
@@ -211,7 +216,7 @@ fn validate_known_keys_uniqueness(doc: &TrustStoreDocument) -> Result<()> {
     for key in &doc.protected.known_keys {
         if !seen_kids.insert(&key.kid) {
             return Err(Error::build_verification_error(
-                "E_TRUST_DUPLICATE_KID".to_string(),
+                TRUST_DUPLICATE_KID_RULE.to_string(),
                 format!("Duplicate kid '{}' in known_keys", key.kid),
             ));
         }
@@ -224,7 +229,7 @@ fn validate_recipient_sets(doc: &TrustStoreDocument) -> Result<()> {
     for record in &doc.protected.recipient_sets {
         if !seen_sids.insert(&record.sid) {
             return Err(Error::build_verification_error(
-                "E_RECIPIENT_SET_DUPLICATE_SID".to_string(),
+                RECIPIENT_SET_DUPLICATE_SID_RULE.to_string(),
                 format!("Duplicate sid '{}' in recipient_sets", record.sid),
             ));
         }
@@ -248,13 +253,13 @@ fn validate_timestamps(doc: &TrustStoreDocument) -> Result<()> {
 fn validate_utc_timestamp(ts: &str, field: &str) -> Result<()> {
     if !ts.ends_with('Z') {
         return Err(Error::build_verification_error(
-            "E_TRUST_TIMESTAMP_NOT_UTC".to_string(),
+            TRUST_TIMESTAMP_NOT_UTC_RULE.to_string(),
             format!("{} must end with 'Z' (UTC): '{}'", field, ts),
         ));
     }
     OffsetDateTime::parse(ts, &Rfc3339).map_err(|e| {
         Error::build_verification_error(
-            "E_TRUST_TIMESTAMP_INVALID".to_string(),
+            TRUST_TIMESTAMP_INVALID_RULE.to_string(),
             format!(
                 "{} must be a valid RFC 3339 UTC timestamp: '{}' ({})",
                 field, ts, e

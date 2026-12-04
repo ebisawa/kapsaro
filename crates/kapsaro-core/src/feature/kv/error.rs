@@ -4,7 +4,7 @@
 //! Missing KV entry errors and the code that identifies them.
 //! Marks the errors this module builds so unrelated operation failures pass through unchanged.
 
-use crate::error::KV_KEY_NOT_FOUND_RECOVERY;
+use crate::error::codes::KV_KEY_NOT_FOUND_RECOVERY;
 use crate::Error;
 
 /// The one message shape a missing KV entry is reported with.

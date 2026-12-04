@@ -4,7 +4,7 @@
 //! The one public key a trust store signature names, held apart from the keystore.
 //! Lets trust store verification run without reaching into the keystore again.
 
-use crate::error::TRUST_STORE_RESET_REQUIRED_RECOVERY;
+use crate::error::codes::TRUST_STORE_RESET_REQUIRED_RECOVERY;
 use crate::io::keystore::paths::get_public_key_file_path_from_root;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::PublicKey;

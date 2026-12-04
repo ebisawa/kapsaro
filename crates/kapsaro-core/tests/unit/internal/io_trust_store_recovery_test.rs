@@ -5,7 +5,7 @@
 //! Covers which failures gain a reset offer and that none of them lose its cause.
 
 use super::attach_trust_store_recovery;
-use crate::error::{
+use crate::error::codes::{
     LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_PATH_UNSAFE_RECOVERY,
     TRUST_SIGNER_KEY_MISSING_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY,
 };

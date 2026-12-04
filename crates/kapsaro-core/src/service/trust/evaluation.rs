@@ -3,6 +3,9 @@
 
 //! Trust evaluation helpers built on immutable command snapshots.
 
+use crate::error::codes::{
+    RECIPIENT_SET_CHANGED_RULE, RECIPIENT_TRUST_MISSING_RULE, TRUST_REJECTED_RULE,
+};
 use crate::feature::context::crypto::LocalKeyIdentity;
 use crate::feature::context::expiry::is_key_expiry_warning;
 use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
@@ -72,7 +75,7 @@ fn unknown_recipient_candidate_error(
         .map(|candidate| format!("'{}' ({})", candidate.kid(), candidate.member_handle()))
         .collect::<Vec<_>>();
     crate::Error::build_verification_error(
-        "E_TRUST_REJECTED".to_string(),
+        TRUST_REJECTED_RULE.to_string(),
         format!(
             "Unknown recipient kid requires approval.\nRecipients: {}",
             recipients.join(", ")
@@ -84,7 +87,7 @@ fn unknown_signer_review_error(
     candidate: &crate::service::trust::TrustApprovalCandidate,
 ) -> crate::Error {
     crate::Error::build_verification_error(
-        "E_TRUST_REJECTED".to_string(),
+        TRUST_REJECTED_RULE.to_string(),
         format!(
             "Unknown signer kid '{}' (member: {}) requires review",
             candidate.kid(),
@@ -199,11 +202,11 @@ pub(crate) fn artifact_recipient_outcome_from_decision<T>(
 fn unreviewed_recipient_set_error(kind: TrustReviewKind) -> crate::Error {
     let (rule, message) = match kind {
         TrustReviewKind::ChangedRecipientSet => (
-            "E_RECIPIENT_SET_CHANGED",
+            RECIPIENT_SET_CHANGED_RULE,
             "This secret's member set changed since local review and requires approval.",
         ),
         _ => (
-            "E_RECIPIENT_TRUST_MISSING",
+            RECIPIENT_TRUST_MISSING_RULE,
             "This secret's member set has not been reviewed locally and requires approval.",
         ),
     };

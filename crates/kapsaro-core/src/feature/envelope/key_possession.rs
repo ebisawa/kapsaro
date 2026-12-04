@@ -7,6 +7,7 @@
 
 use crate::crypto::hmac::{compute_hmac_sha256_tag, verify_hmac_sha256_tag};
 use crate::crypto::types::keys::{MacKey, MasterKey, XChaChaKey};
+use crate::error::codes::KEY_POSSESSION_MAC_INVALID_RULE;
 use crate::feature::envelope::key_schedule::{FileKeySchedule, KvKeySchedule};
 use crate::format::signature::{
     build_file_artifact_body_bytes, build_key_possession_mac_message, build_kv_artifact_body_bytes,
@@ -188,7 +189,7 @@ fn verify_key_possession_proof(
             format_kid_half_display_lossy(signer_kid)
         );
         Err(Error::build_verification_error(
-            "E_KEY_POSSESSION_MAC_INVALID",
+            KEY_POSSESSION_MAC_INVALID_RULE,
             "Key-possession proof verification failed",
         ))
     }

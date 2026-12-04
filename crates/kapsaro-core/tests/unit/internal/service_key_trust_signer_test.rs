@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::api::key::KeyContext;
-use crate::error::TRUST_SIGNER_KEY_IN_USE_RECOVERY;
+use crate::error::codes::TRUST_SIGNER_KEY_IN_USE_RECOVERY;
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::io::trust::store::fail_next_trust_store_save;
 use crate::model::identity::{Kid, MemberHandle};

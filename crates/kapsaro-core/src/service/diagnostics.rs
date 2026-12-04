@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::{GLOBAL_WORKSPACE_PERMISSIONS_RULE, LOCAL_STATE_PERMISSIONS_RULE};
+use crate::error::codes::{GLOBAL_WORKSPACE_PERMISSIONS_RULE, LOCAL_STATE_PERMISSIONS_RULE};
 use crate::support::warning::{
     self, LocalStateWarning, LocalStateWarningCode, MAX_LOCAL_STATE_WARNINGS,
 };

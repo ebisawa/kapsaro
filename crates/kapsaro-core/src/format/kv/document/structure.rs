@@ -4,6 +4,10 @@
 //! Validates the line structure and tokens of a parsed kv-enc v1 file.
 //! Enforces line order (HEADER, HEAD, WRAP, entries, SIG), unique keys, and well-formed tokens.
 
+use crate::error::codes::{
+    DUPLICATE_KEY_RULE, SCHEMA_INVALID_RULE, SIG_LINE_MISSING_RULE, WRAP_LINE_MISSING_RULE,
+    WRAP_LINE_POSITION_RULE,
+};
 use crate::format::kv::dotenv::is_valid_key_name;
 use crate::format::schema::document::{
     parse_kv_entry_token_with_source,
@@ -128,7 +132,7 @@ fn validate_required_line_count(
     }
     if count > 1 {
         return Err(Error::build_verification_error(
-            "E_SCHEMA_INVALID".to_string(),
+            SCHEMA_INVALID_RULE.to_string(),
             format!(
                 "kv-enc v1: {} line appears {} times (must be exactly once)",
                 required.label, count
@@ -149,7 +153,7 @@ fn validate_no_data_after_sig(lines: &[KvEncLine]) -> Result<()> {
             | KvEncLine::Header { .. } => {
                 if found_sig {
                     return Err(Error::build_verification_error(
-                        "E_SCHEMA_INVALID".to_string(),
+                        SCHEMA_INVALID_RULE.to_string(),
                         "kv-enc v1: data lines (HEAD/WRAP/KV) must not appear after :SIG line"
                             .to_string(),
                     ));
@@ -167,7 +171,7 @@ fn validate_kv_keys(lines: &[KvEncLine]) -> Result<()> {
         if let KvEncLine::KV { key, .. } = line {
             if !is_valid_key_name(key) {
                 return Err(Error::build_verification_error(
-                    "E_SCHEMA_INVALID".to_string(),
+                    SCHEMA_INVALID_RULE.to_string(),
                     format!(
                         "kv-enc v1: invalid KEY format '{}' (must match ^[A-Za-z_][A-Za-z0-9_]*$)",
                         key
@@ -176,7 +180,7 @@ fn validate_kv_keys(lines: &[KvEncLine]) -> Result<()> {
             }
             if !seen_keys.insert(key.clone()) {
                 return Err(Error::build_verification_error(
-                    "E_DUPLICATE_KEY".to_string(),
+                    DUPLICATE_KEY_RULE.to_string(),
                     format!(
                         "kv-enc v1: duplicate KEY '{}' (each KEY must appear only once)",
                         key
@@ -202,22 +206,22 @@ fn leading_required_lines() -> [RequiredLine; 3] {
         RequiredLine {
             matcher: |line| matches!(line, KvEncLine::Header { .. }),
             label: ":KAPSARO_KV",
-            missing_rule: "E_SCHEMA_INVALID",
-            position_rule: "E_SCHEMA_INVALID",
+            missing_rule: SCHEMA_INVALID_RULE,
+            position_rule: SCHEMA_INVALID_RULE,
             position_message: "kv-enc v1: :KAPSARO_KV 1 must be the first line",
         },
         RequiredLine {
             matcher: |line| matches!(line, KvEncLine::Head { .. }),
             label: ":HEAD",
-            missing_rule: "E_SCHEMA_INVALID",
-            position_rule: "E_SCHEMA_INVALID",
+            missing_rule: SCHEMA_INVALID_RULE,
+            position_rule: SCHEMA_INVALID_RULE,
             position_message: "kv-enc v1: :HEAD must be the second line (after :KAPSARO_KV 1)",
         },
         RequiredLine {
             matcher: |line| matches!(line, KvEncLine::Wrap { .. }),
             label: ":WRAP",
-            missing_rule: "E_WRAP_LINE_MISSING",
-            position_rule: "E_WRAP_LINE_POSITION",
+            missing_rule: WRAP_LINE_MISSING_RULE,
+            position_rule: WRAP_LINE_POSITION_RULE,
             position_message: "kv-enc v1: :WRAP must be the third line (after :HEAD)",
         },
     ]
@@ -227,8 +231,8 @@ fn required_sig_line() -> RequiredLine {
     RequiredLine {
         matcher: |line| matches!(line, KvEncLine::Sig { .. }),
         label: ":SIG",
-        missing_rule: "E_SIG_LINE_MISSING",
-        position_rule: "E_SCHEMA_INVALID",
+        missing_rule: SIG_LINE_MISSING_RULE,
+        position_rule: SCHEMA_INVALID_RULE,
         position_message: "kv-enc v1: :SIG must be the last logical line (after all KV entries)",
     }
 }

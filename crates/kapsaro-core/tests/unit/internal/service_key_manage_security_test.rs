@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::{activate_key_command, remove_key_command, set_post_member_resolution_hook};
 use crate::api::key::KeyContext;
-use crate::error::TRUST_STORE_RESET_REQUIRED_RECOVERY;
+use crate::error::codes::TRUST_STORE_RESET_REQUIRED_RECOVERY;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::model::identity::{Kid, MemberHandle};

@@ -505,7 +505,7 @@ pub mod helpers {
     /// conditions the real read paths report, and they name them the way those
     /// paths do: the category the failure came in as, plus the route out of it.
     pub mod recovery {
-        use crate::error::{
+        use crate::error::codes::{
             LOCAL_KEYSTORE_MISSING_RECOVERY, TRUST_SIGNER_KEY_MISSING_RECOVERY,
             TRUST_STORE_RESET_REQUIRED_RECOVERY,
         };

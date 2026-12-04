@@ -3,7 +3,7 @@
 
 //! Local key operations shared by API callers.
 
-use crate::error::MEMBER_HANDLE_REQUIRED_RECOVERY;
+use crate::error::codes::MEMBER_HANDLE_REQUIRED_RECOVERY;
 use crate::Error;
 
 mod core;

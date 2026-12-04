@@ -8,6 +8,7 @@
 
 use time::OffsetDateTime;
 
+use crate::error::codes::KEY_EXPIRED_RULE;
 use crate::feature::context::crypto::LocalKeyIdentity;
 use crate::model::public_key::{VerifiedPublicKeyAttested, VerifiedRecipientKey};
 use crate::support::display::sanitize_display_field;
@@ -187,7 +188,7 @@ fn enforce_selected_status_usage(
             format_expired_key_warning(key_label, &sanitize_display_field(&expires_at))
         ))),
         KeyExpiryStatus::Expired { expires_at } => Err(Error::build_verification_error(
-            "E_KEY_EXPIRED".to_string(),
+            KEY_EXPIRED_RULE.to_string(),
             format!(
                 "{} has expired.\n\
                  Expires at: {}\n\

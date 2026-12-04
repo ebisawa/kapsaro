@@ -4,7 +4,7 @@
 //! File-enc signature verification.
 
 use super::{append_operational_signer_expiry_warning, SignatureVerificationReport};
-use crate::error::SCHEMA_INVALID_RULE;
+use crate::error::codes::SCHEMA_INVALID_RULE;
 use crate::feature::envelope::signature::verify_file_signature;
 use crate::format::content::FileEncContent;
 use crate::format::wrap::validate_wrap_items;

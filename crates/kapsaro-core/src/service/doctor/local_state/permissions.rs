@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::error::{LOCAL_STATE_ANCESTOR_OWNER_RULE, LOCAL_STATE_PERMISSIONS_RULE};
+use crate::error::codes::{LOCAL_STATE_ANCESTOR_OWNER_RULE, LOCAL_STATE_PERMISSIONS_RULE};
 use crate::service::doctor::types::{
     DoctorCategory, DoctorCheck, DoctorStatus, DoctorSubject, LocalStateHome,
 };

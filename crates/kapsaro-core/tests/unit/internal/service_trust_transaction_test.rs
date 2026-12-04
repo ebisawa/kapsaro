@@ -8,7 +8,7 @@ use super::{
     commit_trust_store_mutation, evaluate_locked_failure, stale_attempt_leaves_room_to_reobserve,
     ObservedTrustStore, TrustStoreCommitGate, TrustStoreContentSnapshot, MERGED_OBSERVATION_LIMIT,
 };
-use crate::error::{LOCAL_STATE_PATH_UNSAFE_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
+use crate::error::codes::{LOCAL_STATE_PATH_UNSAFE_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
 use crate::feature::context::crypto::{build_signing_context, VerifiedSigningContext};
 use crate::feature::trust::store_mutation::TrustStoreMutation;
 use crate::io::keystore::access::KeystoreAccess;

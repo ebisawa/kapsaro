@@ -3,6 +3,7 @@
 
 //! Known keys CRUD operations and integrity checks.
 
+use crate::error::codes::TRUST_KID_INTEGRITY_ANOMALY_RULE;
 use crate::feature::trust::judgment::{IntoKid, IntoMemberHandle};
 use crate::feature::trust::purge::purge_records;
 use crate::model::identity::{Kid, MemberHandle};
@@ -131,7 +132,7 @@ pub(crate) fn build_kid_integrity_anomaly_error(
     candidate_member_handle: &str,
 ) -> Error {
     Error::build_verification_error(
-        "E_TRUST_KID_INTEGRITY_ANOMALY".to_string(),
+        TRUST_KID_INTEGRITY_ANOMALY_RULE.to_string(),
         format!(
             "Known key kid has conflicting subject handle.\n\
              Kid: {}\n\

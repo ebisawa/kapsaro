@@ -4,8 +4,9 @@
 //! Self-trust identification.
 //! Recognises the operator's own keys so they are never queued for review.
 
-use subtle::{Choice, ConstantTimeEq};
+use subtle::Choice;
 
+use crate::crypto::sign::SigPublicKey;
 use crate::feature::context::crypto::{LocalKeyIdentity, PublicKeyMatch};
 use crate::io::keystore::access::KeystoreAccess;
 use crate::model::identity::{Kid, MemberHandle};
@@ -16,7 +17,7 @@ use super::identity::{IntoMemberHandle, TrustIdentity};
 #[derive(Debug, Clone, Default)]
 pub struct SelfTrustSet {
     member_handle: Option<MemberHandle>,
-    sig_xs: Vec<[u8; 32]>,
+    sig_public_keys: Vec<SigPublicKey>,
     keystore: Option<KeystoreAccess>,
 }
 
@@ -27,67 +28,67 @@ impl SelfTrustSet {
     /// because its inputs come off the wire; the panicking form keeps the
     /// tests that spell a literal handle readable.
     #[cfg(test)]
-    pub fn new<M, I>(member_handle: M, sig_xs: I) -> Self
+    pub fn new<M, I>(member_handle: M, sig_public_keys: I) -> Self
     where
         M: IntoMemberHandle,
-        I: IntoIterator<Item = [u8; 32]>,
+        I: IntoIterator<Item = SigPublicKey>,
     {
-        Self::try_new(member_handle, sig_xs).expect("self trust inputs must be valid")
+        Self::try_new(member_handle, sig_public_keys).expect("self trust inputs must be valid")
     }
 
-    pub fn try_new<M, I>(member_handle: M, sig_xs: I) -> Result<Self>
+    pub fn try_new<M, I>(member_handle: M, sig_public_keys: I) -> Result<Self>
     where
         M: IntoMemberHandle,
-        I: IntoIterator<Item = [u8; 32]>,
+        I: IntoIterator<Item = SigPublicKey>,
     {
         let mut set = Self {
             member_handle: Some(member_handle.into_member_handle()?),
-            sig_xs: Vec::new(),
+            sig_public_keys: Vec::new(),
             keystore: None,
         };
-        set.extend_sig_xs(sig_xs);
+        set.extend_sig_public_keys(sig_public_keys);
         Ok(set)
     }
 
     pub(crate) fn try_new_with_keystore<M, I>(
         member_handle: M,
-        sig_xs: I,
+        sig_public_keys: I,
         keystore: KeystoreAccess,
     ) -> Result<Self>
     where
         M: IntoMemberHandle,
-        I: IntoIterator<Item = [u8; 32]>,
+        I: IntoIterator<Item = SigPublicKey>,
     {
-        let mut set = Self::try_new(member_handle, sig_xs)?;
+        let mut set = Self::try_new(member_handle, sig_public_keys)?;
         set.keystore = Some(keystore);
         Ok(set)
     }
 
-    pub fn insert_sig_x(&mut self, sig_x: [u8; 32]) {
-        if !self.contains_sig_x(&sig_x) {
-            self.sig_xs.push(sig_x);
+    pub fn insert_sig_public_key(&mut self, sig_public_key: SigPublicKey) {
+        if !self.contains_sig_public_key(&sig_public_key) {
+            self.sig_public_keys.push(sig_public_key);
         }
     }
 
-    /// Report whether one of the held keys is this Ed25519 public key.
+    /// Report whether one of the held keys is this signing public key.
     ///
     /// Every candidate is folded in before the answer is read, so neither the
     /// match itself nor the position it was found at is timed.
-    fn contains_sig_x(&self, sig_x: &[u8; 32]) -> bool {
-        self.sig_xs
+    fn contains_sig_public_key(&self, sig_public_key: &SigPublicKey) -> bool {
+        self.sig_public_keys
             .iter()
             .fold(Choice::from(0u8), |found, known| {
-                found | known.as_slice().ct_eq(sig_x.as_slice())
+                found | Choice::from(u8::from(known.ct_matches(sig_public_key)))
             })
             .into()
     }
 
-    pub fn extend_sig_xs<I>(&mut self, sig_xs: I)
+    pub fn extend_sig_public_keys<I>(&mut self, sig_public_keys: I)
     where
-        I: IntoIterator<Item = [u8; 32]>,
+        I: IntoIterator<Item = SigPublicKey>,
     {
-        for sig_x in sig_xs {
-            self.insert_sig_x(sig_x);
+        for sig_public_key in sig_public_keys {
+            self.insert_sig_public_key(sig_public_key);
         }
     }
 
@@ -98,7 +99,7 @@ impl SelfTrustSet {
         if identity.member_handle_value() != member_handle {
             return Ok(false);
         }
-        if self.contains_sig_x(identity.sig_x()) {
+        if self.contains_sig_public_key(identity.sig_public_key()) {
             return Ok(true);
         }
 
@@ -126,7 +127,11 @@ impl SelfTrustSet {
         // The stored key is read out of the directory the handle and kid name,
         // so a document disagreeing with either is local state that contradicts
         // itself, not a key belonging to someone else.
-        let expected = LocalKeyIdentity::new(member_handle.clone(), kid, *identity.sig_x());
+        let expected = LocalKeyIdentity::new(
+            member_handle.clone(),
+            kid,
+            identity.sig_public_key().clone(),
+        );
         match expected.check_public_key(&public_key)? {
             PublicKeyMatch::Matches => Ok(true),
             PublicKeyMatch::SignaturePublicKeyMismatch => Ok(false),

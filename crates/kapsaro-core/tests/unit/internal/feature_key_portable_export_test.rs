@@ -13,8 +13,9 @@ use crate::model::private_key::{PrivateKey, PrivateKeyPlaintext};
 use crate::support::secret::SecretString;
 
 fn build_test_plaintext() -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
-    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
+    let keypairs =
+        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk).unwrap()
 }
 
 fn secret(value: &str) -> SecretString {

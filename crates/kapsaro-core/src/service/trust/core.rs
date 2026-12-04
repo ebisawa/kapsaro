@@ -1489,14 +1489,14 @@ fn build_missing_signer_public_key_error() -> Error {
 }
 
 fn build_self_trust(key_ctx: &KeyContext) -> Result<SelfTrustSet> {
-    let sig_x = [key_ctx.inner().self_signature_public_key_x()];
+    let sig_public_keys = [key_ctx.inner().signing_public_key().clone()];
     match key_ctx.inner().local_keystore_access() {
         Some(access) => SelfTrustSet::try_new_with_keystore(
             key_ctx.member_handle().clone(),
-            sig_x,
+            sig_public_keys,
             access.clone(),
         ),
-        None => SelfTrustSet::try_new(key_ctx.member_handle().clone(), sig_x),
+        None => SelfTrustSet::try_new(key_ctx.member_handle().clone(), sig_public_keys),
     }
 }
 
@@ -1937,7 +1937,7 @@ impl KnownKeyReviewCandidate {
     ) -> Self {
         use crate::model::public_key::{
             Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkKemPublicKey,
-            JwkOkpPublicKey, PublicKeyProtected,
+            JwkOkpPublicKey, JwkSigPublicKey, PublicKeyProtected,
         };
         use crate::model::wire::jwk::{CURVE_ED25519, CURVE_X25519, KEY_TYPE_OKP};
         let subject_handle = MemberHandle::new(subject_handle).expect("valid test member handle");
@@ -1954,7 +1954,7 @@ impl KnownKeyReviewCandidate {
                 kid: kid.to_string(),
                 keys: IdentityKeys {
                     kem: JwkKemPublicKey::Okp(test_jwk(CURVE_X25519)),
-                    sig: test_jwk(CURVE_ED25519),
+                    sig: JwkSigPublicKey::Okp(test_jwk(CURVE_ED25519)),
                 },
                 binding_claims: github_account_id.map(|id| BindingClaims {
                     github_account: Some(GithubAccount {

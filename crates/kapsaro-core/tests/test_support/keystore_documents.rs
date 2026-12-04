@@ -70,11 +70,11 @@ pub(crate) fn build_test_public_key_document(
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: B64URL_32.to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: B64URL_32.to_string(),
-                },
+                }),
             },
             attestation: Attestation {
                 method: crate::io::ssh::protocol::constants::ATTESTATION_METHOD_SSH_SIGN

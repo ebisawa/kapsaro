@@ -4,6 +4,7 @@
 use crate::crypto::kem::{
     derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519PublicKey, X25519SecretKey,
 };
+use crate::crypto::sign::SigningKey;
 use crate::feature::context::crypto::decode_kem_secret_key;
 use crate::feature::decrypt::file::decrypt_file_payload;
 use crate::feature::envelope::binding::build_file_wrap_info;
@@ -18,8 +19,8 @@ use crate::model::public_key::{
     Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected, VerifiedRecipientKey,
 };
 use crate::model::verification::{SignatureVerificationProof, VerifyingKeySource};
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use crate::test_utils::keygen_helpers::{build_verified_private_key, build_verified_recipient_key};
-use ed25519_dalek::SigningKey;
 
 pub(super) fn b64url(data: &[u8]) -> String {
     encode_base64url_nopad(data)
@@ -91,7 +92,7 @@ pub(super) fn generate_x25519_keypair(seed: [u8; 32]) -> (X25519SecretKey, X2551
 }
 
 pub(super) fn generate_ed25519_keypair(seed: [u8; 32]) -> SigningKey {
-    SigningKey::from_bytes(&seed)
+    build_ed25519_signing_key(seed)
 }
 
 pub(super) fn recipients_and_members(
@@ -120,11 +121,11 @@ pub(super) fn build_test_public_key(member_handle: &str, kid: &str, kem_pub: &st
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: kem_pub.to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: "dummy_sig_pub".to_string(),
-                },
+                }),
             },
             attestation: Attestation {
                 method: crate::io::ssh::protocol::constants::ATTESTATION_METHOD_SSH_SIGN
@@ -155,12 +156,12 @@ pub(super) fn build_test_private_key(
                 x: pk_b64,
                 d: sk_b64,
             }),
-            sig: JwkOkpPrivateKey {
+            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "dummy_sig_pub".to_string(),
                 d: "dummy_sig_priv".to_string(),
-            },
+            }),
         },
     }
 }

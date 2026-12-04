@@ -8,8 +8,8 @@ use kapsaro_core::test_support::domain::wire::jwk::{CURVE_ED25519, CURVE_X25519,
 use kapsaro_core::test_support::domain::{
     private_key::{PrivateKey, PrivateKeyPlaintext},
     public_key::{
-        build_unverified_recipient_key, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, PublicKey,
-        VerifiedRecipientKey,
+        build_unverified_recipient_key, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey,
+        JwkSigPublicKey, PublicKey, VerifiedRecipientKey,
     },
     signature::KeyPossessionProof,
     ssh::SshDeterminismStatus,
@@ -27,6 +27,9 @@ use kapsaro_core::test_support::operations::key::public_key_document::{
 };
 use kapsaro_core::test_support::operations::key::ssh_binding::SshBindingContext;
 use kapsaro_core::test_support::primitives::kem::KemKeyKind;
+use kapsaro_core::test_support::primitives::sign::{
+    derive_signing_key, SigKeyKind, SigningKey, SigningKeySeed,
+};
 use kapsaro_core::test_support::storage::ssh::backend::ssh_keygen::SshKeygenBackend;
 use kapsaro_core::test_support::storage::ssh::backend::SignatureBackend;
 use kapsaro_core::test_support::storage::ssh::external::keygen::DefaultSshKeygen;
@@ -36,6 +39,7 @@ use kapsaro_core::test_support::wire::public_key::AttestationBodyInput;
 use kapsaro_core::Result;
 use std::path::Path;
 use time::OffsetDateTime;
+use zeroize::Zeroizing;
 
 // ============================================================================
 // SSH context helpers
@@ -69,21 +73,27 @@ pub fn keygen_test(
     ssh_key_path: &Path,
     ssh_pubkey: &str,
 ) -> Result<(PrivateKeyPlaintext, PublicKey)> {
-    keygen_test_with_kem(KemKeyKind::X25519, member_handle, ssh_key_path, ssh_pubkey)
+    keygen_test_with_kinds(
+        KemKeyKind::X25519,
+        SigKeyKind::Ed25519,
+        member_handle,
+        ssh_key_path,
+        ssh_pubkey,
+    )
 }
 
-/// Generate a test key pair whose KEM key is of the given kind.
-pub fn keygen_test_with_kem(
+/// Generate a test key pair whose KEM and signing keys are of the given kinds.
+pub fn keygen_test_with_kinds(
     kem_kind: KemKeyKind,
+    sig_kind: SigKeyKind,
     member_handle: &str,
     ssh_key_path: &Path,
     ssh_pubkey: &str,
 ) -> Result<(PrivateKeyPlaintext, PublicKey)> {
-    let material = generate_keypairs(kem_kind)?;
+    let material = generate_keypairs(kem_kind, sig_kind)?;
     let private_key =
-        build_private_key_plaintext(&material.kem_sk, &material.sig_sk, &material.sig_pk)?;
+        build_private_key_plaintext(&material.kem_sk, &material.sig_seed, &material.sig_pk)?;
     let keys = build_identity_keys(&material.kem_pk, &material.sig_pk)?;
-    let signing_key = material.sig_sk.clone();
 
     let now = OffsetDateTime::now_utc();
     let created_at = kapsaro_core::test_support::helpers::time::format_timestamp_rfc3339(now)?;
@@ -110,10 +120,18 @@ pub fn keygen_test_with_kem(
         attestation,
         created_at: &created_at,
         expires_at: &expires_at,
-        sig_sk: &signing_key,
+        sig_sk: &material.sig_sk,
     })?;
 
     Ok((private_key, public_key))
+}
+
+/// Build the Ed25519 signing key a fixed seed derives to.
+pub fn build_ed25519_signing_key(seed: [u8; 32]) -> SigningKey {
+    derive_signing_key(&SigningKeySeed::from_ed25519_zeroizing(Zeroizing::new(
+        seed,
+    )))
+    .expect("an Ed25519 seed always derives")
 }
 
 /// Create a test PrivateKey with real SSH key encryption.
@@ -149,6 +167,44 @@ pub fn build_test_private_key(
         created_at,
         expires_at,
     })
+}
+
+/// Generate a key of the given kinds, store it as the member's active key under
+/// `<home>/keys` and return its key id.
+///
+/// The SSH key pair of the test home is used for the attestation and for the
+/// private key protection.
+pub fn install_active_key_of_kinds(
+    home: &Path,
+    member_handle: &str,
+    kem_kind: KemKeyKind,
+    sig_kind: SigKeyKind,
+) -> String {
+    use kapsaro_core::test_support::storage::keystore::active::set_active_kid;
+    use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
+
+    let keystore_root = home.join("keys");
+    let ssh_priv = home.join(".ssh").join("test_ed25519");
+    let ssh_pub = std::fs::read_to_string(home.join(".ssh").join("test_ed25519.pub"))
+        .expect("test ssh public key")
+        .trim()
+        .to_string();
+    let (plaintext, public_key) =
+        keygen_test_with_kinds(kem_kind, sig_kind, member_handle, &ssh_priv, &ssh_pub)
+            .expect("generate test key");
+    let kid = public_key.protected.kid.clone();
+    let private_key = build_test_private_key(&plaintext, member_handle, &kid, &ssh_priv, &ssh_pub)
+        .expect("protect test private key");
+    save_key_pair_atomic(
+        &keystore_root,
+        member_handle,
+        &kid,
+        &private_key,
+        &public_key,
+    )
+    .expect("save test key pair");
+    set_active_kid(member_handle, &kid, &keystore_root).expect("activate test key");
+    kid
 }
 
 /// Create a Decrypted wrapper for PrivateKeyPlaintext (for testing only)
@@ -210,11 +266,11 @@ pub fn build_dummy_public_key(kid: &str) -> PublicKey {
                     crv: CURVE_X25519.to_string(),
                     x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: KEY_TYPE_OKP.to_string(),
                     crv: CURVE_ED25519.to_string(),
                     x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-                },
+                }),
             },
             binding_claims: None,
             attestation: Attestation {

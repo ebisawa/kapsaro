@@ -80,6 +80,7 @@ fn generate_github_bound_member(home: &Path) -> PublicKey {
             login: "stored-login".to_string(),
         }),
         kem_kind: KemKeyKind::XWing,
+        sig_kind: crate::crypto::sign::SigKeyKind::Ed25519,
         ssh_binding: build_verified_ssh_binding(home),
     })
     .unwrap()

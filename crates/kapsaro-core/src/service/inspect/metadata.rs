@@ -155,12 +155,19 @@ pub struct SignerPublicKeyProtectedMetadata {
 #[derive(Debug, Clone)]
 pub struct IdentityKeysMetadata {
     pub kem: KemPublicKeyMetadata,
-    pub sig: JwkPublicKeyMetadata,
+    pub sig: SigPublicKeyMetadata,
 }
 
 /// KEM public key metadata in either supported JWK form.
 #[derive(Debug, Clone)]
 pub enum KemPublicKeyMetadata {
+    Okp(JwkPublicKeyMetadata),
+    Akp(AkpPublicKeyMetadata),
+}
+
+/// Signing public key metadata in either supported JWK form.
+#[derive(Debug, Clone)]
+pub enum SigPublicKeyMetadata {
     Okp(JwkPublicKeyMetadata),
     Akp(AkpPublicKeyMetadata),
 }
@@ -254,7 +261,7 @@ impl From<&crate::model::public_key::IdentityKeys> for IdentityKeysMetadata {
     fn from(keys: &crate::model::public_key::IdentityKeys) -> Self {
         Self {
             kem: KemPublicKeyMetadata::from(&keys.kem),
-            sig: JwkPublicKeyMetadata::from(&keys.sig),
+            sig: SigPublicKeyMetadata::from(&keys.sig),
         }
     }
 }
@@ -266,11 +273,20 @@ impl From<&crate::model::public_key::JwkKemPublicKey> for KemPublicKeyMetadata {
                 Self::Okp(JwkPublicKeyMetadata::from(okp))
             }
             crate::model::public_key::JwkKemPublicKey::Akp(akp) => {
-                Self::Akp(AkpPublicKeyMetadata {
-                    kty: akp.kty.clone(),
-                    alg: akp.alg.clone(),
-                    public_key: akp.pub_.clone(),
-                })
+                Self::Akp(AkpPublicKeyMetadata::from(akp))
+            }
+        }
+    }
+}
+
+impl From<&crate::model::public_key::JwkSigPublicKey> for SigPublicKeyMetadata {
+    fn from(key: &crate::model::public_key::JwkSigPublicKey) -> Self {
+        match key {
+            crate::model::public_key::JwkSigPublicKey::Okp(okp) => {
+                Self::Okp(JwkPublicKeyMetadata::from(okp))
+            }
+            crate::model::public_key::JwkSigPublicKey::Akp(akp) => {
+                Self::Akp(AkpPublicKeyMetadata::from(akp))
             }
         }
     }
@@ -282,6 +298,16 @@ impl From<&crate::model::public_key::JwkOkpPublicKey> for JwkPublicKeyMetadata {
             kty: key.kty.clone(),
             crv: key.crv.clone(),
             x: key.x.clone(),
+        }
+    }
+}
+
+impl From<&crate::model::public_key::JwkAkpPublicKey> for AkpPublicKeyMetadata {
+    fn from(key: &crate::model::public_key::JwkAkpPublicKey) -> Self {
+        Self {
+            kty: key.kty.clone(),
+            alg: key.alg.clone(),
+            public_key: key.pub_.clone(),
         }
     }
 }

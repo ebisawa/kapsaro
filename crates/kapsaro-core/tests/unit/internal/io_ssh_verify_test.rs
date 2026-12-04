@@ -29,11 +29,11 @@ fn test_identity_keys() -> IdentityKeys {
             crv: "X25519".to_string(),
             x: encode_base64url_nopad(&[1u8; 32]),
         }),
-        sig: JwkOkpPublicKey {
+        sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: "Ed25519".to_string(),
             x: encode_base64url_nopad(&[2u8; 32]),
-        },
+        }),
     }
 }
 
@@ -116,7 +116,11 @@ fn test_verify_attestation_rejects_tampered_identity_keys() {
     let ssh_pubkey = ssh_public_key_text(&signing_key);
     let sig = sign_attestation(&input, &signing_key);
     let mut tampered = identity_keys.clone();
-    tampered.sig.x = encode_base64url_nopad(&[3u8; 32]);
+    tampered.sig = crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+        kty: "OKP".to_string(),
+        crv: "Ed25519".to_string(),
+        x: encode_base64url_nopad(&[3u8; 32]),
+    });
     let tampered_input = test_attestation_input(&tampered);
 
     let error = verify_attestation(

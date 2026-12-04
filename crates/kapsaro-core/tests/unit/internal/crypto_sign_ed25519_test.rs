@@ -8,12 +8,13 @@ use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
 use crate::model::trust_store::TrustStoreSignature;
 use crate::model::wire::algorithm::SIGNATURE_ED25519;
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
 #[test]
 fn test_sign_trust_store_bytes_returns_valid_structure() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -28,8 +29,8 @@ fn test_sign_trust_store_bytes_returns_valid_structure() {
 #[test]
 fn test_verify_trust_store_bytes_accepts_valid_signature() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -41,8 +42,8 @@ fn test_verify_trust_store_bytes_accepts_valid_signature() {
 #[test]
 fn test_verify_trust_store_bytes_rejects_wrong_algorithm() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -63,8 +64,8 @@ fn test_verify_trust_store_bytes_rejects_wrong_algorithm() {
 #[test]
 fn test_verify_trust_store_bytes_rejects_tampered_bytes() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let original = b"test canonical bytes";
     let tampered = b"tampered canonical bytes";
@@ -82,7 +83,7 @@ fn test_verify_trust_store_bytes_rejects_tampered_bytes() {
 #[test]
 fn test_sign_trust_store_bytes_deterministic() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
 
     let canonical_bytes = b"deterministic test bytes";
 
@@ -98,8 +99,8 @@ fn test_sign_trust_store_bytes_deterministic() {
 #[test]
 fn test_verify_trust_store_bytes_invalid_base64_error_message_sanitized() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let bad_sig = TrustStoreSignature {
         alg: SIGNATURE_ED25519.to_string(),
@@ -112,15 +113,15 @@ fn test_verify_trust_store_bytes_invalid_base64_error_message_sanitized() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().to_string(),
-        "Cryptographic error: Invalid signature Base64"
+        "Parse error: signature contains invalid characters (only A-Za-z0-9_- allowed in base64url)"
     );
 }
 
 #[test]
 fn test_kv_lf_normalization_matters() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let lf_version = b":KAPSARO_KV 1\nKEY {...}\n";
     let crlf_version = b":KAPSARO_KV 1\r\nKEY {...}\r\n";

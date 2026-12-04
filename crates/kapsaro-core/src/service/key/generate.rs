@@ -5,7 +5,7 @@
 //! Generates a key pair, stores it in the keystore and activates it.
 
 pub use crate::feature::key::generate::KemKeyKind;
-use crate::feature::key::generate::{generate_key, KeyGenerationOptions};
+use crate::feature::key::generate::{generate_key, KeyGenerationOptions, SigKeyKind};
 use crate::feature::key::types::KeyGenerationResult as GeneratedKey;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::helpers::find_member_by_kid;
@@ -144,6 +144,8 @@ pub(crate) fn generate_and_save_key_with_access(
         expires_at: options.expires_at,
         github_account: options.github_account,
         kem_kind: options.kem_kind,
+        // Every key is Ed25519-signed until the signature scheme becomes a request choice.
+        sig_kind: SigKeyKind::Ed25519,
         ssh_binding: options.ssh_ctx.into_ssh_binding(),
     })?;
     ensure_kid_not_in_keystore(&access, &generated.kid)?;

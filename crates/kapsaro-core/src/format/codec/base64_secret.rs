@@ -21,6 +21,12 @@ pub fn encode_base64url_nopad_secret_32(data: &SecretArray<32>) -> SecretString 
     encode_secret_array(data)
 }
 
+/// Encode borrowed secret bytes without making a second copy of them.
+pub fn encode_base64url_nopad_secret_slice(data: &[u8]) -> SecretString {
+    SecretString::try_from(encode_secret(data, URL_SAFE_ALPHABET))
+        .expect("base64 output must be valid UTF-8")
+}
+
 pub fn decode_base64url_nopad_secret_bytes(data: &str, field_name: &str) -> Result<SecretBytes> {
     if data.len() > MAX_BASE64_CIPHERTEXT_LENGTH {
         return Err(Error::build_parse_error(format!(
@@ -44,6 +50,10 @@ pub fn decode_base64url_nopad_secret_bytes(data: &str, field_name: &str) -> Resu
 }
 
 pub fn decode_base64url_nopad_secret_32(data: &str, field_name: &str) -> Result<SecretArray<32>> {
+    decode_secret_array(data, field_name)
+}
+
+pub fn decode_base64url_nopad_secret_64(data: &str, field_name: &str) -> Result<SecretArray<64>> {
     decode_secret_array(data, field_name)
 }
 

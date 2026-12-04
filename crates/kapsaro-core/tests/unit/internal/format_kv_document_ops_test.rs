@@ -3,6 +3,7 @@
 
 //! Unit tests for kv-enc v1 encryption/decryption operations.
 
+use crate::crypto::sign::SigningKey;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
@@ -16,10 +17,10 @@ use crate::format::token::TokenCodec;
 use crate::model::kv_enc::verified::VerifiedKvEncDocument;
 use crate::model::public_key::PublicKey;
 use crate::model::verification::{SignatureVerificationProof, VerifyingKeySource};
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use crate::test_utils::keygen_helpers::{build_test_private_key, build_verified_recipient_keys};
 use crate::test_utils::{generate_temp_ssh_keypair_in_dir, keygen_test, load_fixture_public_key};
 use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE};
-use ed25519_dalek::SigningKey;
 
 fn ensure_secret_home() -> tempfile::TempDir {
     let temp = tempfile::TempDir::new().unwrap();
@@ -29,7 +30,7 @@ fn ensure_secret_home() -> tempfile::TempDir {
 
 /// Generate Ed25519 signing key from seed for tests
 fn generate_ed25519_keypair(seed: [u8; 32]) -> SigningKey {
-    SigningKey::from_bytes(&seed)
+    build_ed25519_signing_key(seed)
 }
 
 /// The key material one member needs to reach a keystore-backed crypto context.
@@ -473,10 +474,9 @@ fn test_wrap_line_with_many_recipients() {
 
 fn signing_key_from_private(
     private_key: &crate::model::private_key::PrivateKeyPlaintext,
-) -> ed25519_dalek::SigningKey {
-    use crate::format::codec::base64_public::decode_base64url_nopad_array;
-    let sig_d = decode_base64url_nopad_array(&private_key.keys.sig.d, "sig.d").unwrap();
-    ed25519_dalek::SigningKey::from_bytes(&sig_d)
+) -> SigningKey {
+    let (seed, _) = crate::format::sig_key::decode_sig_private_key(&private_key.keys.sig).unwrap();
+    crate::crypto::sign::derive_signing_key(&seed).unwrap()
 }
 
 fn setup_crypto_ctx_for_test(

@@ -6,97 +6,79 @@
 //! Tests for private key material validation helpers.
 
 use crate::crypto::kem::{generate_keypair, KemKeyKind};
-use crate::feature::key::material::{
-    build_private_key_plaintext, generate_keypairs, parse_okp_key, verify_ed25519_consistency,
-    verify_kem_consistency, verify_private_key_material,
+use crate::crypto::sign::{
+    derive_signing_key, generate_signing_key_seed, SigKeyKind, SigPublicKey, SigningKeySeed,
 };
-use crate::format::codec::base64_public::encode_base64url_nopad;
-use crate::model::private_key::{JwkKemPrivateKey, PrivateKeyPlaintext};
-use crate::support::secret::SecretArray;
-use ed25519_dalek::SigningKey;
+use crate::feature::context::crypto::{LocalKeyIdentity, PublicKeyMatch};
+use crate::feature::key::material::{
+    build_private_key_plaintext, generate_keypairs, verify_kem_consistency,
+    verify_private_key_material, verify_sig_consistency,
+};
+use crate::format::sig_key::encode_sig_public_key;
+use crate::model::private_key::{JwkKemPrivateKey, JwkSigPrivateKey, PrivateKeyPlaintext};
+use crate::model::public_key::{JwkSigPublicKey, PublicKey};
+use crate::test_utils::keygen_helpers::keygen_test_with_kinds;
+use zeroize::Zeroizing;
 
-// ============================================================================
-// parse_okp_key tests
-// ============================================================================
+const SIG_KINDS: [SigKeyKind; 2] = [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519];
 
-#[test]
-fn test_validate_okp_key_wrong_kty() {
-    let d = encode_base64url_nopad(&[0u8; 32]);
-    let x = encode_base64url_nopad(&[1u8; 32]);
-    let result = parse_okp_key("RSA", "Ed25519", "Ed25519", &d, &x, "Sig");
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("Invalid Sig key type"), "got: {msg}");
+fn generate_sig_pair(kind: SigKeyKind) -> (SigningKeySeed, SigPublicKey) {
+    let seed = generate_signing_key_seed(kind).unwrap();
+    let public = derive_signing_key(&seed).unwrap().public_key().clone();
+    (seed, public)
 }
 
 #[test]
-fn test_validate_okp_key_wrong_crv() {
-    let d = encode_base64url_nopad(&[0u8; 32]);
-    let x = encode_base64url_nopad(&[1u8; 32]);
-    let result = parse_okp_key("OKP", "P-256", "Ed25519", &d, &x, "Sig");
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("Invalid Sig curve"), "got: {msg}");
+fn test_verify_sig_consistency_accepts_matching_pair_of_both_kinds() {
+    for kind in SIG_KINDS {
+        let (seed, public) = generate_sig_pair(kind);
+        let signing_key = verify_sig_consistency(&seed, &public).unwrap();
+        assert_eq!(signing_key.public_key(), &public);
+    }
 }
 
 #[test]
-fn test_validate_okp_key_wrong_d_length() {
-    let d = encode_base64url_nopad(&[0u8; 16]); // 16 bytes instead of 32
-    let x = encode_base64url_nopad(&[1u8; 32]);
-    let result = parse_okp_key("OKP", "Ed25519", "Ed25519", &d, &x, "Sig");
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("Invalid Sig private key length"), "got: {msg}");
+fn test_verify_sig_consistency_rejects_mismatched_pair_of_both_kinds() {
+    for kind in SIG_KINDS {
+        let (seed, _) = generate_sig_pair(kind);
+        let (_, other_public) = generate_sig_pair(kind);
+        let msg = verify_sig_consistency(&seed, &other_public)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("key pair inconsistency"), "got: {msg}");
+        assert!(msg.contains(kind.wire_name()), "got: {msg}");
+    }
 }
 
 #[test]
-fn test_validate_okp_key_wrong_x_length() {
-    let d = encode_base64url_nopad(&[0u8; 32]);
-    let x = encode_base64url_nopad(&[1u8; 16]); // 16 bytes instead of 32
-    let result = parse_okp_key("OKP", "Ed25519", "Ed25519", &d, &x, "Sig");
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("Invalid Sig public key length"), "got: {msg}");
+fn test_verify_sig_consistency_rejects_public_key_of_another_kind() {
+    let (seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+    let (_, ed25519_public) = generate_sig_pair(SigKeyKind::Ed25519);
+    assert!(verify_sig_consistency(&seed, &ed25519_public).is_err());
 }
 
 #[test]
-fn test_validate_okp_key() {
-    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
-    let verifying_key = signing_key.verifying_key();
-    let d = encode_base64url_nopad(signing_key.as_bytes());
-    let x = encode_base64url_nopad(verifying_key.as_bytes());
-
-    let result = parse_okp_key("OKP", "Ed25519", "Ed25519", &d, &x, "Sig");
-    assert!(result.is_ok());
-    let (d_bytes, x_bytes) = result.unwrap();
-    assert_eq!(d_bytes.len(), 32);
-    assert_eq!(x_bytes.len(), 32);
-}
-
-// ============================================================================
-// verify_ed25519_consistency tests
-// ============================================================================
-
-#[test]
-fn test_validate_ed25519_consistency_mismatch() {
-    let d_bytes = SecretArray::new([42u8; 32]);
-    // Use a different public key that doesn't match the private key
-    let wrong_x_bytes = [0u8; 32];
-    let result = verify_ed25519_consistency(&d_bytes, &wrong_x_bytes);
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("key pair inconsistency"), "got: {msg}");
+fn test_verify_sig_consistency_rejects_a_mismatch_in_the_mldsa_half_only() {
+    let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+    let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+    // ML-DSA seed of the other key, Ed25519 seed of this key.
+    let mut mixed = [0u8; 64];
+    mixed[..32].copy_from_slice(&other_seed.as_bytes()[..32]);
+    mixed[32..].copy_from_slice(&seed.as_bytes()[32..]);
+    let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
+    assert!(verify_sig_consistency(&mixed, &public).is_err());
 }
 
 #[test]
-fn test_validate_ed25519_consistency() {
-    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
-    let verifying_key = signing_key.verifying_key();
-    let d_bytes = SecretArray::new(*signing_key.as_bytes());
-    let x_bytes = verifying_key.as_bytes();
-
-    let result = verify_ed25519_consistency(&d_bytes, x_bytes);
-    assert!(result.is_ok());
+fn test_verify_sig_consistency_rejects_a_mismatch_in_the_ed25519_half_only() {
+    let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+    let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+    // ML-DSA seed of this key, Ed25519 seed of the other key.
+    let mut mixed = [0u8; 64];
+    mixed[..32].copy_from_slice(&seed.as_bytes()[..32]);
+    mixed[32..].copy_from_slice(&other_seed.as_bytes()[32..]);
+    let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
+    assert!(verify_sig_consistency(&mixed, &public).is_err());
 }
 
 #[test]
@@ -126,16 +108,75 @@ fn test_verify_kem_consistency_rejects_public_key_of_another_kind() {
     assert!(verify_kem_consistency(&secret, &x25519_public).is_err());
 }
 
+fn build_plaintext_with_sig(kem_kind: KemKeyKind, sig_kind: SigKeyKind) -> PrivateKeyPlaintext {
+    let keypairs = generate_keypairs(kem_kind, sig_kind).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk).unwrap()
+}
+
 fn build_plaintext(kind: KemKeyKind) -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs(kind).unwrap();
-    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
+    build_plaintext_with_sig(kind, SigKeyKind::Ed25519)
 }
 
 #[test]
-fn test_verify_private_key_material_accepts_both_kinds() {
-    for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        verify_private_key_material(&build_plaintext(kind)).unwrap();
+fn test_verify_private_key_material_accepts_all_kind_combinations() {
+    for kem_kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
+        for sig_kind in SIG_KINDS {
+            let plaintext = build_plaintext_with_sig(kem_kind, sig_kind);
+            let signing_key = verify_private_key_material(&plaintext).unwrap();
+            assert_eq!(signing_key.kind(), sig_kind);
+        }
     }
+}
+
+#[test]
+fn test_verify_private_key_material_rejects_composite_priv_that_does_not_match_pub() {
+    let mut plaintext = build_plaintext_with_sig(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
+    let other = build_plaintext_with_sig(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
+    let (JwkSigPrivateKey::Akp(target), JwkSigPrivateKey::Akp(source)) =
+        (&mut plaintext.keys.sig, &other.keys.sig)
+    else {
+        panic!("expected AKP signing keys");
+    };
+    target.priv_ = source.priv_.clone();
+
+    let msg = verify_private_key_material(&plaintext)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("key pair inconsistency"), "got: {msg}");
+}
+
+#[test]
+fn test_verify_private_key_material_rejects_ed25519_d_that_does_not_match_x() {
+    let mut plaintext = build_plaintext(KemKeyKind::X25519);
+    let other = build_plaintext(KemKeyKind::X25519);
+    let (JwkSigPrivateKey::Okp(target), JwkSigPrivateKey::Okp(source)) =
+        (&mut plaintext.keys.sig, &other.keys.sig)
+    else {
+        panic!("expected OKP signing keys");
+    };
+    target.d = source.d.clone();
+
+    let msg = verify_private_key_material(&plaintext)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("key pair inconsistency"), "got: {msg}");
+}
+
+#[test]
+fn test_verify_private_key_material_rejects_signing_key_with_wrong_identifiers() {
+    let mut plaintext = build_plaintext(KemKeyKind::X25519);
+    let JwkSigPrivateKey::Okp(okp) = &mut plaintext.keys.sig else {
+        panic!("expected an OKP signing key");
+    };
+    okp.crv = "P-256".to_string();
+    assert!(verify_private_key_material(&plaintext).is_err());
+
+    let mut plaintext = build_plaintext_with_sig(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
+    let JwkSigPrivateKey::Akp(akp) = &mut plaintext.keys.sig else {
+        panic!("expected an AKP signing key");
+    };
+    akp.alg = "MLKEM768-X25519".to_string();
+    assert!(verify_private_key_material(&plaintext).is_err());
 }
 
 #[test]
@@ -178,4 +219,110 @@ fn test_verify_private_key_material_rejects_unsupported_akp_algorithm() {
     akp.alg = "MLKEM1024-X448".to_string();
 
     assert!(verify_private_key_material(&plaintext).is_err());
+}
+
+const IDENTITY_HANDLE: &str = "alice@example.com";
+
+/// Generate a key of the given kinds with real attestation and return its public document.
+fn generate_public_key(sig_kind: SigKeyKind) -> PublicKey {
+    let temp_dir = crate::test_utils::setup_test_keystore_from_fixtures(IDENTITY_HANDLE);
+    let ssh_priv = temp_dir.path().join(".ssh").join("test_ed25519");
+    let ssh_pub = std::fs::read_to_string(temp_dir.path().join(".ssh").join("test_ed25519.pub"))
+        .unwrap()
+        .trim()
+        .to_string();
+    keygen_test_with_kinds(
+        KemKeyKind::X25519,
+        sig_kind,
+        IDENTITY_HANDLE,
+        &ssh_priv,
+        &ssh_pub,
+    )
+    .unwrap()
+    .1
+}
+
+fn identity_of(public_key: &PublicKey) -> LocalKeyIdentity {
+    LocalKeyIdentity::from_public_key(public_key).unwrap()
+}
+
+#[test]
+fn test_local_key_identity_matches_its_own_public_key_for_both_kinds() {
+    for kind in SIG_KINDS {
+        let public_key = generate_public_key(kind);
+        assert_eq!(
+            identity_of(&public_key)
+                .check_public_key(&public_key)
+                .unwrap(),
+            PublicKeyMatch::Matches
+        );
+    }
+}
+
+/// A document that keeps the handle and key id of the local key but carries
+/// another signing public key is reported as exactly that.
+#[test]
+fn test_local_key_identity_reports_a_different_composite_signing_key() {
+    let public_key = generate_public_key(SigKeyKind::MlDsa65Ed25519);
+    let other = generate_public_key(SigKeyKind::MlDsa65Ed25519);
+    let identity = identity_of(&public_key);
+    let mut swapped = public_key.clone();
+    swapped.protected.keys.sig = other.protected.keys.sig.clone();
+
+    assert_eq!(
+        identity.check_public_key(&swapped).unwrap(),
+        PublicKeyMatch::SignaturePublicKeyMismatch
+    );
+}
+
+#[test]
+fn test_local_key_identity_reports_a_change_in_only_one_half_of_a_composite_key() {
+    let public_key = generate_public_key(SigKeyKind::MlDsa65Ed25519);
+    let other = generate_public_key(SigKeyKind::MlDsa65Ed25519);
+    let identity = identity_of(&public_key);
+    let own = decode_sig_public_key_bytes(&public_key);
+    let foreign = decode_sig_public_key_bytes(&other);
+
+    let mut mldsa_changed = own.clone();
+    mldsa_changed[..1952].copy_from_slice(&foreign[..1952]);
+    let mut ed25519_changed = own.clone();
+    ed25519_changed[1952..].copy_from_slice(&foreign[1952..]);
+
+    for changed in [mldsa_changed, ed25519_changed] {
+        let mut document = public_key.clone();
+        document.protected.keys.sig = encode_sig_public_key(
+            &SigPublicKey::from_slice(SigKeyKind::MlDsa65Ed25519, &changed).unwrap(),
+        );
+        assert_eq!(
+            identity.check_public_key(&document).unwrap(),
+            PublicKeyMatch::SignaturePublicKeyMismatch
+        );
+    }
+}
+
+#[test]
+fn test_local_key_identity_does_not_match_an_ed25519_key_equal_to_the_composite_half() {
+    let public_key = generate_public_key(SigKeyKind::MlDsa65Ed25519);
+    let identity = identity_of(&public_key);
+    let half = SigPublicKey::from_slice(
+        SigKeyKind::Ed25519,
+        &decode_sig_public_key_bytes(&public_key)[1952..],
+    )
+    .unwrap();
+    let mut document = public_key.clone();
+    document.protected.keys.sig = encode_sig_public_key(&half);
+
+    assert_eq!(
+        identity.check_public_key(&document).unwrap(),
+        PublicKeyMatch::SignaturePublicKeyMismatch
+    );
+}
+
+fn decode_sig_public_key_bytes(public_key: &PublicKey) -> Vec<u8> {
+    match &public_key.protected.keys.sig {
+        JwkSigPublicKey::Akp(akp) => {
+            crate::format::codec::base64_public::decode_base64url_nopad(&akp.pub_, "pub").unwrap()
+        }
+        JwkSigPublicKey::Okp(_) => panic!("expected a composite key"),
+    }
 }

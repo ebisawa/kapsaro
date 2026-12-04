@@ -62,7 +62,7 @@ fn verify_loaded_kv_signature(
     signature: &ArtifactSignature,
     loaded: &SignatureVerificationKey,
 ) -> Result<()> {
-    verify_kv_signature(doc, &loaded.verifying_key, signature)
+    verify_kv_signature(doc, &loaded.sig_public_key, signature)
 }
 
 #[cfg(test)]

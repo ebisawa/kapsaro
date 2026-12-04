@@ -3,10 +3,10 @@
 
 //! Keystore-backed crypto context loading.
 
-use ed25519_dalek::SigningKey;
 use tracing::debug;
 
 use super::{CryptoContext, LocalKeyAccess, LocalKeyIdentity, PrivateKeyLoadResult};
+use crate::crypto::sign::SigningKey;
 use crate::feature::context::expiry::{LocalKeyPairExpiry, VerifiedExpiresAt};
 use crate::feature::key::material::verify_private_key_material;
 use crate::feature::key::protection::encryption::decrypt_private_key;
@@ -16,7 +16,6 @@ use crate::feature::verify::private_key::{
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,
 };
-use crate::format::codec::base64_secret::decode_base64url_nopad_secret_32;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::public_key_source::KeystorePublicKeySource;
 use crate::io::ssh::backend::SignatureBackend;
@@ -27,43 +26,42 @@ use crate::model::verified::{DecryptionProof, VerifiedPrivateKey};
 use crate::support::kid::format_kid_display;
 use crate::{Error, Result};
 
-pub(crate) fn build_signing_key(plaintext: &PrivateKeyPlaintext) -> Result<SigningKey> {
-    let sig_key_bytes =
-        decode_base64url_nopad_secret_32(&plaintext.keys.sig.d, "Ed25519 private key")?;
-    Ok(SigningKey::from_bytes(sig_key_bytes.as_array()))
-}
-
 /// Validate private key plaintext and wrap it as SSH-decrypted key material.
+///
+/// The signing key derived while validating is returned with it, so the seed is
+/// expanded once per load.
 pub(crate) fn build_verified_private_key_from_ssh(
     plaintext: PrivateKeyPlaintext,
     member_handle: &str,
     kid: &str,
     ssh_fpr: &str,
-) -> Result<VerifiedPrivateKey> {
-    verify_private_key_material(&plaintext)?;
+) -> Result<(VerifiedPrivateKey, SigningKey)> {
+    let signing_key = verify_private_key_material(&plaintext)?;
 
     let proof = DecryptionProof {
         member_handle: member_handle.to_string(),
         kid: kid.to_string(),
         ssh_fpr: Some(ssh_fpr.to_string()),
     };
-    Ok(VerifiedPrivateKey::new(plaintext, proof))
+    Ok((VerifiedPrivateKey::new(plaintext, proof), signing_key))
 }
 
 /// Validate private key plaintext and wrap it as password-decrypted key material.
+///
+/// The signing key derived while validating is returned with it.
 pub fn build_verified_private_key_from_password(
     plaintext: PrivateKeyPlaintext,
     member_handle: &str,
     kid: &str,
-) -> Result<VerifiedPrivateKey> {
-    verify_private_key_material(&plaintext)?;
+) -> Result<(VerifiedPrivateKey, SigningKey)> {
+    let signing_key = verify_private_key_material(&plaintext)?;
 
     let proof = DecryptionProof {
         member_handle: member_handle.to_string(),
         kid: kid.to_string(),
         ssh_fpr: None,
     };
-    Ok(VerifiedPrivateKey::new(plaintext, proof))
+    Ok((VerifiedPrivateKey::new(plaintext, proof), signing_key))
 }
 
 pub(crate) fn build_local_key_access(
@@ -137,14 +135,13 @@ struct KeystoreCryptoContextInput {
 }
 
 fn build_keystore_crypto_context(input: KeystoreCryptoContextInput) -> Result<CryptoContext> {
-    let signing_key = build_signing_key(input.loaded.private_key.document())?;
     let selected_kid_override = input.selected_kid_override.then(|| input.kid.clone());
     let context = CryptoContext::new(
         input.member_handle,
         input.kid,
         Box::new(KeystorePublicKeySource::new(input.keystore_access.clone())),
         input.loaded.private_key,
-        signing_key,
+        input.loaded.signing_key,
         input.loaded.key_expiry,
     );
     Ok(context.with_local_key_access(
@@ -210,7 +207,7 @@ fn decrypt_key_pair(
 
     let plaintext = decrypt_private_key(&encrypted_private_key, backend, ssh_pubkey)?;
     verify_private_kem_matches_public_key(&plaintext, verified_public_key.document())?;
-    let private_key = build_verified_private_key_from_ssh(
+    let (private_key, signing_key) = build_verified_private_key_from_ssh(
         plaintext,
         &encrypted_private_key.protected.subject_handle,
         &encrypted_private_key.protected.kid,
@@ -219,6 +216,7 @@ fn decrypt_key_pair(
 
     Ok(PrivateKeyLoadResult {
         private_key,
+        signing_key,
         key_identity: LocalKeyIdentity::from_public_key(verified_public_key.document())?,
         key_expiry: LocalKeyPairExpiry::from_private_and_public_key(
             VerifiedExpiresAt::from_verified_private_key_metadata(

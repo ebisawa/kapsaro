@@ -11,6 +11,6 @@ pub use crate::service::inspect::{
     InspectMetadata, InspectResult, JwkPublicKeyMetadata, KemPublicKeyMetadata,
     KvEncInspectMetadata, KvEntryMetadata, KvHeaderMetadata, KvSummaryMetadata,
     OnlineVerificationMetadata, PayloadCiphertextMetadata, RemovedRecipientMetadata,
-    SignatureVerificationMetadata, SignerPublicKeyMetadata, SignerPublicKeyProtectedMetadata,
-    WrapDataMetadata, WrapItemMetadata,
+    SigPublicKeyMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
+    SignerPublicKeyProtectedMetadata, WrapDataMetadata, WrapItemMetadata,
 };

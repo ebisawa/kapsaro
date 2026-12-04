@@ -26,6 +26,8 @@ pub mod algorithm {
     pub const AEAD_XCHACHA20_POLY1305: &str = "xchacha20-poly1305";
     /// Signature algorithm identifier used by Ed25519 signatures.
     pub const SIGNATURE_ED25519: &str = "eddsa-ed25519";
+    /// Signature algorithm identifier of the ML-DSA-65 and Ed25519 composite signature.
+    pub const SIGNATURE_MLDSA65_ED25519_SHA512: &str = "mldsa65-ed25519-sha512";
     /// HPKE identifier: X25519 + HKDF-SHA256 + ChaCha20-Poly1305.
     pub const HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305: &str = "hpke-32-1-3";
     /// HPKE identifier: MLKEM768-X25519 (X-Wing) + HKDF-SHA256 + ChaCha20-Poly1305.
@@ -34,12 +36,15 @@ pub mod algorithm {
 
 /// JWK identifiers used in key documents.
 pub mod jwk {
-    /// JWK key type of octet key pairs (X25519, Ed25519).
+    /// JWK key type of octet key pairs (X25519 KEM keys and Ed25519 signing keys).
     pub const KEY_TYPE_OKP: &str = "OKP";
-    /// JWK key type of algorithm key pairs (MLKEM768-X25519).
+    /// JWK key type of algorithm key pairs (MLKEM768-X25519 KEM keys and
+    /// MLDSA65-Ed25519-SHA512 signing keys).
     pub const KEY_TYPE_AKP: &str = "AKP";
     /// AKP algorithm identifier of the X-Wing hybrid KEM.
     pub const ALGORITHM_MLKEM768_X25519: &str = "MLKEM768-X25519";
+    /// AKP algorithm identifier of the ML-DSA-65 and Ed25519 composite signature.
+    pub const ALGORITHM_MLDSA65_ED25519_SHA512: &str = "MLDSA65-Ed25519-SHA512";
     /// OKP curve for KEM.
     pub const CURVE_X25519: &str = "X25519";
     /// OKP curve for signatures.

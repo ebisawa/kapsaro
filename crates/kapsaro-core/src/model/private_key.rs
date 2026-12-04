@@ -117,8 +117,8 @@ pub struct PrivateKeyPlaintext {
 pub struct IdentityKeysPrivate {
     /// KEM key pair (X25519 or X-Wing).
     pub kem: JwkKemPrivateKey,
-    /// Sig key pair (Ed25519).
-    pub sig: JwkOkpPrivateKey,
+    /// Sig key pair (Ed25519 or the ML-DSA-65 and Ed25519 composite).
+    pub sig: JwkSigPrivateKey,
 }
 
 /// KEM private key in either supported JWK form.
@@ -135,9 +135,25 @@ pub enum JwkKemPrivateKey {
     Akp(JwkAkpPrivateKey),
 }
 
-/// JWK/AKP private key for the X-Wing hybrid KEM.
+/// Signing private key in either supported JWK form.
 ///
-/// `priv` is the 32-byte seed; `pub` is kept for PublicKey reconstruction.
+/// The two forms have disjoint field sets and each rejects unknown fields, so
+/// an object that mixes fields of both forms matches neither variant. Every
+/// variant zeroizes its secret on drop.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Zeroize)]
+#[serde(untagged)]
+pub enum JwkSigPrivateKey {
+    /// Ed25519 key pair (`kty = "OKP"`, `crv = "Ed25519"`).
+    Okp(JwkOkpPrivateKey),
+    /// Composite key pair (`kty = "AKP"`, `alg = "MLDSA65-Ed25519-SHA512"`).
+    Akp(JwkAkpPrivateKey),
+}
+
+/// JWK/AKP private key for the X-Wing hybrid KEM and the composite signature.
+///
+/// `priv` is the seed (32 bytes for X-Wing; the 32-byte ML-DSA seed followed by
+/// the 32-byte Ed25519 seed for the composite signature); `pub` is kept for
+/// PublicKey reconstruction.
 #[derive(Serialize, Deserialize, PartialEq, Zeroize)]
 #[zeroize(drop)]
 #[serde(deny_unknown_fields)]

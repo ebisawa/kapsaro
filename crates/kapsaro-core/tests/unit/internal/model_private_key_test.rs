@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::model::private_key::{
-    IdentityKeysPrivate, JwkAkpPrivateKey, JwkKemPrivateKey, JwkOkpPrivateKey, PrivateKey,
-    PrivateKeyAlgorithm, PrivateKeyEncData, PrivateKeyPlaintext, PrivateKeyProtected,
+    IdentityKeysPrivate, JwkAkpPrivateKey, JwkKemPrivateKey, JwkOkpPrivateKey, JwkSigPrivateKey,
+    PrivateKey, PrivateKeyAlgorithm, PrivateKeyEncData, PrivateKeyPlaintext, PrivateKeyProtected,
 };
 use crate::model::wire::private_key::PROTECTION_KDF_SSHSIG_ED25519_HKDF_SHA256;
 use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE};
@@ -94,12 +94,12 @@ fn test_private_key_plaintext_serialization() {
                 x: "cHVibGlja2V5".to_string(),
                 d: "cHJpdmF0ZWtleQ".to_string(),
             }),
-            sig: JwkOkpPrivateKey {
+            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "c2lncHVi".to_string(),
                 d: "c2lncHJpdg".to_string(),
-            },
+            }),
         },
     };
 
@@ -128,12 +128,12 @@ fn test_private_key_plaintext_debug_redacts_secret_material() {
                 x: "public-kem".to_string(),
                 d: "private-kem".to_string(),
             }),
-            sig: JwkOkpPrivateKey {
+            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "public-sig".to_string(),
                 d: "private-sig".to_string(),
-            },
+            }),
         },
     };
 
@@ -182,12 +182,12 @@ fn test_identity_keys_private_debug_redacts_nested_keys() {
             x: "public-kem".to_string(),
             d: "private-kem".to_string(),
         }),
-        sig: JwkOkpPrivateKey {
+        sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
             kty: "OKP".to_string(),
             crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
             x: "public-sig".to_string(),
             d: "private-sig".to_string(),
-        },
+        }),
     };
 
     let debug = format!("{:?}", keys);
@@ -282,4 +282,61 @@ fn test_jwk_akp_private_key_debug_redacts_seed() {
     assert!(debug.contains("public-key"));
     assert!(!debug.contains("private-seed"));
     assert!(debug.contains("REDACTED"));
+}
+
+fn okp_sig_json() -> serde_json::Value {
+    serde_json::json!({"kty": "OKP", "crv": "Ed25519", "x": "cHVibGlj", "d": "cHJpdmF0ZQ"})
+}
+
+fn akp_sig_json() -> serde_json::Value {
+    serde_json::json!({
+        "kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "cHVibGlj", "priv": "cHJpdmF0ZQ"
+    })
+}
+
+#[test]
+fn test_sig_private_key_okp_round_trips_with_exact_wire_shape() {
+    let key: JwkSigPrivateKey = serde_json::from_value(okp_sig_json()).unwrap();
+
+    assert!(matches!(key, JwkSigPrivateKey::Okp(_)));
+    assert_eq!(serde_json::to_value(&key).unwrap(), okp_sig_json());
+}
+
+#[test]
+fn test_sig_private_key_akp_round_trips_with_exact_wire_shape() {
+    let key: JwkSigPrivateKey = serde_json::from_value(akp_sig_json()).unwrap();
+
+    assert!(matches!(key, JwkSigPrivateKey::Akp(_)));
+    assert_eq!(serde_json::to_value(&key).unwrap(), akp_sig_json());
+}
+
+#[test]
+fn test_sig_private_key_rejects_mixed_unknown_and_missing_fields() {
+    let values = [
+        serde_json::json!({"kty": "OKP", "crv": "Ed25519", "x": "AAAA", "d": "AAAA", "priv": "AAAA"}),
+        serde_json::json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "AAAA", "priv": "AAAA", "d": "AAAA"}),
+        serde_json::json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "AAAA", "priv": "AAAA", "extra": 1}),
+        serde_json::json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "AAAA"}),
+        serde_json::json!({"kty": "OKP", "crv": "Ed25519", "x": "AAAA"}),
+    ];
+
+    for value in values {
+        assert!(
+            serde_json::from_value::<JwkSigPrivateKey>(value.clone()).is_err(),
+            "accepted: {value}"
+        );
+    }
+}
+
+#[test]
+fn test_sig_private_key_debug_redacts_secret_components() {
+    for (value, secret) in [
+        (okp_sig_json(), "cHJpdmF0ZQ"),
+        (akp_sig_json(), "cHJpdmF0ZQ"),
+    ] {
+        let key: JwkSigPrivateKey = serde_json::from_value(value).unwrap();
+        let debug = format!("{:?}", key);
+        assert!(!debug.contains(secret), "leaked: {debug}");
+        assert!(debug.contains("REDACTED"));
+    }
 }

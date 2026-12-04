@@ -107,7 +107,7 @@ fn build_trust_context(
     };
     let self_trust = SelfTrustSet::try_new_with_keystore(
         session.owner().as_str(),
-        Some(session.key_ctx().inner().self_signature_public_key_x()),
+        Some(session.key_ctx().inner().signing_public_key().clone()),
         session.keystore().clone(),
     )?;
     log_trust_context(

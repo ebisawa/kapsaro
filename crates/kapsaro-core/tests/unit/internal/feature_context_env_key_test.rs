@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
 use crate::feature::context::env_key::{parse_env_key, EnvKeyParseResult};
 use crate::feature::key::material::{build_private_key_plaintext, generate_keypairs};
 use crate::feature::key::portable_export::{
@@ -39,8 +40,12 @@ fn load_private_key_from_env() -> crate::Result<EnvKeyParseResult> {
 }
 
 fn build_test_plaintext() -> PrivateKeyPlaintext {
-    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
-    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk).unwrap()
+    build_test_plaintext_with_sig(SigKeyKind::Ed25519)
+}
+
+fn build_test_plaintext_with_sig(sig_kind: SigKeyKind) -> PrivateKeyPlaintext {
+    let keypairs = generate_keypairs(KemKeyKind::X25519, sig_kind).unwrap();
+    build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk).unwrap()
 }
 
 fn build_exported_key(plaintext: &PrivateKeyPlaintext, password: &str) -> String {
@@ -99,11 +104,22 @@ fn test_decode_env_private_key() {
     assert_eq!(result.member_handle, "alice@example.com");
     assert_eq!(result.verified_key.proof().kid(), TEST_KID);
     assert!(result.verified_key.proof().ssh_fpr().is_none());
-    assert_eq!(
-        result.verified_key.document().keys.sig.x,
-        plaintext.keys.sig.x
-    );
+    assert_eq!(result.verified_key.document().keys.sig, plaintext.keys.sig);
     assert_eq!(result.verified_key.document().keys.kem, plaintext.keys.kem);
+    assert_eq!(result.signing_key.kind(), SigKeyKind::Ed25519);
+}
+
+#[test]
+fn test_env_key_with_composite_signing_key_returns_the_derived_key() {
+    let _guard = EnvGuard::new(&[ENV_PRIVATE_KEY, ENV_KEY_PASSWORD]);
+    let plaintext = build_test_plaintext_with_sig(SigKeyKind::MlDsa65Ed25519);
+    let password = "strong-password-42-xx";
+    std::env::set_var(ENV_PRIVATE_KEY, build_exported_key(&plaintext, password));
+    std::env::set_var(ENV_KEY_PASSWORD, password);
+
+    let result = load_private_key_from_env().expect("should succeed");
+    assert_eq!(result.signing_key.kind(), SigKeyKind::MlDsa65Ed25519);
+    assert_eq!(result.verified_key.document().keys.sig, plaintext.keys.sig);
 }
 
 #[test]

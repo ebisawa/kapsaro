@@ -19,6 +19,8 @@ use tracing::debug;
 
 /// KEM suite of a generated key, chosen by the caller.
 pub use crate::crypto::kem::KemKeyKind;
+/// Signature scheme of a generated key, chosen by the caller.
+pub use crate::crypto::sign::SigKeyKind;
 
 /// Options for key generation.
 pub struct KeyGenerationOptions {
@@ -27,6 +29,7 @@ pub struct KeyGenerationOptions {
     pub expires_at: String,
     pub github_account: Option<GithubAccount>,
     pub kem_kind: KemKeyKind,
+    pub sig_kind: SigKeyKind,
     /// Pre-resolved SSH signing context.
     pub ssh_binding: SshBindingContext,
 }
@@ -37,6 +40,7 @@ struct KeyDocumentParams<'a> {
     expires_at: &'a str,
     github_account: Option<GithubAccount>,
     kem_kind: KemKeyKind,
+    sig_kind: SigKeyKind,
 }
 
 /// Generate a new key pair and return unsigned persistence inputs.
@@ -47,6 +51,7 @@ pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
         expires_at,
         github_account,
         kem_kind,
+        sig_kind,
         ssh_binding,
     } = opts;
 
@@ -64,6 +69,7 @@ pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
             expires_at: &expires_at,
             github_account,
             kem_kind,
+            sig_kind,
         },
         &ssh_binding,
     )?;
@@ -99,7 +105,7 @@ fn build_key_documents(
     request: &KeyDocumentParams<'_>,
     ssh_binding: &SshBindingContext,
 ) -> Result<KeyDocumentSet> {
-    let key_material = material::generate_keypairs(request.kem_kind)?;
+    let key_material = material::generate_keypairs(request.kem_kind, request.sig_kind)?;
     let public_key = build_public_key_document(request, &key_material, ssh_binding)?;
     let kid = public_key.protected.kid.clone();
     debug!(
@@ -162,7 +168,7 @@ fn encrypt_private_key_document(
 ) -> Result<PrivateKey> {
     let plaintext = material::build_private_key_plaintext(
         &key_material.kem_sk,
-        &key_material.sig_sk,
+        &key_material.sig_seed,
         &key_material.sig_pk,
     )?;
     encrypt_private_key(&PrivateKeyEncryptionParams {

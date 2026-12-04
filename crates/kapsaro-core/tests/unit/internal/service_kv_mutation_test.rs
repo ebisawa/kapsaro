@@ -934,8 +934,13 @@ fn test_execute_new_set_keeps_post_approval_checks_bound_to_loaded_keystore() {
             .remove(0);
         let mut replacement =
             load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &alice_kid).unwrap();
-        replacement.protected.keys.sig.x =
-            "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI".to_string();
+        replacement.protected.keys.sig = crate::model::public_key::JwkSigPublicKey::Okp(
+            crate::model::public_key::JwkOkpPublicKey {
+                kty: "OKP".to_string(),
+                crv: "Ed25519".to_string(),
+                x: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI".to_string(),
+            },
+        );
         save_public_key(
             &replacement_root,
             ALICE_MEMBER_HANDLE,

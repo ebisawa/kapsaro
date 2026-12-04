@@ -77,7 +77,7 @@ fn verify_loaded_file_signature(
     signature: &ArtifactSignature,
     loaded: &SignatureVerificationKey,
 ) -> Result<()> {
-    verify_file_signature(protected, &loaded.verifying_key, signature)
+    verify_file_signature(protected, &loaded.sig_public_key, signature)
 }
 
 #[cfg(test)]

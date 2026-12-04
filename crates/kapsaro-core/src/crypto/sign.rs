@@ -5,14 +5,13 @@
 //!
 //! Dispatches key derivation, signing, and verification over the supported
 //! signature schemes; each scheme's raw-byte operations live in a submodule.
-// Callers arrive with the wire-format change.
-#![cfg_attr(not(test), expect(dead_code))]
 
 pub(crate) mod composite;
 pub(crate) mod ed25519;
 
 use crate::crypto::build_crypto_operation_error;
 use crate::crypto::rng::generate_secret_array;
+use crate::model::wire::jwk;
 use crate::Result;
 use composite::{derive_composite_key, sign_composite, verify_composite, CompositeSigningKey};
 use ed25519::{sign_ed25519_bytes, verify_ed25519_bytes};
@@ -45,6 +44,16 @@ pub const COMPOSITE_SIGNATURE_SIZE: usize = MLDSA65_SIGNATURE_SIZE + ED25519_SIG
 pub enum SigKeyKind {
     MlDsa65Ed25519,
     Ed25519,
+}
+
+impl SigKeyKind {
+    /// The scheme name shown to users and used in key documents.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::MlDsa65Ed25519 => jwk::ALGORITHM_MLDSA65_ED25519_SHA512,
+            Self::Ed25519 => jwk::CURVE_ED25519,
+        }
+    }
 }
 
 /// Private seed of a signing key (secret).
@@ -122,6 +131,23 @@ impl SigPublicKey {
                 Ok(Self::MlDsa65Ed25519(Box::new(*array)))
             }
         }
+    }
+
+    /// Reject a key whose components cannot be parsed as public keys.
+    ///
+    /// `from_slice` checks lengths only; this parses the Ed25519 point, which is
+    /// the only component with an invalid encoding (any 1952 bytes decode as an
+    /// ML-DSA-65 key).
+    pub fn validate_encoding(&self) -> Result<()> {
+        let ed25519_bytes: &[u8; ED25519_PUBLIC_KEY_SIZE] = match self {
+            Self::Ed25519(bytes) => bytes,
+            Self::MlDsa65Ed25519(bytes) => bytes[MLDSA65_PUBLIC_KEY_SIZE..]
+                .try_into()
+                .map_err(|_| build_crypto_operation_error("Invalid signature public key length"))?,
+        };
+        Ed25519VerifyingKey::from_bytes(ed25519_bytes)
+            .map(|_| ())
+            .map_err(|_| build_crypto_operation_error("Invalid Ed25519 public key"))
     }
 
     /// Compare kind in the open and key bytes in constant time.

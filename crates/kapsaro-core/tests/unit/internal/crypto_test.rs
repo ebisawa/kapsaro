@@ -6,8 +6,10 @@
 use crate::crypto::kem::{
     derive_public_key_from_secret, KemPublicKey, KemSecretKey, X25519SecretKey,
 };
+use crate::crypto::sign::{SigPublicKey, SigningKey};
 use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use serde::{Deserialize, Serialize};
 
 // Test helper to generate X25519 keypair from seed
@@ -25,12 +27,10 @@ fn generate_x25519_keypair(seed: [u8; 32]) -> (KemSecretKey, KemPublicKey) {
 }
 
 // Test helper to generate Ed25519 keypair from seed
-fn generate_ed25519_keypair(
-    seed: [u8; 32],
-) -> (ed25519_dalek::SigningKey, ed25519_dalek::VerifyingKey) {
-    let sk = ed25519_dalek::SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
-    (sk, vk)
+fn generate_ed25519_keypair(seed: [u8; 32]) -> (SigningKey, SigPublicKey) {
+    let sk = build_ed25519_signing_key(seed);
+    let public_key = sk.public_key().clone();
+    (sk, public_key)
 }
 
 // HPKE tests

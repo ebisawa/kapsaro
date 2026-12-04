@@ -3,16 +3,17 @@
 
 //! Public key verification.
 
-use crate::crypto::sign::ed25519::verify_ed25519_signature;
+use crate::crypto::sign::{verify_detached_signature, SigPublicKey};
 use crate::error::KID_INVALID_RULE;
 use crate::feature::context::expiry::{
     check_key_expiry, enforce_recipient_key_not_expired, KeyExpiryStatus,
 };
-use crate::format::codec::base64_public::{decode_base64url_nopad, decode_base64url_nopad_array};
 use crate::format::jcs;
 use crate::format::kem_key::decode_kem_public_key;
 use crate::format::kid::derive_public_key_kid;
 use crate::format::public_key::AttestationBodyInput;
+use crate::format::sig_key::decode_sig_public_key;
+use crate::format::signature::SigAlg;
 use crate::io::ssh::verify::verify_attestation;
 use crate::model::public_key::{
     AttestationProof, AttestedKeyStatement, PublicKey, VerifiedPublicKeyAttested,
@@ -23,7 +24,6 @@ use crate::model::verification::SelfSignatureProof;
 use crate::support::display::sanitize_display_field;
 use crate::support::kid::{format_kid_display_lossy, format_kid_half_display_lossy};
 use crate::{Error, Result};
-use ed25519_dalek::VerifyingKey;
 use time::OffsetDateTime;
 use tracing::debug;
 
@@ -35,7 +35,7 @@ pub struct VerifiedPublicKeyForVerification {
 
 struct PublicKeySelfSignatureVerification {
     proof: SelfSignatureProof,
-    verifying_key: VerifyingKey,
+    sig_public_key: SigPublicKey,
 }
 
 pub(crate) const KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT: &str = "keystore sibling public.json";
@@ -59,24 +59,20 @@ fn verify_public_key_self_signature_context(
     let protected_jcs = jcs::normalize(&public_key.protected).map_err(|e| {
         Error::build_crypto_error_with_source("Failed to normalize PublicKey protected", e)
     })?;
-    let verifying_key_bytes: [u8; 32] =
-        decode_base64url_nopad_array(&public_key.protected.keys.sig.x, "Ed25519 public key")?;
-    let verifying_key = VerifyingKey::from_bytes(&verifying_key_bytes)
-        .map_err(|e| Error::build_crypto_error_with_source("Invalid Ed25519 public key", e))?;
+    let sig_public_key = decode_sig_public_key(&public_key.protected.keys.sig)?;
+    let signature = SigAlg::from_kind(sig_public_key.kind())
+        .decode_sig(&public_key.signature)
+        .map_err(|e| {
+            Error::build_crypto_error_with_source("Failed to decode PublicKey signature", e)
+        })?;
 
-    let sig_bytes = decode_base64url_nopad(&public_key.signature, "signature").map_err(|e| {
-        Error::build_crypto_error_with_source("Failed to decode PublicKey signature", e)
-    })?;
-    let sig = ed25519_dalek::Signature::from_slice(&sig_bytes)
-        .map_err(|e| Error::build_crypto_error_with_source("Invalid signature format", e))?;
-
-    verify_ed25519_signature(&protected_jcs, &verifying_key, &sig).map_err(|e| {
+    verify_detached_signature(&protected_jcs, &sig_public_key, &signature).map_err(|e| {
         Error::build_crypto_error_with_source("PublicKey self-signature verification failed", e)
     })?;
 
     Ok(PublicKeySelfSignatureVerification {
         proof: SelfSignatureProof::new(),
-        verifying_key,
+        sig_public_key,
     })
 }
 
@@ -118,7 +114,7 @@ fn verify_signing_public_key_context(
 
     Ok(VerifiedSigningPublicKey::new(
         attested,
-        verified.verifying_key,
+        verified.sig_public_key,
     ))
 }
 
@@ -214,3 +210,7 @@ pub(crate) fn build_public_key_expiry_warning(
         ))),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/feature_verify_public_key_test.rs"]
+mod feature_verify_public_key_test;

@@ -32,11 +32,11 @@ fn dummy_public_key(member_handle: &str, kid: &str, created_at: &str) -> PublicK
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: B64URL_32.to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: B64URL_32.to_string(),
-                },
+                }),
             },
             attestation: Attestation {
                 method: "ssh-sign".to_string(),

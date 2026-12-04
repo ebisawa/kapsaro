@@ -3,13 +3,11 @@
 
 //! Trust Store document signing.
 
-use crate::crypto::sign::ed25519::sign_ed25519_bytes;
-use crate::format::signature::encode_ed25519_signature;
+use crate::crypto::sign::{sign_detached_bytes, SigningKey};
+use crate::format::signature::{encode_signature, SigAlg};
 use crate::format::trust_store::build_trust_store_signature_bytes;
 use crate::model::trust_store::{TrustStoreDocument, TrustStoreProtected, TrustStoreSignature};
-use crate::model::wire::algorithm::SIGNATURE_ED25519;
 use crate::Result;
-use ed25519_dalek::SigningKey;
 
 /// Sign trust-store bytes and build the wire signature DTO.
 pub fn sign_trust_store_bytes(
@@ -17,9 +15,9 @@ pub fn sign_trust_store_bytes(
     signing_key: &SigningKey,
     signer_kid: &str,
 ) -> Result<TrustStoreSignature> {
-    let sig = encode_ed25519_signature(&sign_ed25519_bytes(canonical_bytes, signing_key)?);
+    let sig = encode_signature(&sign_detached_bytes(canonical_bytes, signing_key)?);
     Ok(TrustStoreSignature {
-        alg: SIGNATURE_ED25519.to_string(),
+        alg: SigAlg::from_kind(signing_key.kind()).as_str().to_string(),
         kid: signer_kid.to_string(),
         sig,
     })

@@ -39,12 +39,12 @@ fn build_test_plaintext() -> PrivateKeyPlaintext {
                 x: b64(&[2u8; 32]),
                 d: b64(&[1u8; 32]),
             }),
-            sig: JwkOkpPrivateKey {
+            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: b64(&[4u8; 32]),
                 d: b64(&[3u8; 32]),
-            },
+            }),
         },
     }
 }

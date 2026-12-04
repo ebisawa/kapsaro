@@ -31,9 +31,9 @@ fn test_generate_salt_randomness() {
 #[test]
 fn test_plaintext_serialization_matches_the_json_of_both_kinds() {
     for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        let keypairs = generate_keypairs(kind).unwrap();
+        let keypairs = generate_keypairs(kind, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
         let plaintext =
-            build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_sk, &keypairs.sig_pk)
+            build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk)
                 .unwrap();
         let serialized = serialize_private_key_plaintext(&plaintext).unwrap();
         assert_eq!(

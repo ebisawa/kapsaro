@@ -3,7 +3,7 @@
 
 //! Envelope artifact signature orchestration.
 
-use crate::crypto::sign::{sign_detached_bytes, verify_detached_bytes};
+use crate::crypto::sign::ed25519::{sign_ed25519_bytes, verify_ed25519_bytes};
 use crate::crypto::types::keys::MacKey;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::envelope::key_possession::{
@@ -65,7 +65,7 @@ pub fn verify_file_signature(
     )?;
     validate_signature_algorithm(&signature.alg, algorithm::SIGNATURE_ED25519)?;
     let signature_bytes = decode_ed25519_signature(&signature.sig)?;
-    verify_detached_bytes(&sig_input, verifying_key, &signature_bytes)
+    verify_ed25519_bytes(&sig_input, verifying_key, &signature_bytes)
 }
 
 #[cfg(test)]
@@ -128,7 +128,7 @@ pub fn verify_kv_signature(
     )?;
     validate_signature_algorithm(&signature.alg, algorithm::SIGNATURE_ED25519)?;
     let signature_bytes = decode_ed25519_signature(&signature.sig)?;
-    verify_detached_bytes(&sig_input, verifying_key, &signature_bytes)
+    verify_ed25519_bytes(&sig_input, verifying_key, &signature_bytes)
 }
 
 fn build_artifact_signature(
@@ -138,7 +138,7 @@ fn build_artifact_signature(
     signer_pub: PublicKey,
     mac: crate::model::signature::KeyPossessionProof,
 ) -> Result<ArtifactSignature> {
-    let sig = encode_ed25519_signature(&sign_detached_bytes(sig_input, signing_key)?);
+    let sig = encode_ed25519_signature(&sign_ed25519_bytes(sig_input, signing_key)?);
     Ok(ArtifactSignature {
         alg: algorithm::SIGNATURE_ED25519.to_string(),
         kid: signer_kid.to_string(),

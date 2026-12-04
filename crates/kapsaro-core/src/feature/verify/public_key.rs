@@ -3,7 +3,7 @@
 
 //! Public key verification.
 
-use crate::crypto::sign::verify_detached_signature;
+use crate::crypto::sign::ed25519::verify_ed25519_signature;
 use crate::error::KID_INVALID_RULE;
 use crate::feature::context::expiry::{
     check_key_expiry, enforce_recipient_key_not_expired, KeyExpiryStatus,
@@ -70,7 +70,7 @@ fn verify_public_key_self_signature_context(
     let sig = ed25519_dalek::Signature::from_slice(&sig_bytes)
         .map_err(|e| Error::build_crypto_error_with_source("Invalid signature format", e))?;
 
-    verify_detached_signature(&protected_jcs, &verifying_key, &sig).map_err(|e| {
+    verify_ed25519_signature(&protected_jcs, &verifying_key, &sig).map_err(|e| {
         Error::build_crypto_error_with_source("PublicKey self-signature verification failed", e)
     })?;
 

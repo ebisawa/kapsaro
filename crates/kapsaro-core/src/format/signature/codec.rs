@@ -5,7 +5,7 @@
 //!
 //! Encodes and decodes raw 64-byte Ed25519 signatures for wire fields.
 
-use crate::crypto::sign::Ed25519SignatureBytes;
+use crate::crypto::sign::ed25519::Ed25519SignatureBytes;
 use crate::crypto::{build_crypto_error, build_crypto_operation_error};
 use crate::format::codec::base64_public::{decode_base64url_nopad, encode_base64url_nopad};
 use crate::Result;

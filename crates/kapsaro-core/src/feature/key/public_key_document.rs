@@ -3,7 +3,7 @@
 
 //! Public key document builders used during key generation.
 
-use crate::crypto::sign::sign_detached_bytes;
+use crate::crypto::sign::ed25519::sign_ed25519_bytes;
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::jcs;
@@ -82,11 +82,11 @@ pub fn build_public_key(params: &PublicKeyDocumentParams<'_>) -> Result<PublicKe
     if tracing::enabled!(tracing::Level::DEBUG) {
         let kid_display = format_kid_display(&derived_kid).unwrap_or_else(|_| derived_kid.clone());
         debug!(
-            "[CRYPTO] Ed25519: sign_detached_bytes (kid: {})",
+            "[CRYPTO] Ed25519: sign_ed25519_bytes (kid: {})",
             kid_display
         );
     }
-    let signature = encode_ed25519_signature(&sign_detached_bytes(&protected_jcs, params.sig_sk)?);
+    let signature = encode_ed25519_signature(&sign_ed25519_bytes(&protected_jcs, params.sig_sk)?);
 
     Ok(PublicKey {
         protected,

@@ -3,7 +3,7 @@
 
 //! Trust Store document verification.
 
-use crate::crypto::sign::verify_detached_bytes;
+use crate::crypto::sign::ed25519::verify_ed25519_bytes;
 use crate::error::TRUST_SIGNER_KEY_MISSING_RECOVERY;
 use crate::feature::trust::recipient_sets::validate_recipient_set_record;
 use crate::feature::trust::signer_keys::{build_signer_key_recovery_hint, SignerKeySnapshot};
@@ -177,7 +177,7 @@ pub fn verify_trust_store_bytes(
 ) -> Result<()> {
     validate_signature_algorithm(&signature.alg, SIGNATURE_ED25519)?;
     let signature_bytes = decode_ed25519_signature(&signature.sig)?;
-    verify_detached_bytes(canonical_bytes, verifying_key, &signature_bytes)
+    verify_ed25519_bytes(canonical_bytes, verifying_key, &signature_bytes)
 }
 
 fn validate_kid_match(doc: &TrustStoreDocument, signer_public_key: &PublicKey) -> Result<()> {

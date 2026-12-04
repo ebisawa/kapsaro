@@ -607,7 +607,9 @@ Every Kapsaro key pair is identified by an immutable `kid` (Key Statement ID). T
 3. Compute the SHA-256 digest of the canonical bytes.
 4. Truncate the digest to its leading 20 bytes (160 bits).
 5. Encode the 20 bytes into 32 characters of Crockford Base32 without hyphens:
-   $$\text{kid} = \text{Encode\_CrockfordBase32}\left(\text{SHA-256}\left(\text{JCS}(\text{protected\_without\_kid})\right)[0..20]\right)$$
+   ```math
+   \text{kid} = \text{Encode\_CrockfordBase32}\left(\text{SHA-256}\left(\text{JCS}(\text{protected\_without\_kid})\right)[0..20]\right)
+   ```
 
 The serialized `protected.kid` must strictly match this recomputed digest. Crockford Base32 eliminates visually confusable characters (`I`, `L`, `O`, `U`), preventing manual transcription errors across terminals, URLs, and Git review interfaces.
 
@@ -1069,9 +1071,13 @@ graph TB
 ### 5.3 Content Encryption Key (CEK) Derivation
 
 - Extraction Step: The artifact PRK is extracted once per document using HKDF-Extract:
-  $$\text{PRK} = \text{HKDF-Extract}(\text{salt} = \text{kv\_salt}, \text{IKM} = \text{MK})$$
+  ```math
+  \text{PRK} = \text{HKDF-Extract}(\text{salt} = \text{kv\_salt}, \text{IKM} = \text{MK})
+  ```
 - Expansion Step: Each entry CEK is derived using HKDF-Expand:
-  $$\text{CEK} = \text{HKDF-Expand}(\text{PRK}, \text{info} = \text{kv\_cek\_info}, \text{len} = 32)$$
+  ```math
+  \text{CEK} = \text{HKDF-Expand}(\text{PRK}, \text{info} = \text{kv\_cek\_info}, \text{len} = 32)
+  ```
 
 The inputs are JCS-canonicalized JSON object bytes:
 

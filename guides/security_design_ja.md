@@ -602,7 +602,11 @@ Kapsaro は従来の証明書失効リスト（CRL）やオンライン OCSP レ
 ##### 2.10.4.2 鍵ステートメント ID（kid）の不変性
 
 各鍵ペアには正規の `kid`（鍵ステートメント ID）が対応付けられます。`kid` はハイフンなし 32 文字の Crockford Base32 文字列です。導出方法は、JSON に格納される `PublicKey.protected` から `kid` フィールドを除いたオブジェクト（`protected_without_kid`）を JCS（§2.6）でバイト列に正規化し、その SHA-256 ダイジェストの先頭 20 バイトをパディングなし Crockford Base32 で 32 文字に符号化します。
-$$\text{kid} = \text{Encode\_CrockfordBase32}\left(\text{SHA256}\left(\text{JCS}(\text{protected\_without\_kid})\right)[0..20]\right)$$
+
+```math
+\text{kid} = \text{Encode\_CrockfordBase32}\left(\text{SHA256}\left(\text{JCS}(\text{protected\_without\_kid})\right)[0..20]\right)
+```
+
 格納時の `protected.kid` は、この再導出結果と厳格に一致していなければなりません。
 
 Crockford Base32 は視覚的に紛らわしい文字（I, L, O, U）を排除したアルファベットを使用するため、人手での転記ミスを防ぎ、URL や JSON 内で扱いやすい形式です。
@@ -1064,9 +1068,13 @@ graph TB
 ### 5.3 コンテンツ暗号化鍵（CEK）の導出
 
 - 抽出段階: 成果物 PRK は HKDF-Extract を用いて文書ごとに 1 回抽出されます。
-  $$\text{PRK} = \text{HKDF-Extract}(\text{salt} = \text{kv\_salt}, \text{IKM} = \text{MK})$$
+  ```math
+  \text{PRK} = \text{HKDF-Extract}(\text{salt} = \text{kv\_salt}, \text{IKM} = \text{MK})
+  ```
 - 展開段階: 各エントリの CEK は HKDF-Expand を用いて導出されます。
-  $$\text{CEK} = \text{HKDF-Expand}(\text{PRK}, \text{info} = \text{kv\_cek\_info}, \text{len} = 32)$$
+  ```math
+  \text{CEK} = \text{HKDF-Expand}(\text{PRK}, \text{info} = \text{kv\_cek\_info}, \text{len} = 32)
+  ```
 
 入力には JSON オブジェクトを JCS で正規化したバイト列を使います。
 

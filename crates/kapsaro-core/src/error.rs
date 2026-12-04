@@ -6,62 +6,12 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-// Recovery codes. Each names what would let the operator get past a failure,
-// and each is independent of what the failure was: a path that cannot be
-// trusted is repaired the same way whether reading it parsed badly or never
-// got that far. They travel on `Error::recovery`, never as a rule.
-pub(crate) const LOCAL_STATE_PATH_UNSAFE_RECOVERY: &str = "E_LOCAL_STATE_PATH_UNSAFE";
+pub mod codes;
 
-/// A stored private key that group or other can reach, refused rather than
-/// read. Kept apart from the permission warning and from the unsafe path: the
-/// warning says an entry should be repaired and lets the command finish, and an
-/// unsafe path is about what stands where local state belongs. This one is the
-/// single case where local state permissions stop a read, and the repair for it
-/// is one `chmod`.
-pub(crate) const LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY: &str =
-    "E_LOCAL_STATE_PRIVATE_KEY_EXPOSED";
-pub(crate) const TRUST_SIGNER_KEY_MISSING_RECOVERY: &str = "E_TRUST_SIGNER_KEY_MISSING";
-pub(crate) const LOCAL_KEYSTORE_MISSING_RECOVERY: &str = "E_LOCAL_KEYSTORE_MISSING";
-pub(crate) const TRUST_STORE_RESET_REQUIRED_RECOVERY: &str = "E_TRUST_STORE_RESET_REQUIRED";
-
-/// A key that still signs the local trust store and cannot be replaced as its
-/// signer, so removing it would leave the stored approvals unverifiable.
-pub(crate) const TRUST_SIGNER_KEY_IN_USE_RECOVERY: &str = "E_TRUST_SIGNER_KEY_IN_USE";
-pub(crate) const MEMBER_HANDLE_REQUIRED_RECOVERY: &str = "E_MEMBER_HANDLE_REQUIRED";
-
-/// A KV entry the store does not hold. Carried as a code so a caller can tell
-/// this apart from any other refusal without reading the message text.
-pub(crate) const KV_KEY_NOT_FOUND_RECOVERY: &str = "E_KV_KEY_NOT_FOUND";
-
-// Codes carried in a serde error message, which cannot hold our own error type.
-pub(crate) const MEMBER_HANDLE_INVALID_RULE: &str = "E_MEMBER_HANDLE_INVALID";
-pub(crate) const KID_INVALID_RULE: &str = "E_KID_INVALID";
-
-// Verification rule codes carried on `Error::build_verification_error`.
-pub(crate) const SCHEMA_INVALID_RULE: &str = "E_SCHEMA_INVALID";
-pub(crate) const PRIVATE_KEY_MISMATCH_RULE: &str = "E_PRIVATE_KEY_MISMATCH";
-
-// Verification rule codes raised only by the GitHub online verification, which
-// is compiled in with the `online` feature.
-#[cfg(feature = "online")]
-pub(crate) const ONLINE_KEY_MISMATCH_RULE: &str = "E_ONLINE_KEY_MISMATCH";
-#[cfg(feature = "online")]
-pub(crate) const ONLINE_USER_NOT_FOUND_RULE: &str = "E_ONLINE_USER_NOT_FOUND";
-#[cfg(feature = "online")]
-pub(crate) const ONLINE_API_ERROR_RULE: &str = "E_ONLINE_API_ERROR";
-
-// Diagnostic codes. Reported on a check the diagnostic command emits, never on
-// an `Error`.
-pub(crate) const LOCAL_STATE_PERMISSIONS_RULE: &str = "W_LOCAL_STATE_PERMISSIONS";
-pub(crate) const GLOBAL_WORKSPACE_PERMISSIONS_RULE: &str = "W_GLOBAL_WORKSPACE_PERMISSIONS";
-
-/// An ancestor of local state owned by neither the operator nor the machine
-/// administrator. Reported by the diagnostic command only.
-pub(crate) const LOCAL_STATE_ANCESTOR_OWNER_RULE: &str = "W_LOCAL_STATE_ANCESTOR_OWNER";
-
-/// An entry an interrupted write staged and never published. Reported by the
-/// diagnostic command while normal readers ignore internal staging names.
-pub(crate) const LOCAL_STATE_WRITE_RESIDUE_RULE: &str = "W_LOCAL_STATE_WRITE_RESIDUE";
+use codes::{
+    LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_PATH_UNSAFE_RECOVERY,
+    LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY,
+};
 
 type BoxedSource = Box<dyn StdError + Send + Sync>;
 

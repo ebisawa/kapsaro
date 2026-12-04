@@ -4,7 +4,7 @@
 //! Verification policy helpers for GitHub binding checks.
 
 use super::{matcher::find_key_by_fingerprint, GitHubVerificationApi};
-use crate::error::ONLINE_API_ERROR_RULE;
+use crate::error::codes::ONLINE_API_ERROR_RULE;
 use crate::io::verify_online::VerificationResult;
 use crate::model::public_key::PublicKey;
 use crate::{Error, Result};

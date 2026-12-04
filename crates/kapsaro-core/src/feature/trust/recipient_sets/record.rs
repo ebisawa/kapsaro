@@ -12,6 +12,11 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::error::codes::{
+    RECIPIENT_SET_DUPLICATE_KID_RULE, RECIPIENT_SET_HASH_MISMATCH_RULE,
+    RECIPIENT_SET_INVALID_SID_RULE, RECIPIENT_SET_KIDS_NOT_CANONICAL_RULE,
+    TRUST_TIMESTAMP_INVALID_RULE, TRUST_TIMESTAMP_NOT_UTC_RULE,
+};
 use crate::feature::trust::judgment::{SelfTrustSet, TrustIdentity};
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::jcs;
@@ -149,7 +154,7 @@ pub fn normalize_recipient_kids(recipient_kids: Vec<String>) -> Result<Vec<Strin
         let kid = Kid::from_canonical(kid)?.into_string();
         if !seen.insert(kid.clone()) {
             return Err(Error::build_verification_error(
-                "E_RECIPIENT_SET_DUPLICATE_KID".to_string(),
+                RECIPIENT_SET_DUPLICATE_KID_RULE.to_string(),
                 format!("Duplicate kid '{}' in recipient set", kid),
             ));
         }
@@ -169,14 +174,14 @@ pub fn compute_recipient_set_hash(recipient_kids: &[String]) -> Result<String> {
 pub fn validate_recipient_set_record(record: &RecipientSetRecord) -> Result<()> {
     Uuid::parse_str(&record.sid).map_err(|e| {
         Error::build_verification_error(
-            "E_RECIPIENT_SET_INVALID_SID".to_string(),
+            RECIPIENT_SET_INVALID_SID_RULE.to_string(),
             format!("recipient_sets[].sid must be a UUID: {}", e),
         )
     })?;
     let normalized = normalize_recipient_kids(record.recipient_kids.clone())?;
     if normalized != record.recipient_kids {
         return Err(Error::build_verification_error(
-            "E_RECIPIENT_SET_KIDS_NOT_CANONICAL".to_string(),
+            RECIPIENT_SET_KIDS_NOT_CANONICAL_RULE.to_string(),
             format!(
                 "recipient_sets entry for sid '{}' must use sorted canonical recipient_kids",
                 record.sid
@@ -186,7 +191,7 @@ pub fn validate_recipient_set_record(record: &RecipientSetRecord) -> Result<()> 
     let expected_hash = compute_recipient_set_hash(&record.recipient_kids)?;
     if expected_hash != record.recipient_set_hash {
         return Err(Error::build_verification_error(
-            "E_RECIPIENT_SET_HASH_MISMATCH".to_string(),
+            RECIPIENT_SET_HASH_MISMATCH_RULE.to_string(),
             format!("recipient_set_hash mismatch for sid '{}'", record.sid),
         ));
     }
@@ -249,7 +254,7 @@ pub fn is_self_only_recipient_set(
 pub(super) fn validate_approved_at(approved_at: &str) -> Result<()> {
     if !approved_at.ends_with('Z') {
         return Err(Error::build_verification_error(
-            "E_TRUST_TIMESTAMP_NOT_UTC".to_string(),
+            TRUST_TIMESTAMP_NOT_UTC_RULE.to_string(),
             format!(
                 "recipient_sets[].approved_at must end with 'Z' (UTC): '{}'",
                 approved_at
@@ -258,7 +263,7 @@ pub(super) fn validate_approved_at(approved_at: &str) -> Result<()> {
     }
     OffsetDateTime::parse(approved_at, &Rfc3339).map_err(|e| {
         Error::build_verification_error(
-            "E_TRUST_TIMESTAMP_INVALID".to_string(),
+            TRUST_TIMESTAMP_INVALID_RULE.to_string(),
             format!(
                 "recipient_sets[].approved_at must be a valid RFC 3339 UTC timestamp: '{}' ({})",
                 approved_at, e

@@ -6,7 +6,7 @@
 
 use super::{load_crypto_context_from_keystore, load_verified_private_key_from_keystore};
 use crate::crypto::sign::SigKeyKind;
-use crate::error::PRIVATE_KEY_MISMATCH_RULE;
+use crate::error::codes::PRIVATE_KEY_MISMATCH_RULE;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::model::identity::Kid;
 use crate::model::identity::MemberHandle;

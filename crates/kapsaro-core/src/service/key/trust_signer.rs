@@ -4,7 +4,7 @@
 //! Guard protecting the local trust store signature from a key removal.
 //! Decides whether a removal may proceed, has to re-sign first, or must be refused.
 
-use crate::error::TRUST_SIGNER_KEY_IN_USE_RECOVERY;
+use crate::error::codes::TRUST_SIGNER_KEY_IN_USE_RECOVERY;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::paths::get_public_key_file_path_from_root;
 use crate::model::identity::{Kid, MemberHandle};

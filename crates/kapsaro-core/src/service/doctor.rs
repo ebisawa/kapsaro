@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use self::types::{
     DoctorCategory, DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
 };
-use crate::error::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
+use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::service::config::LocalStateSession;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::warning::clear_local_state_warnings;

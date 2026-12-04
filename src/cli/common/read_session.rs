@@ -15,6 +15,7 @@ use crate::cli::common::read_review::{
 };
 use crate::cli::options::ToCommonOptions;
 use kapsaro_core::api::config::LocalStateSession;
+use kapsaro_core::api::error_codes::TRUST_TARGET_CHANGED_RULE;
 use kapsaro_core::api::file::TrustedFileEncArtifact;
 use kapsaro_core::api::key::KeyContext;
 use kapsaro_core::api::kv::TrustedKvEncArtifact;
@@ -181,7 +182,7 @@ fn review_pending_request(
 
 fn build_target_changed_error(kind: ReadArtifactKind) -> Error {
     Error::build_verification_error(
-        "E_TRUST_TARGET_CHANGED",
+        TRUST_TARGET_CHANGED_RULE,
         format!("Trust state changed while reviewing the {}", kind.label()),
     )
 }

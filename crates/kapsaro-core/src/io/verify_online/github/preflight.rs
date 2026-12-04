@@ -7,7 +7,7 @@
 //! before key generation. Does not require a PublicKey model.
 
 use super::{GitHubVerificationApi, GitHubVerificationApiClient};
-use crate::error::ONLINE_KEY_MISMATCH_RULE;
+use crate::error::codes::ONLINE_KEY_MISMATCH_RULE;
 use crate::io::ssh::protocol::fingerprint;
 use crate::io::verify_online::VerificationStatus;
 use crate::model::public_key::GithubAccount;

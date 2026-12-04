@@ -16,6 +16,7 @@ use crate::cli::common::output::text::{print_local_state_diagnostics, print_warn
 use crate::cli::common::presentation::tty;
 use crate::cli::common::read_review::{accept_rewrap_non_member, approve_next_rewrap_request};
 use kapsaro_core::api::diagnostics::take_local_state_warnings;
+use kapsaro_core::api::error_codes::{TRUST_NON_MEMBER_RULE, TRUST_REJECTED_RULE};
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::rewrap::KeyReplacementNotice;
 use kapsaro_core::api::rewrap::{
@@ -167,14 +168,14 @@ fn execute_target(
                 if review.non_member_signer().is_some() {
                     if !tty::is_interactive() {
                         return Err(Error::build_verification_error(
-                            "E_TRUST_NON_MEMBER",
+                            TRUST_NON_MEMBER_RULE,
                             "Non-member signer acceptance requires an interactive terminal.",
                         ));
                     }
                     acceptance = Some(accept_rewrap_non_member(&mut review)?);
                 } else if !approve_next_rewrap_request(session, &mut review)? {
                     return Err(Error::build_verification_error(
-                        "E_TRUST_REJECTED",
+                        TRUST_REJECTED_RULE,
                         "Rewrap trust review could not be completed.",
                     ));
                 }

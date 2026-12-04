@@ -7,7 +7,7 @@
 use std::ops::Deref;
 
 use crate::crypto::sign::SigningKey;
-use crate::error::PRIVATE_KEY_MISMATCH_RULE;
+use crate::error::codes::PRIVATE_KEY_MISMATCH_RULE;
 use crate::feature::verify::private_key::verify_private_kem_matches_public_key;
 use crate::feature::verify::public_key::{
     verify_public_key_with_attestation_context, KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT,

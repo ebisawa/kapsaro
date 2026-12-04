@@ -4,6 +4,7 @@
 //! Reviews a signer trust outcome, routing known-key approvals and non-member
 //! acceptances through confirmation callbacks and rejecting non-members where ineligible.
 
+use crate::error::codes::TRUST_NON_MEMBER_RULE;
 use crate::service::trust::approval::ApprovedKnownKey;
 use crate::service::trust::{SignerTrustOutcome, TrustApprovalCandidate};
 use crate::{Error, Result};
@@ -57,7 +58,7 @@ pub fn enforce_read_trust_member_eligibility(
 ) -> Result<()> {
     if let SignerTrustOutcome::NeedsNonMemberAcceptance { candidate, .. } = trust_outcome {
         return Err(Error::build_verification_error(
-            "E_TRUST_NON_MEMBER".to_string(),
+            TRUST_NON_MEMBER_RULE.to_string(),
             format!(
                 "Signer '{}' ({}) is not eligible for {} trust approval",
                 candidate.member_handle(),

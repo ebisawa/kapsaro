@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::types::{DoctorCategory, DoctorCheck, DoctorStatus, DoctorSubject};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
+use crate::error::codes::GLOBAL_WORKSPACE_PERMISSIONS_RULE;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::path::format_path_relative_to_cwd;
@@ -171,7 +172,7 @@ fn check_global_permissions(directory: &AnchoredDir) -> Vec<DoctorCheck> {
             } else {
                 "repair the reported path or I/O failure, then run kapsaro doctor again"
             })
-            .with_rule((status == DoctorStatus::Warn).then_some("W_GLOBAL_WORKSPACE_PERMISSIONS"))
+            .with_rule((status == DoctorStatus::Warn).then_some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
     }).collect()
 }
 

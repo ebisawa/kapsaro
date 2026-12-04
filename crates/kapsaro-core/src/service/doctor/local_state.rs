@@ -11,7 +11,7 @@ use std::path::Path;
 
 use time::OffsetDateTime;
 
-use crate::error::{
+use crate::error::codes::{
     LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_PATH_UNSAFE_RECOVERY,
     LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY, TRUST_SIGNER_KEY_MISSING_RECOVERY,
 };

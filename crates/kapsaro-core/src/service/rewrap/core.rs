@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::error::codes::TRUST_TARGET_CHANGED_RULE;
 use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
@@ -545,7 +546,7 @@ fn invalid_target_parent(path: &Path) -> Error {
 
 fn target_changed_error() -> Error {
     Error::build_verification_error(
-        "E_TRUST_TARGET_CHANGED".to_string(),
+        TRUST_TARGET_CHANGED_RULE.to_string(),
         "Rewrap target or trust state changed after review. Run the command again.".to_string(),
     )
 }
@@ -1208,7 +1209,7 @@ impl RewrapReview {
             return Ok(());
         }
         Err(crate::Error::build_verification_error(
-            "E_TRUST_TARGET_CHANGED".to_string(),
+            TRUST_TARGET_CHANGED_RULE.to_string(),
             "Reviewed rewrap artifact or operation changed. Run the command again.".to_string(),
         ))
     }
@@ -1362,7 +1363,7 @@ impl RewrapAcceptance {
             return Ok(signer);
         }
         Err(crate::Error::build_verification_error(
-            "E_TRUST_TARGET_CHANGED".to_string(),
+            TRUST_TARGET_CHANGED_RULE.to_string(),
             "Reviewed rewrap target or signer changed. Run the command again.".to_string(),
         ))
     }
@@ -1377,7 +1378,7 @@ fn resolve_session_acceptance(
         (Some(acceptance), None) | (None, Some(acceptance)) => Ok(Some(acceptance)),
         (None, None) => Ok(None),
         (Some(_), Some(_)) => Err(crate::Error::build_verification_error(
-            "E_TRUST_TARGET_CHANGED".to_string(),
+            TRUST_TARGET_CHANGED_RULE.to_string(),
             "Rewrap non-member acceptance was reused. Run the command again.".to_string(),
         )),
     }?;

@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 
 use uuid::Uuid;
 
+use crate::error::codes::TRUST_TARGET_CHANGED_RULE;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::support::fs::anchor::AnchoredDir;
@@ -807,5 +808,5 @@ fn authorized<T>(value: T, unresolved: Vec<Kid>) -> ReadSessionDecision<T> {
 }
 
 fn target_changed(message: &str) -> Error {
-    Error::build_verification_error("E_TRUST_TARGET_CHANGED", message)
+    Error::build_verification_error(TRUST_TARGET_CHANGED_RULE, message)
 }

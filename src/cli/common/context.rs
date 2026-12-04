@@ -12,6 +12,7 @@ use crate::cli::common::presentation::format_path_relative_to_cwd;
 use crate::cli::options::{CommonOptions, ToCommonOptions};
 use kapsaro_core::api::config::LocalStateSession;
 use kapsaro_core::api::doctor::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
+use kapsaro_core::api::error_codes::CONFIG_VALUE_INVALID_RULE;
 use kapsaro_core::api::key::{validate_github_login, MemberHandle};
 use kapsaro_core::api::ssh::{resolve_ssh_agent_socket, SshSigningInputs, SshSigningMethod};
 use kapsaro_core::api::trust::{StrictKeyChecking, StrictKeyCheckingResolution};
@@ -683,7 +684,7 @@ fn parse_yes_no(key: &str, value: &str) -> Result<bool> {
         return Ok(false);
     }
     Err(Error::build_config_error_with_rule(
-        "E_CONFIG_VALUE_INVALID",
+        CONFIG_VALUE_INVALID_RULE,
         format!("Invalid {key} value '{value}'. Expected 'yes' or 'no'."),
     ))
 }

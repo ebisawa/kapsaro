@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::error::{
+use crate::error::codes::{
     LOCAL_STATE_PATH_UNSAFE_RECOVERY, TRUST_SIGNER_KEY_MISSING_RECOVERY,
     TRUST_STORE_RESET_REQUIRED_RECOVERY,
 };

@@ -4,7 +4,7 @@
 //! Regression tests for invalid local trust store recovery.
 //! Covers review-to-delete consistency and descriptor-bound path handling.
 
-use crate::error::{LOCAL_KEYSTORE_MISSING_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
+use crate::error::codes::{LOCAL_KEYSTORE_MISSING_RECOVERY, TRUST_STORE_RESET_REQUIRED_RECOVERY};
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::io::trust::remove::{set_post_quarantine_hook, set_pre_quarantine_hook};
 use crate::model::identity::MemberHandle;

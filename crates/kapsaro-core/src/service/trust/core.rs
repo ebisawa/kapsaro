@@ -8,6 +8,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::error::codes::{
+    ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
+    ARTIFACT_RECIPIENT_NOT_ACTIVE_RULE, RECIPIENT_SET_HANDLE_MISMATCH_RULE,
+    SIGNER_PUB_MISSING_RULE, TRUST_ACTIVE_MEMBER_MISMATCH_RULE,
+    TRUST_APPROVAL_EVIDENCE_MISMATCH_RULE, TRUST_NON_MEMBER_RULE, TRUST_REJECTED_RULE,
+    TRUST_TARGET_CHANGED_RULE,
+};
 use crate::feature::context::crypto::{build_signing_context, VerifiedSigningContext};
 use crate::feature::trust::judgment::{
     build_active_members_by_kid, enforce_signer_judgment, judge_recipients_trust,
@@ -989,7 +996,7 @@ impl TrustPolicyEvaluator {
         )?;
         let non_member = review.non_member_signer().ok_or_else(|| {
             Error::build_verification_error(
-                "E_TRUST_TARGET_CHANGED".to_string(),
+                TRUST_TARGET_CHANGED_RULE.to_string(),
                 "Reviewed rewrap signer trust changed. Run the command again.".to_string(),
             )
         })?;
@@ -1147,7 +1154,7 @@ impl TrustPolicyEvaluator {
             Err(error)
                 if allow_non_member_review
                     && error.kind() == ErrorKind::Verify
-                    && error.rule() == Some("E_TRUST_NON_MEMBER") =>
+                    && error.rule() == Some(TRUST_NON_MEMBER_RULE) =>
             {
                 (Vec::new(), Some(non_member_review_request(proof, subject)?))
             }
@@ -1186,7 +1193,7 @@ impl TrustPolicyEvaluator {
             // accept a signer the review never saw.
             Err(error)
                 if error.kind() == ErrorKind::Verify
-                    && error.rule() == Some("E_TRUST_NON_MEMBER") =>
+                    && error.rule() == Some(TRUST_NON_MEMBER_RULE) =>
             {
                 accept_reviewed_non_member(proof, exceptions, error)
             }
@@ -1222,7 +1229,7 @@ impl TrustPolicyEvaluator {
             return Ok(());
         }
         Err(Error::build_verification_error(
-            "E_TRUST_ACTIVE_MEMBER_MISMATCH".to_string(),
+            TRUST_ACTIVE_MEMBER_MISMATCH_RULE.to_string(),
             format!(
                 "Mutation key '{}' does not match current member '{}'",
                 key_ctx.kid(),
@@ -1367,7 +1374,7 @@ impl TrustPolicyEvaluator {
         );
         if !matches_current || output_kids.len() != output_count {
             return Err(Error::build_verification_error(
-                "E_TRUST_REJECTED".to_string(),
+                TRUST_REJECTED_RULE.to_string(),
                 "Output recipients must match all current members/active keys".to_string(),
             ));
         }
@@ -1408,7 +1415,7 @@ impl TrustPolicyEvaluator {
             CurrentKeyMatch::Matched => Ok(()),
             CurrentKeyMatch::Missing => Err(build_inactive_recipient_error(kid)),
             CurrentKeyMatch::DocumentMismatch => Err(Error::build_verification_error(
-                "E_ARTIFACT_RECIPIENT_KEY_MISMATCH".to_string(),
+                ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE.to_string(),
                 format!("Output recipient kid '{}' differs from members/active", kid),
             )),
         }
@@ -1483,7 +1490,7 @@ fn accept_reviewed_non_member(
 
 fn build_missing_signer_public_key_error() -> Error {
     Error::build_verification_error(
-        "E_SIGNER_PUB_MISSING".to_string(),
+        SIGNER_PUB_MISSING_RULE.to_string(),
         "Required signer_pub is missing from verified proof".to_string(),
     )
 }
@@ -1577,7 +1584,7 @@ fn enforce_recipient_handle_consistency(
         return Ok(());
     };
     Err(Error::build_verification_error(
-        "E_RECIPIENT_SET_HANDLE_MISMATCH".to_string(),
+        RECIPIENT_SET_HANDLE_MISMATCH_RULE.to_string(),
         format!(
             "Artifact recipient label differs from members/active.\n\
              Kid: {}\n\
@@ -1590,7 +1597,7 @@ fn enforce_recipient_handle_consistency(
 
 fn build_inactive_recipient_error(kid: &str) -> Error {
     Error::build_verification_error(
-        "E_ARTIFACT_RECIPIENT_NOT_ACTIVE".to_string(),
+        ARTIFACT_RECIPIENT_NOT_ACTIVE_RULE.to_string(),
         format!(
             "Artifact recipient kid is not active.\n\
              Kid: {}\n\
@@ -1602,7 +1609,7 @@ fn build_inactive_recipient_error(kid: &str) -> Error {
 
 fn build_active_member_not_recipient_error(member: &PublicKey) -> Error {
     Error::build_verification_error(
-        "E_ACTIVE_MEMBER_NOT_RECIPIENT".to_string(),
+        ACTIVE_MEMBER_NOT_RECIPIENT_RULE.to_string(),
         format!(
             "Active member is not a recipient of the artifact.\n\
              Member: {}\n\
@@ -1615,7 +1622,7 @@ fn build_active_member_not_recipient_error(member: &PublicKey) -> Error {
 
 fn build_inactive_mutation_key_error(key_ctx: &KeyContext) -> Error {
     Error::build_verification_error(
-        "E_TRUST_NON_MEMBER".to_string(),
+        TRUST_NON_MEMBER_RULE.to_string(),
         format!(
             "Mutation key is not a current active member.\nmember: {}\nkid: {}",
             key_ctx.member_handle(),
@@ -2013,7 +2020,7 @@ impl KnownKeyApprovalEvidence {
                 .is_none_or(|evidence| !evidence.matches_candidate(candidate))
         {
             return Err(Error::build_verification_error(
-                "E_TRUST_APPROVAL_EVIDENCE_MISMATCH".to_string(),
+                TRUST_APPROVAL_EVIDENCE_MISMATCH_RULE.to_string(),
                 "Known-key approval requires GitHub evidence verified for this candidate"
                     .to_string(),
             ));
@@ -2024,7 +2031,7 @@ impl KnownKeyApprovalEvidence {
             .is_some_and(|evidence| !evidence.matches_candidate(candidate))
         {
             return Err(Error::build_verification_error(
-                "E_TRUST_APPROVAL_EVIDENCE_MISMATCH".to_string(),
+                TRUST_APPROVAL_EVIDENCE_MISMATCH_RULE.to_string(),
                 "GitHub evidence belongs to a different known-key candidate".to_string(),
             ));
         }
@@ -2034,7 +2041,7 @@ impl KnownKeyApprovalEvidence {
             .is_some_and(|key| key != candidate.ssh_attestor_public_key())
         {
             return Err(Error::build_verification_error(
-                "E_TRUST_APPROVAL_EVIDENCE_MISMATCH".to_string(),
+                TRUST_APPROVAL_EVIDENCE_MISMATCH_RULE.to_string(),
                 "SSH attestor evidence differs from the reviewed candidate".to_string(),
             ));
         }

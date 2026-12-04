@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::LOCAL_STATE_WRITE_RESIDUE_RULE;
+use crate::error::codes::LOCAL_STATE_WRITE_RESIDUE_RULE;
 use crate::service::doctor::types::{DoctorCategory, DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::relative::{
     is_write_staging_name, open_scanned_child_dir, scan_child_entries_at, ChildType, DirectoryFd,

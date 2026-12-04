@@ -6,6 +6,7 @@
 
 use crate::crypto::kem::{KemKeyKind, X25519_ENC_SIZE, XWING_ENC_SIZE};
 use crate::crypto::types::data::Enc;
+use crate::error::codes::{DUPLICATE_RECIPIENT_HANDLE_RULE, WRAP_ALG_MISMATCH_RULE};
 use crate::format::codec::base64_public::decode_base64url_nopad_array;
 use crate::model::common::WrapItem;
 use crate::model::identity::{Kid, MemberHandle};
@@ -14,9 +15,6 @@ use crate::support::kid::format_kid_half_display_lossy;
 use crate::support::limits::validate_wrap_count;
 use crate::{Error, Result};
 use std::collections::HashSet;
-
-/// Rule code of a wrap whose suite differs from the KEM key it addresses.
-const WRAP_ALG_MISMATCH_RULE: &str = "E_WRAP_ALG_MISMATCH";
 
 /// HPKE suite identifier carried by `wrap_item.alg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +110,7 @@ fn validate_unique_recipient_handle<'a>(
     }
 
     Err(Error::build_verification_error(
-        "E_DUPLICATE_RECIPIENT_HANDLE".to_string(),
+        DUPLICATE_RECIPIENT_HANDLE_RULE.to_string(),
         format!(
             "{} contains duplicate rh '{}' in wrap",
             context, item.recipient_handle

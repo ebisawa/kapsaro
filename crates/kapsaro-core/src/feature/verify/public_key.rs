@@ -4,7 +4,7 @@
 //! Public key verification.
 
 use crate::crypto::sign::{verify_detached_signature, SigPublicKey};
-use crate::error::KID_INVALID_RULE;
+use crate::error::codes::KID_INVALID_RULE;
 use crate::feature::context::expiry::{
     check_key_expiry, enforce_recipient_key_not_expired, KeyExpiryStatus,
 };

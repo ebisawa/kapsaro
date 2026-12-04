@@ -8,15 +8,13 @@ use crate::crypto::build_crypto_error;
 use crate::crypto::sign::{
     SigKeyKind, SignatureBytes, COMPOSITE_SIGNATURE_SIZE, ED25519_SIGNATURE_SIZE,
 };
+use crate::error::codes::SIG_ALG_MISMATCH_RULE;
 use crate::format::codec::base64_public::decode_base64url_nopad_array;
 use crate::format::sig_key::sig_public_key_kind;
 use crate::model::public_key::PublicKey;
 use crate::model::wire::algorithm;
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::{Error, Result};
-
-/// Rule code of a signature whose algorithm differs from the kind of its signing key.
-const SIG_ALG_MISMATCH_RULE: &str = "E_SIG_ALG_MISMATCH";
 
 /// Signature algorithm identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

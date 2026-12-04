@@ -6,7 +6,7 @@
 //! PrivateKey is authenticated via AEAD with AAD derived from `protected`.
 //! This module also checks the local keystore PublicKey/PrivateKey pairing.
 
-use crate::error::PRIVATE_KEY_MISMATCH_RULE;
+use crate::error::codes::PRIVATE_KEY_MISMATCH_RULE;
 use crate::format::kem_key::{decode_kem_private_key, decode_kem_public_key};
 use crate::format::sig_key::{decode_sig_private_key, decode_sig_public_key};
 use crate::model::private_key::{PrivateKey, PrivateKeyPlaintext};

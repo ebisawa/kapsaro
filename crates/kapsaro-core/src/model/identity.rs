@@ -3,7 +3,7 @@
 
 //! Strongly typed internal identity values.
 
-use crate::error::{KID_INVALID_RULE, MEMBER_HANDLE_INVALID_RULE};
+use crate::error::codes::{KID_INVALID_RULE, MEMBER_HANDLE_INVALID_RULE};
 use crate::support::kid::normalize_kid;
 use crate::support::validation::validate_member_handle;
 use crate::{Error, Result};

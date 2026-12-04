@@ -3,6 +3,7 @@
 
 //! member verify --approve: verify members and add to known_keys.
 
+use crate::error::codes::{KEY_EXPIRED_RULE, TRUST_TARGET_CHANGED_RULE};
 use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
 use crate::feature::member::verification::{
     append_verification_warnings, build_offline_verification_failure, has_github_claim,
@@ -253,7 +254,7 @@ pub fn save_member_approvals(
     let current_members = load_active_member_files_at(&session.workspace)?;
     if current_members != evaluation.active_members {
         return Err(Error::build_verification_error(
-            "E_TRUST_TARGET_CHANGED",
+            TRUST_TARGET_CHANGED_RULE,
             "Workspace members changed during approval. Run the command again.".to_string(),
         ));
     }
@@ -367,7 +368,7 @@ fn enforce_candidate_public_key_active(expires_at: &str) -> Result<()> {
         return Ok(());
     }
     Err(Error::build_verification_error(
-        "E_KEY_EXPIRED".to_string(),
+        KEY_EXPIRED_RULE.to_string(),
         format!(
             "PublicKey has expired.\n\
              Expires at: {}\n\

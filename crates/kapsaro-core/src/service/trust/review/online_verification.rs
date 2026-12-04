@@ -5,6 +5,7 @@
 //! Skips candidates with no binding configured or already verified, and
 //! turns an unresolved result into an error unless non-member acceptance allows it.
 
+use crate::error::codes::TRUST_ONLINE_VERIFY_REQUIRED_RULE;
 use crate::service::online::GitHubOnlineVerifier;
 use crate::service::trust::{TrustApprovalCandidate, TrustApprovalCandidateBuilder};
 use crate::{Error, Result};
@@ -81,7 +82,7 @@ fn needs_online_verification(candidate: &TrustApprovalCandidate) -> bool {
 
 fn build_online_verification_required_error(candidate: &TrustApprovalCandidate) -> Error {
     Error::build_verification_error(
-        "E_TRUST_ONLINE_VERIFY_REQUIRED".to_string(),
+        TRUST_ONLINE_VERIFY_REQUIRED_RULE.to_string(),
         format!(
             "Online verification required for trust approval of '{}' ({}): {}",
             candidate.member_handle(),

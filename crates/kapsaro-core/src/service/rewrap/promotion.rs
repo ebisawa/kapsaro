@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::error::codes::{REWRAP_SELF_PROMOTION_MISMATCH_RULE, TRUST_REJECTED_RULE};
 use crate::feature::trust::judgment::{SelfTrustSet, TrustIdentity};
 use crate::feature::trust::known_keys::{judge_known_key, KnownKeyJudgment};
 use crate::feature::verify::public_key::{
@@ -163,7 +164,7 @@ fn require_promotion_review_available(
         return Ok(());
     }
     Err(Error::build_verification_error(
-        "E_TRUST_REJECTED".to_string(),
+        TRUST_REJECTED_RULE.to_string(),
         "Trust review is required for incoming members.".to_string(),
     ))
 }
@@ -185,7 +186,7 @@ fn is_self_promotion_candidate(
     }
 
     Err(Error::build_verification_error(
-        "E_REWRAP_SELF_PROMOTION_MISMATCH".to_string(),
+        REWRAP_SELF_PROMOTION_MISMATCH_RULE.to_string(),
         format!(
             "Incoming self key '{}' ({}) did not match local keystore identity",
             candidate.review.member_handle, candidate.review.kid

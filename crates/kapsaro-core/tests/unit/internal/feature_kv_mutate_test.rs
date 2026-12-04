@@ -137,18 +137,6 @@ fn remove_bob_recipient(
     rewrap_kv_content(&encrypted, &request).unwrap()
 }
 
-fn set_kv_entry(
-    existing_content: &KvEncContent,
-    entries: &[(String, String)],
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<KvEncContent> {
-    let entries = entries
-        .iter()
-        .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    set_existing_kv_entries(existing_content, &entries, ctx)
-}
-
 #[test]
 fn test_set_kv_entry_keeps_disclosed_for_untouched_entries_after_recipient_removal() {
     let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
@@ -178,12 +166,9 @@ fn test_set_kv_entry_keeps_disclosed_for_untouched_entries_after_recipient_remov
         ),
     ];
     for (scene, key, expected) in scenes {
-        let result = set_kv_entry(
-            &after_remove,
-            &[(key.to_string(), "new_value".to_string())],
-            &ctx,
-        )
-        .unwrap();
+        let result =
+            set_existing_kv_entries(&after_remove, &[KvInputEntry::new(key, "new_value")], &ctx)
+                .unwrap();
 
         let mut flags = extract_disclosed_flags(result.as_str());
         flags.sort();

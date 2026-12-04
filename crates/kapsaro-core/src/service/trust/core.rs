@@ -1394,6 +1394,8 @@ impl TrustPolicyEvaluator {
             .and_then(|kid| self.members.members_by_kid.get(kid));
         Err(match missing_member {
             Some(member) => build_active_member_not_recipient_error(member),
+            // Unreachable: the difference is derived from this same member table.
+            // Reject anyway so the check can never fail open.
             None => Error::build_verification_error(
                 "E_ACTIVE_MEMBER_NOT_RECIPIENT".to_string(),
                 "Artifact recipients differ from the current active members".to_string(),

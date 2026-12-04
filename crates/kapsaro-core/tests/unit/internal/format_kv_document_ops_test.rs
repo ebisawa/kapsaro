@@ -582,18 +582,6 @@ fn kv_head_field(content: &str, field: &str) -> String {
     }
 }
 
-fn set_kv_entry(
-    existing_content: &KvEncContent,
-    entries: &[(String, String)],
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<KvEncContent> {
-    let entries = entries
-        .iter()
-        .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    set_existing_kv_entries(existing_content, &entries, ctx)
-}
-
 fn assert_preserved_document_state(before: &str, after: &str, retained: &[&str]) {
     for field in ["sid", "created_at"] {
         assert_eq!(
@@ -630,9 +618,12 @@ fn test_set_preserves_document_state() {
         let new_key = format!("KEY{}", entries.len() + 1);
         let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
         let content = KvEncContent::new_unchecked(initial.clone());
-        let result = set_kv_entry(
+        let result = set_existing_kv_entries(
             &content,
-            &[(new_key.clone(), format!("value{}", entries.len() + 1))],
+            &[KvInputEntry::new(
+                new_key.clone(),
+                format!("value{}", entries.len() + 1),
+            )],
             &ctx,
         )
         .unwrap();

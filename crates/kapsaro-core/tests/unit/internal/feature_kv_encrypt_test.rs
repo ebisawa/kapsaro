@@ -214,42 +214,16 @@ fn test_set_new_kv_entries_writes_every_entry_for_the_workspace_recipients() {
 
 #[test]
 fn test_set_existing_kv_entries_keeps_the_existing_keys_and_adds_the_new_ones() {
-    let scenes = [
-        (
-            "one entry",
-            ("API_KEY", "secret123"),
-            &[("DATABASE_URL", "postgres://localhost")][..],
-        ),
-        (
-            "several entries",
-            ("EXISTING_KEY", "existing_value"),
-            &[("NEW_KEY_1", "value1"), ("NEW_KEY_2", "value2")][..],
-        ),
-    ];
-    for (scene, (existing_key, existing_value), added) in scenes {
-        let kv_map = std::collections::HashMap::from([(
-            existing_key.to_string(),
-            existing_value.to_string(),
-        )]);
-        let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-        let existing_content =
-            KvEncContent::new_unchecked(build_test_kv_enc_content(&temp_dir, &kv_map));
-        let keystore_root = temp_dir.path().join("keys");
-        let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-        let key_ctx = setup_member_key_context(
-            &temp_dir,
-            ALICE_MEMBER_HANDLE,
-            kids.first().map(String::as_str),
-        );
-        let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
+    let (_temp_dir, existing, key_ctx) =
+        build_alice_only_document(&[("EXISTING_KEY", "existing_value")]);
+    let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
+    let added = [("NEW_KEY_1", "value1"), ("NEW_KEY_2", "value2")];
 
-        let result =
-            set_existing_kv_entries(&existing_content, &input_entries(added), &ctx).unwrap();
+    let result = set_existing_kv_entries(&existing, &input_entries(&added), &ctx).unwrap();
 
-        assert!(result.as_str().contains(existing_key), "{scene}");
-        for (key, _) in added {
-            assert!(result.as_str().contains(key), "{scene}: {key}");
-        }
+    assert!(result.as_str().contains("EXISTING_KEY"));
+    for (key, _) in added {
+        assert!(result.as_str().contains(key), "{key}");
     }
 }
 
@@ -319,8 +293,10 @@ fn wrap_line(document: &str) -> &str {
         .expect("document has a WRAP line")
 }
 
-/// An alice-only document with its API_KEY entry and alice's crypto context.
-fn build_alice_only_document() -> (
+/// An alice-only document with the given entries and alice's crypto context.
+fn build_alice_only_document(
+    entries: &[(&str, &str)],
+) -> (
     TempDir,
     KvEncContent,
     crate::feature::context::crypto::CryptoContext,
@@ -335,14 +311,17 @@ fn build_alice_only_document() -> (
     let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
     let existing_content = KvEncContent::new_unchecked(build_test_kv_enc_content(
         &temp_dir,
-        &std::collections::HashMap::from([("API_KEY".to_string(), "secret123".to_string())]),
+        &entries
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<std::collections::HashMap<_, _>>(),
     ));
     (temp_dir, existing_content, key_ctx)
 }
 
 #[test]
 fn test_set_existing_kv_entries_keeps_the_wrap_line_and_stays_readable() {
-    let (_temp_dir, existing, key_ctx) = build_alice_only_document();
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document(&[("API_KEY", "secret123")]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
     let result = set_existing_kv_entries(
@@ -367,7 +346,7 @@ fn test_set_existing_kv_entries_keeps_the_wrap_line_and_stays_readable() {
 
 #[test]
 fn test_unset_kv_entry_keeps_the_wrap_line_and_stays_readable() {
-    let (_temp_dir, existing, key_ctx) = build_alice_only_document();
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document(&[("API_KEY", "secret123")]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     let with_second = set_existing_kv_entries(
         &existing,

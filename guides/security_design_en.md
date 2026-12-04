@@ -608,7 +608,7 @@ Reusing the same SSH key across both roles is cryptographically safe because the
 | X-Wing Public Key (KEM) | 1216 bytes | Expanded from the seed | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
 | X25519 Private Key (KEM) | 256 bits | CSPRNG | HPKE decapsulation (open) | Defines canonical `kid` (§B) | Mandatory (MUST) |
 | X25519 Public Key (KEM) | 256 bits | Scalar multiplication of KEM SK | HPKE encapsulation (seal) | Defines canonical `kid` (§B) | Optional (public) |
-| Composite Private Key (Sign) | 512 bits (two 32-byte seeds: ML-DSA-65 and Ed25519) | CSPRNG; both seeds are generated fresh | Digital signature generation; the expanded ML-DSA signing key is derived when needed and is not stored | Corresponds to artifact `kid` (§B) | Mandatory (MUST) |
+| Composite Private Key (Sign) | 512 bits (two 32-byte seeds: ML-DSA-65 and Ed25519) | CSPRNG; both seeds are generated fresh | Digital signature generation; the expanded ML-DSA signing key is derived once when the key is loaded, kept in memory, and not stored | Corresponds to artifact `kid` (§B) | Mandatory (MUST) |
 | Composite Public Key (Verify) | 1984 bytes | Derived from the two seeds | Digital signature verification | Defines canonical `kid` (§B) | Optional (public) |
 | Ed25519 Private Key (Sign) | 256 bits | CSPRNG | Digital signature generation | Corresponds to artifact `kid` (§B) | Mandatory (MUST) |
 | Ed25519 Public Key (Verify) | 256 bits | Derive the signing scalar from the seed and multiply the curve base point | Digital signature verification | Defines canonical `kid` (§B) | Optional (public) |

@@ -269,18 +269,23 @@ kapsaro init --member-handle alice@example.com
 Output:
 
 ```
+No local key found for 'alice@example.com'. Generating a new key...
+
+Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
+SSH signature determinism: OK
+
+Generated key for 'alice@example.com':
+  Key ID: 7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
+  KEM: MLKEM768-X25519
+  Signature: MLDSA65-Ed25519-SHA512
+  Expires: 2027-03-19
 Creating workspace .kapsaro/
   Created members/active/
   Created members/incoming/
   Created secrets/
-Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
-SSH signature determinism: OK
-Generated and activated key for 'alice@example.com':
-  Key ID: 7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
-  KEM: MLKEM768-X25519
-  Signature: MLDSA65-Ed25519-SHA512
-  Expires: 2027-03-19T00:00:00Z
 Added 'alice@example.com' to members/active/
+
+Ready! Commit .kapsaro/ to your repository.
 ```
 
 `kapsaro init` performs these steps:
@@ -348,12 +353,16 @@ kapsaro join --member-handle bob@example.com
 Output:
 
 ```
+No local key found for 'bob@example.com'. Generating a new key...
+
 Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
-Generated and activated key for 'bob@example.com':
+SSH signature determinism: OK
+
+Generated key for 'bob@example.com':
   Key ID: 9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
   KEM: MLKEM768-X25519
   Signature: MLDSA65-Ed25519-SHA512
-  Expires: 2027-03-19T00:00:00Z
+  Expires: 2027-03-19
 Added 'bob@example.com' to members/incoming/
 
 Ready! Create a PR to share your public key with the team.

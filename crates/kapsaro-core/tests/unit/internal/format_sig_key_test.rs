@@ -254,58 +254,37 @@ fn test_private_key_with_wrong_identifiers_error() {
 }
 
 #[test]
-fn test_composite_public_key_with_invalid_ed25519_point_error() {
-    let mut akp = akp_public(SigKeyKind::MlDsa65Ed25519);
-    let (_, public) = generate(SigKeyKind::MlDsa65Ed25519);
-    let mut bytes = public.as_slice().to_vec();
-    // y = 2 is not the y coordinate of any curve point.
-    let tail = bytes.len() - ED25519_PUBLIC_KEY_SIZE;
-    bytes[tail..].fill(0);
-    bytes[tail] = 2;
-    akp.pub_ = encode_base64url_nopad(&bytes);
-    assert_error_contains(
-        decode_sig_public_key(&JwkSigPublicKey::Akp(akp)),
-        "Invalid Ed25519 public key",
-    );
+fn test_public_key_with_rejected_ed25519_point_error() {
+    // y = 2 is not the y coordinate of any curve point; y = 1 is the small-order identity.
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        for y in [1u8, 2u8] {
+            assert_error_contains(
+                decode_sig_public_key(&public_key_with_ed25519_point(kind, y)),
+                "Invalid Ed25519 public key",
+            );
+        }
+    }
 }
 
-#[test]
-fn test_ed25519_public_key_with_invalid_point_error() {
-    let mut okp = okp_public(SigKeyKind::Ed25519);
-    let mut bytes = [0u8; ED25519_PUBLIC_KEY_SIZE];
-    bytes[0] = 2;
-    okp.x = encode_base64url_nopad(&bytes);
-    assert_error_contains(
-        decode_sig_public_key(&JwkSigPublicKey::Okp(okp)),
-        "Invalid Ed25519 public key",
-    );
-}
-
-#[test]
-fn test_ed25519_public_key_with_small_order_point_error() {
-    let mut okp = okp_public(SigKeyKind::Ed25519);
+fn public_key_with_ed25519_point(kind: SigKeyKind, y: u8) -> JwkSigPublicKey {
     let mut point = [0u8; ED25519_PUBLIC_KEY_SIZE];
-    point[0] = 1;
-    okp.x = encode_base64url_nopad(&point);
-    assert_error_contains(
-        decode_sig_public_key(&JwkSigPublicKey::Okp(okp)),
-        "Invalid Ed25519 public key",
-    );
-}
-
-#[test]
-fn test_composite_public_key_with_small_order_ed25519_half_error() {
-    let mut akp = akp_public(SigKeyKind::MlDsa65Ed25519);
-    let (_, public) = generate(SigKeyKind::MlDsa65Ed25519);
-    let mut bytes = public.as_slice().to_vec();
-    let tail = bytes.len() - ED25519_PUBLIC_KEY_SIZE;
-    bytes[tail..].fill(0);
-    bytes[tail] = 1;
-    akp.pub_ = encode_base64url_nopad(&bytes);
-    assert_error_contains(
-        decode_sig_public_key(&JwkSigPublicKey::Akp(akp)),
-        "Invalid Ed25519 public key",
-    );
+    point[0] = y;
+    match kind {
+        SigKeyKind::Ed25519 => {
+            let mut okp = okp_public(kind);
+            okp.x = encode_base64url_nopad(&point);
+            JwkSigPublicKey::Okp(okp)
+        }
+        SigKeyKind::MlDsa65Ed25519 => {
+            let mut akp = akp_public(kind);
+            let (_, public) = generate(kind);
+            let mut bytes = public.as_slice().to_vec();
+            let tail = bytes.len() - ED25519_PUBLIC_KEY_SIZE;
+            bytes[tail..].copy_from_slice(&point);
+            akp.pub_ = encode_base64url_nopad(&bytes);
+            JwkSigPublicKey::Akp(akp)
+        }
+    }
 }
 
 #[test]

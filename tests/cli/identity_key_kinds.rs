@@ -6,7 +6,8 @@
 
 use crate::cli::common::{
     approve_member_key, approve_rewrap_with_new_member, assert_member_set_review_success, cmd,
-    encrypt_file_with_member_set_review, Fixture, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    encrypt_file_with_member_set_review, find_doctor_check, Fixture, BOB_MEMBER_HANDLE,
+    TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use serde_json::Value;
@@ -108,18 +109,6 @@ fn member_show_text(fixture: &Fixture, member_handle: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn doctor_report(fixture: &Fixture) -> Value {
-    let output = cmd()
-        .args(["doctor", "--json", "--member-handle", TEST_MEMBER_HANDLE])
-        .arg("--workspace")
-        .arg(fixture.workspace.path())
-        .env("KAPSARO_HOME", fixture.home.path())
-        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_priv)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
 fn owner_rewraps(fixture: &Fixture) {
     let mut command = fixture.rewrap_command(&[]);
     assert_member_set_review_success(&mut command);
@@ -208,18 +197,6 @@ fn inspect_json(path: &Path) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn doctor_check<'a>(report: &'a Value, id: &str, subject_suffix: Option<&str>) -> &'a Value {
-    report["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|check| {
-            check["id"] == id
-                && subject_suffix.is_none_or(|suffix| check["subject"].to_string().contains(suffix))
-        })
-        .unwrap_or_else(|| panic!("doctor reported no {id} check: {report}"))
-}
-
 #[test]
 fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
     let fixture = Fixture::with_init_args(DEFAULT_KEYS);
@@ -251,20 +228,20 @@ fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
         .contains("MLKEM768-X25519 + MLDSA65-Ed25519-SHA512"));
     assert!(member_show_text(&fixture, BOB_MEMBER_HANDLE).contains("X25519 + Ed25519"));
 
-    let report = doctor_report(&fixture);
-    let members = doctor_check(&report, "members.active.sig", None);
+    let report = fixture.doctor_report();
+    let members = find_doctor_check(&report, "members.active.sig", None);
     assert_eq!(members["status"], "ok");
     assert_eq!(
         members["message"],
         format!("Verified active members with Ed25519 signing keys: {BOB_MEMBER_HANDLE}")
     );
-    let composite = doctor_check(&report, "artifact.signature_alg", Some("default.kvenc"));
+    let composite = find_doctor_check(&report, "artifact.signature_alg", Some("default.kvenc"));
     assert_eq!(composite["status"], "ok");
     assert_eq!(
         composite["message"],
         "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
     );
-    let classical = doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
+    let classical = find_doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
     assert_eq!(classical["status"], "ok");
     assert_eq!(classical["message"], "Signed with Ed25519 (eddsa-ed25519)");
     assert_ne!(report["status"], "fail", "{report}");

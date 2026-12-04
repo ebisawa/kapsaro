@@ -14,6 +14,7 @@ pub struct SecretArray<const N: usize>(Zeroizing<[u8; N]>);
 
 impl<const N: usize> SecretArray<N> {
     /// Wrap fixed-size secret bytes.
+    #[cfg(test)]
     pub fn new(bytes: [u8; N]) -> Self {
         Self(Zeroizing::new(bytes))
     }

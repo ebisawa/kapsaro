@@ -194,29 +194,13 @@ pub fn install_active_key_of_kinds(
     sig_kind: SigKeyKind,
 ) -> String {
     use kapsaro_core::test_support::storage::keystore::active::set_active_kid;
-    use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
 
-    let keystore_root = home.join("keys");
-    let ssh_priv = home.join(".ssh").join("test_ed25519");
-    let ssh_pub = std::fs::read_to_string(home.join(".ssh").join("test_ed25519.pub"))
-        .expect("test ssh public key")
-        .trim()
-        .to_string();
+    let (ssh_priv, ssh_pub) = load_test_ssh_key(home);
     let (plaintext, public_key) =
         keygen_test_with_kinds(kem_kind, sig_kind, member_handle, &ssh_priv, &ssh_pub)
             .expect("generate test key");
-    let kid = public_key.protected.kid.clone();
-    let private_key = build_test_private_key(&plaintext, member_handle, &kid, &ssh_priv, &ssh_pub)
-        .expect("protect test private key");
-    save_key_pair_atomic(
-        &keystore_root,
-        member_handle,
-        &kid,
-        &private_key,
-        &public_key,
-    )
-    .expect("save test key pair");
-    set_active_kid(member_handle, &kid, &keystore_root).expect("activate test key");
+    let kid = save_protected_key_pair(home, member_handle, &plaintext, &public_key);
+    set_active_kid(member_handle, &kid, &home.join("keys")).expect("activate test key");
     kid
 }
 
@@ -230,13 +214,7 @@ pub fn install_key_with_mismatched_signing_key(
     member_handle: &str,
     sig_kind: SigKeyKind,
 ) -> String {
-    use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
-
-    let ssh_priv = home.join(".ssh").join("test_ed25519");
-    let ssh_pub = std::fs::read_to_string(home.join(".ssh").join("test_ed25519.pub"))
-        .expect("test ssh public key")
-        .trim()
-        .to_string();
+    let (ssh_priv, ssh_pub) = load_test_ssh_key(home);
     let generate = || {
         keygen_test_with_kinds(
             KemKeyKind::X25519,
@@ -250,15 +228,39 @@ pub fn install_key_with_mismatched_signing_key(
     let (plaintext, public_key) = generate();
     let (other, _) = generate();
     let swapped = replace_private_signing_key(&plaintext, &other);
+    save_protected_key_pair(home, member_handle, &swapped, &public_key)
+}
+
+/// Read the SSH key pair of the test home: the private key path and the public key line.
+fn load_test_ssh_key(home: &Path) -> (std::path::PathBuf, String) {
+    let ssh_priv = home.join(".ssh").join("test_ed25519");
+    let ssh_pub = std::fs::read_to_string(home.join(".ssh").join("test_ed25519.pub"))
+        .expect("test ssh public key")
+        .trim()
+        .to_string();
+    (ssh_priv, ssh_pub)
+}
+
+/// Protect the private key with the test SSH key, save the key pair atomically
+/// under `<home>/keys` and return its key id.
+fn save_protected_key_pair(
+    home: &Path,
+    member_handle: &str,
+    plaintext: &PrivateKeyPlaintext,
+    public_key: &PublicKey,
+) -> String {
+    use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
+
+    let (ssh_priv, ssh_pub) = load_test_ssh_key(home);
     let kid = public_key.protected.kid.clone();
-    let private_key = build_test_private_key(&swapped, member_handle, &kid, &ssh_priv, &ssh_pub)
+    let private_key = build_test_private_key(plaintext, member_handle, &kid, &ssh_priv, &ssh_pub)
         .expect("protect test private key");
     save_key_pair_atomic(
         &home.join("keys"),
         member_handle,
         &kid,
         &private_key,
-        &public_key,
+        public_key,
     )
     .expect("save test key pair");
     kid

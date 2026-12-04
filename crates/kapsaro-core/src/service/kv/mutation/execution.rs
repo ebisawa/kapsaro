@@ -16,16 +16,12 @@
 
 use crate::feature::artifact::artifact_recipient_evidence;
 use crate::feature::kv::import::parse_dotenv_entries;
-use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, unset_kv_entry_with_recipients, KvRecipientSnapshot,
-    KvWriteContext,
-};
+use crate::feature::kv::mutate::{set_new_kv_entries, KvRecipientSnapshot, KvWriteContext};
 use crate::feature::kv::types::KvInputEntry;
 use crate::feature::trust::recipient_sets::ArtifactRecipientSet;
 use crate::format::content::KvEncContent;
 use crate::service::artifact::readable_output::ensure_readable_output;
 use crate::service::artifact::verified::EncArtifactKind;
-use crate::service::errors::build_kv_key_not_found_error;
 use crate::service::key::RecipientKeys;
 use crate::service::kv::{AuthorizedKvMutation, KvEncArtifact, KvMutationOperation};
 use crate::service::trust::review::{
@@ -120,9 +116,8 @@ where
 {
     execute_kv_mutation(
         plan,
-        |existing_content, recipients, ctx| {
-            let encrypted =
-                set_kv_entry_with_recipients(existing_content, &entries, recipients, ctx)?;
+        |recipients, ctx| {
+            let encrypted = set_new_kv_entries(&entries, recipients, ctx)?;
             Ok(encrypted.as_str().to_owned())
         },
         KvMutationOperation::Set,
@@ -145,11 +140,10 @@ where
 {
     execute_kv_mutation(
         plan,
-        |existing_content, recipients, ctx| {
-            let kv_content = existing_content
-                .ok_or_else(|| Error::build_config_error("File content is required".to_string()))?;
-            unset_kv_entry_with_recipients(kv_content, key, recipients, ctx)
-                .map_err(|e| build_kv_key_not_found_error(e, &plan.review.target().file_path, key))
+        |_, _| {
+            Err(Error::build_config_error(
+                "File content is required".to_string(),
+            ))
         },
         KvMutationOperation::Unset,
         |authorized| {
@@ -184,7 +178,7 @@ fn execute_kv_mutation<F, AuthorizedOperation>(
     mut confirm_recipient_set: impl FnMut(&ArtifactRecipientTrustOutcome, &str) -> Result<bool>,
 ) -> Result<()>
 where
-    F: FnOnce(Option<&KvEncContent>, &KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
+    F: FnOnce(&KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
     AuthorizedOperation: FnOnce(&AuthorizedKvMutation<'_>) -> Result<String>,
 {
     plan.review.ensure_current(&plan.capabilities)?;
@@ -220,7 +214,7 @@ fn review_kv_mutation<'a, F, ConfirmRecipientSet>(
     confirm_recipient_set: &mut ConfirmRecipientSet,
 ) -> Result<ReviewedKvMutation<'a>>
 where
-    F: FnOnce(Option<&KvEncContent>, &KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
+    F: FnOnce(&KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
     ConfirmRecipientSet: FnMut(&ArtifactRecipientTrustOutcome, &str) -> Result<bool>,
 {
     let Some(existing) = plan.review.existing_content() else {
@@ -270,14 +264,14 @@ fn review_new_kv_mutation<F, ConfirmRecipientSet>(
     confirm_recipient_set: &mut ConfirmRecipientSet,
 ) -> Result<NewKvMutation>
 where
-    F: FnOnce(Option<&KvEncContent>, &KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
+    F: FnOnce(&KvRecipientSnapshot, &KvWriteContext<'_>) -> Result<String>,
     ConfirmRecipientSet: FnMut(&ArtifactRecipientTrustOutcome, &str) -> Result<bool>,
 {
     let write_ctx = KvWriteContext::new(
         plan.capabilities.trust().owner().as_str(),
         plan.capabilities.key_context().inner(),
     );
-    let encrypted = create_operation(None, plan.review.recipients(), &write_ctx)?;
+    let encrypted = create_operation(plan.review.recipients(), &write_ctx)?;
     ensure_readable_output(EncArtifactKind::Kv, &encrypted)?;
     let content = plan.review.encrypted_content(encrypted.clone());
     let sid = review_new_kv_recipient_set(plan, &content, confirm_recipient_set)?;

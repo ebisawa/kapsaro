@@ -53,7 +53,7 @@ impl SuiteNotice {
         }
         if self.history_exposure {
             warnings.push(format!(
-                "Adding X25519 recipients keeps the current content key, so earlier versions of {path} become decryptable through the new X25519 wraps."
+                "X25519 wraps were added to {path} under its current content key, so earlier versions of it become decryptable through the new X25519 wraps."
             ));
         }
         warnings

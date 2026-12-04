@@ -7,7 +7,7 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, unset_kv_entry_with_recipients, KvRecipientSnapshot,
+    set_existing_kv_entries, set_new_kv_entries, unset_kv_entry, KvRecipientSnapshot,
     KvWriteContext,
 };
 use crate::feature::kv::types::KvInputEntry;
@@ -592,22 +592,17 @@ fn set_kv_entry(
     workspace_root: &std::path::Path,
     ctx: &KvWriteContext<'_>,
 ) -> kapsaro_core::Result<KvEncContent> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
     let entries = entries
         .iter()
         .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
         .collect::<Vec<_>>();
-    set_kv_entry_with_recipients(existing_content, &entries, &recipients, ctx)
-}
-
-fn unset_kv_entry(
-    content: &KvEncContent,
-    key: &str,
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<String> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
-    unset_kv_entry_with_recipients(content, key, &recipients, ctx)
+    match existing_content {
+        None => {
+            let recipients = build_recipient_snapshot(workspace_root)?;
+            set_new_kv_entries(&entries, &recipients, ctx)
+        }
+        Some(content) => set_existing_kv_entries(content, &entries, ctx),
+    }
 }
 
 fn build_recipient_snapshot(
@@ -673,11 +668,11 @@ fn test_set_preserves_document_state() {
 
 #[test]
 fn test_unset_preserves_document_state() {
-    let (initial, key_ctx, temp, _ssh_temp) =
+    let (initial, key_ctx, _temp, _ssh_temp) =
         setup_mutation_test_ctx(&[("KEY1", "value1"), ("KEY2", "value2")]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     let content = KvEncContent::new_unchecked(initial.clone());
-    let result = unset_kv_entry(&content, "KEY1", &temp.path().join("workspace"), &ctx).unwrap();
+    let result = unset_kv_entry(&content, "KEY1", &ctx).unwrap();
     assert_preserved_document_state(&initial, &result, &["KEY2"]);
     assert!(kv_entry_token(&result, "KEY1").is_none());
 }

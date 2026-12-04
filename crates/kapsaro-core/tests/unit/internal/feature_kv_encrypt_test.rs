@@ -10,7 +10,7 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::decrypt::decrypt_kv_single_entry_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, unset_kv_entry_with_recipients, KvRecipientSnapshot,
+    set_existing_kv_entries, set_new_kv_entries, unset_kv_entry, KvRecipientSnapshot,
     KvWriteContext,
 };
 use crate::feature::kv::types::KvInputEntry;
@@ -96,22 +96,17 @@ fn set_kv_entry(
     workspace_root: &std::path::Path,
     ctx: &KvWriteContext<'_>,
 ) -> kapsaro_core::Result<KvEncContent> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
     let entries = entries
         .iter()
         .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
         .collect::<Vec<_>>();
-    set_kv_entry_with_recipients(existing_content, &entries, &recipients, ctx)
-}
-
-fn unset_kv_entry(
-    content: &KvEncContent,
-    key: &str,
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<String> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
-    unset_kv_entry_with_recipients(content, key, &recipients, ctx)
+    match existing_content {
+        None => {
+            let recipients = build_recipient_snapshot(workspace_root)?;
+            set_new_kv_entries(&entries, &recipients, ctx)
+        }
+        Some(content) => set_existing_kv_entries(content, &entries, ctx),
+    }
 }
 
 #[test]
@@ -280,13 +275,7 @@ fn test_unset_kv_entry() {
 
     // Unset key
     let existing_content = KvEncContent::new_unchecked(existing_content);
-    let result = unset_kv_entry(
-        &existing_content,
-        "API_KEY",
-        &temp_dir.path().join("workspace"),
-        &ctx,
-    )
-    .unwrap();
+    let result = unset_kv_entry(&existing_content, "API_KEY", &ctx).unwrap();
 
     // Verify result doesn't contain removed key
     assert!(!result.contains("API_KEY"));
@@ -315,12 +304,7 @@ fn test_unset_kv_entry_not_found() {
 
     // Unset non-existent key
     let existing_content = KvEncContent::new_unchecked(existing_content);
-    let result = unset_kv_entry(
-        &existing_content,
-        "NONEXISTENT",
-        &temp_dir.path().join("workspace"),
-        &ctx,
-    );
+    let result = unset_kv_entry(&existing_content, "NONEXISTENT", &ctx);
 
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("not found"));
@@ -387,9 +371,21 @@ fn test_set_kv_entry_multiple_entries_existing_file() {
     assert!(result.as_str().contains("NEW_KEY_2"));
 }
 
-#[test]
-fn test_set_kv_entry_existing_file_uses_current_workspace_recipients() {
-    let (temp_dir, workspace_dir) =
+/// The raw WRAP line of a kv-enc document, as written.
+fn wrap_line(document: &str) -> &str {
+    document
+        .lines()
+        .find(|line| line.starts_with(":WRAP "))
+        .expect("document has a WRAP line")
+}
+
+/// An alice-only document inside a workspace that has since gained bob.
+fn build_alice_only_document_in_two_member_workspace() -> (
+    TempDir,
+    KvEncContent,
+    crate::feature::context::crypto::CryptoContext,
+) {
+    let (temp_dir, _workspace_dir) =
         setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, "bob@example.com"]);
     let keystore_root = temp_dir.path().join("keys");
     let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
@@ -402,67 +398,52 @@ fn test_set_kv_entry_existing_file_uses_current_workspace_recipients() {
         &temp_dir,
         &std::collections::HashMap::from([("API_KEY".to_string(), "secret123".to_string())]),
     ));
-    let recipients = build_recipient_snapshot(&workspace_dir).unwrap();
+    (temp_dir, existing_content, key_ctx)
+}
+
+#[test]
+fn test_set_existing_kv_entries_keeps_the_wrap_line_and_stays_readable() {
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document_in_two_member_workspace();
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
-    let result = set_kv_entry_with_recipients(
-        Some(&existing_content),
+    let result = set_existing_kv_entries(
+        &existing,
         &[KvInputEntry::new("DATABASE_URL", "postgres://localhost")],
-        &recipients,
         &ctx,
     )
     .unwrap();
 
-    let wrap = parse_kv_document(result.as_str()).unwrap().wrap;
-    let mut recipient_handles = wrap
-        .wrap
-        .iter()
-        .map(|item| item.recipient_handle.clone())
-        .collect::<Vec<_>>();
-    recipient_handles.sort();
+    assert_eq!(wrap_line(result.as_str()), wrap_line(existing.as_str()));
+    let handles = extract_recipients_from_wrap(&parse_kv_document(result.as_str()).unwrap().wrap);
+    assert_eq!(handles, vec![ALICE_MEMBER_HANDLE.to_string()]);
     assert_eq!(
-        recipient_handles,
-        vec![
-            ALICE_MEMBER_HANDLE.to_string(),
-            "bob@example.com".to_string()
-        ]
+        decrypt_kv_value(&result, ALICE_MEMBER_HANDLE, &key_ctx, "API_KEY").unwrap(),
+        "secret123"
+    );
+    assert_eq!(
+        decrypt_kv_value(&result, ALICE_MEMBER_HANDLE, &key_ctx, "DATABASE_URL").unwrap(),
+        "postgres://localhost"
     );
 }
 
 #[test]
-fn test_unset_kv_entry_existing_file_uses_current_workspace_recipients() {
-    let (temp_dir, workspace_dir) =
-        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, "bob@example.com"]);
-    let keystore_root = temp_dir.path().join("keys");
-    let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
-        .unwrap()
-        .first()
-        .unwrap()
-        .clone();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
-    let existing_content = KvEncContent::new_unchecked(build_test_kv_enc_content(
-        &temp_dir,
-        &std::collections::HashMap::from([("API_KEY".to_string(), "secret123".to_string())]),
-    ));
-    let recipients = build_recipient_snapshot(&workspace_dir).unwrap();
+fn test_unset_kv_entry_keeps_the_wrap_line_and_stays_readable() {
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document_in_two_member_workspace();
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
+    let with_second = set_existing_kv_entries(
+        &existing,
+        &[KvInputEntry::new("DATABASE_URL", "postgres://localhost")],
+        &ctx,
+    )
+    .unwrap();
 
-    let result =
-        unset_kv_entry_with_recipients(&existing_content, "API_KEY", &recipients, &ctx).unwrap();
+    let result = unset_kv_entry(&with_second, "DATABASE_URL", &ctx).unwrap();
 
-    let wrap = parse_kv_document(&result).unwrap().wrap;
-    let mut recipient_handles = wrap
-        .wrap
-        .iter()
-        .map(|item| item.recipient_handle.clone())
-        .collect::<Vec<_>>();
-    recipient_handles.sort();
+    assert_eq!(wrap_line(&result), wrap_line(existing.as_str()));
+    let result = KvEncContent::new_unchecked(result);
     assert_eq!(
-        recipient_handles,
-        vec![
-            ALICE_MEMBER_HANDLE.to_string(),
-            "bob@example.com".to_string()
-        ]
+        decrypt_kv_value(&result, ALICE_MEMBER_HANDLE, &key_ctx, "API_KEY").unwrap(),
+        "secret123"
     );
 }
 
@@ -482,8 +463,7 @@ fn test_set_kv_entry_new_file_uses_recipients_snapshot_not_pub_key_source() {
     let mut ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     ctx.token_codec = Some(TokenCodec::JsonJcs);
 
-    let result = set_kv_entry_with_recipients(
-        None,
+    let result = set_new_kv_entries(
         &[KvInputEntry::new("DATABASE_URL", "postgres://localhost")],
         &recipients,
         &ctx,

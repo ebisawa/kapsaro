@@ -7,7 +7,7 @@ use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, KvRecipientSnapshot, KvWriteContext,
+    set_existing_kv_entries, set_new_kv_entries, KvRecipientSnapshot, KvWriteContext,
 };
 use crate::feature::kv::types::KvInputEntry;
 use crate::feature::rewrap::{rewrap_content, RewrapRequest};
@@ -159,12 +159,17 @@ fn set_kv_entry(
     workspace_root: &std::path::Path,
     ctx: &KvWriteContext<'_>,
 ) -> kapsaro_core::Result<KvEncContent> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
     let entries = entries
         .iter()
         .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
         .collect::<Vec<_>>();
-    set_kv_entry_with_recipients(existing_content, &entries, &recipients, ctx)
+    match existing_content {
+        None => {
+            let recipients = build_recipient_snapshot(workspace_root)?;
+            set_new_kv_entries(&entries, &recipients, ctx)
+        }
+        Some(content) => set_existing_kv_entries(content, &entries, ctx),
+    }
 }
 
 #[test]

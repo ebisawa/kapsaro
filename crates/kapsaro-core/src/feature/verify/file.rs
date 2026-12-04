@@ -45,7 +45,8 @@ pub fn verify_file_document_report(doc: &FileEncDocument) -> SignatureVerificati
 
 /// Verify signature of FileEncDocument and return VerifiedFileEncDocument wrapper.
 ///
-/// Returns `Ok(VerifiedFileEncDocument)` if signature is valid, error otherwise.
+/// Returns `Ok(VerifiedFileEncDocument)` if the signature is valid and the outer sid
+/// equals the payload sid, error otherwise.
 pub fn verify_file_document(doc: &FileEncDocument) -> Result<VerifiedFileEncDocument> {
     validate_wrap_items(&doc.protected.wrap, "Document")?;
     let signature = &doc.signature;

@@ -1271,34 +1271,43 @@ fn key_replacement_of(
 }
 
 #[test]
-fn test_key_replacement_notice_names_the_replaced_recipients_of_a_kv_artifact() {
-    let notice = key_replacement_of(EncArtifactKind::Kv, &[BOB], RewrapOptions::new()).unwrap();
-
-    assert_eq!(notice.replaced_recipients, vec![BOB.to_string()]);
-}
-
-#[test]
-fn test_key_replacement_notice_is_not_owed_for_a_file_artifact() {
-    assert_eq!(
-        key_replacement_of(EncArtifactKind::File, &[BOB], RewrapOptions::new()),
-        None
-    );
-}
-
-#[test]
-fn test_key_replacement_notice_is_not_owed_when_the_content_key_is_regenerated() {
-    let options = RewrapOptions::new().with_rotate_key(true);
-    assert_eq!(
-        key_replacement_of(EncArtifactKind::Kv, &[BOB], options),
-        None
-    );
-}
-
-#[test]
-fn test_key_replacement_notice_yields_to_the_suite_rotation_advice() {
-    let notice = key_replacement_of(EncArtifactKind::Kv, &[ALICE, BOB], RewrapOptions::new());
-
-    assert_eq!(notice, None);
+fn test_key_replacement_notice_is_owed_only_when_the_kv_content_key_is_kept() {
+    let rotate = RewrapOptions::new().with_rotate_key(true);
+    let scenes = [
+        (
+            "names the replaced recipients of a kv artifact",
+            EncArtifactKind::Kv,
+            vec![BOB],
+            RewrapOptions::new(),
+            Some(vec![BOB.to_string()]),
+        ),
+        (
+            "not owed for a file artifact",
+            EncArtifactKind::File,
+            vec![BOB],
+            RewrapOptions::new(),
+            None,
+        ),
+        (
+            "not owed when the content key is regenerated",
+            EncArtifactKind::Kv,
+            vec![BOB],
+            rotate,
+            None,
+        ),
+        (
+            "yields to the suite rotation advice",
+            EncArtifactKind::Kv,
+            vec![ALICE, BOB],
+            RewrapOptions::new(),
+            None,
+        ),
+    ];
+    for (scene, kind, replaced, options, expected) in scenes {
+        let notice =
+            key_replacement_of(kind, &replaced, options).map(|notice| notice.replaced_recipients);
+        assert_eq!(notice, expected, "scene: {scene}");
+    }
 }
 
 const BIG_ENTRY_VALUE_LEN: usize = 400_000;

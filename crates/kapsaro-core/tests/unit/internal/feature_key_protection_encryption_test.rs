@@ -49,6 +49,19 @@ fn build_test_plaintext() -> PrivateKeyPlaintext {
     }
 }
 
+fn encrypt_with_backend(backend: &dyn SignatureBackend) -> kapsaro_core::Result<PrivateKey> {
+    encrypt_private_key(&PrivateKeyEncryptionParams {
+        plaintext: &build_test_plaintext(),
+        member_handle: "alice".to_string(),
+        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
+        backend,
+        ssh_pubkey: TEST_SSH_PUBKEY,
+        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        expires_at: "2027-01-01T00:00:00Z".to_string(),
+    })
+}
+
 /// Signs with a fixed Ed25519 key whose public half is TEST_SSH_PUBKEY.
 struct RealSigner {
     key: SigningKey,
@@ -170,26 +183,11 @@ fn test_ssh_key_derivation_length_determinism_and_kid_binding() {
 fn test_encrypt_decrypt_private_key_roundtrip_with_deterministic_backend() {
     let plaintext = build_test_plaintext();
 
-    let member_handle = "alice";
-    let kid = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE";
     let ssh_pubkey = TEST_SSH_PUBKEY;
-    let ssh_fpr = build_sha256_fingerprint(ssh_pubkey).unwrap();
-    let created_at = "2026-01-01T00:00:00Z";
-    let expires_at = "2027-01-01T00:00:00Z";
 
     let backend = RealSigner::new();
 
-    let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: member_handle.to_string(),
-        kid: kid.to_string(),
-        backend: &backend,
-        ssh_pubkey,
-        ssh_fpr: ssh_fpr.to_string(),
-        created_at: created_at.to_string(),
-        expires_at: expires_at.to_string(),
-    })
-    .expect("encrypt_private_key should succeed");
+    let encrypted = encrypt_with_backend(&backend).expect("encrypt_private_key should succeed");
 
     let decrypted = decrypt_private_key(&encrypted, &backend, ssh_pubkey)
         .expect("decrypt_private_key should succeed");
@@ -204,19 +202,9 @@ fn test_encrypt_decrypt_private_key_roundtrip_with_deterministic_backend() {
 
 #[test]
 fn test_encrypt_private_key_protected_algorithm_shape() {
-    let plaintext = build_test_plaintext();
     let ssh_fpr = build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap();
-    let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &RealSigner::new(),
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: ssh_fpr.clone(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .expect("encrypt_private_key should succeed");
+    let encrypted =
+        encrypt_with_backend(&RealSigner::new()).expect("encrypt_private_key should succeed");
 
     let value = serde_json::to_value(&encrypted.protected.alg).unwrap();
     let object = value.as_object().unwrap();
@@ -233,20 +221,8 @@ fn test_encrypt_private_key_protected_algorithm_shape() {
 
 #[test]
 fn test_decrypt_private_key_rejects_fingerprint_mismatch_before_kdf() {
-    let plaintext = build_test_plaintext();
-
     let backend = RealSigner::new();
-    let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &backend,
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .unwrap();
+    let encrypted = encrypt_with_backend(&backend).unwrap();
 
     let err = decrypt_private_key(&encrypted, &backend, OTHER_SSH_PUBKEY).unwrap_err();
     let err_msg = err.to_string();
@@ -275,19 +251,8 @@ fn test_decrypt_private_key_rejects_fingerprint_mismatch_before_kdf() {
 
 #[test]
 fn test_decrypt_private_key_rejects_unsupported_aead_before_kdf() {
-    let plaintext = build_test_plaintext();
     let backend = RealSigner::new();
-    let mut encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &backend,
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .unwrap();
+    let mut encrypted = encrypt_with_backend(&backend).unwrap();
     encrypted.protected.alg = match encrypted.protected.alg {
         PrivateKeyAlgorithm::SshSig {
             fpr,
@@ -345,19 +310,8 @@ fn test_decrypt_private_key_accepts_lowercase_fpr_prefix_roundtrip() {
 
 #[test]
 fn test_decrypt_private_key_retries_signature_only_after_failure() {
-    let plaintext = build_test_plaintext();
     let backend = RealSigner::new();
-    let mut encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &backend,
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .unwrap();
+    let mut encrypted = encrypt_with_backend(&backend).unwrap();
     encrypted.encrypted.ct = tamper_base64url(&encrypted.encrypted.ct);
 
     let err = decrypt_private_key(&encrypted, &backend, TEST_SSH_PUBKEY).unwrap_err();
@@ -411,18 +365,7 @@ fn test_decrypt_private_key_reports_non_deterministic_after_failed_retry() {
         }
     }
 
-    let plaintext = build_test_plaintext();
-    let mut encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &RealSigner::new(),
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .unwrap();
+    let mut encrypted = encrypt_with_backend(&RealSigner::new()).unwrap();
     encrypted.encrypted.ct = tamper_base64url(&encrypted.encrypted.ct);
 
     let backend = RetryDiagnosticBackend {
@@ -461,18 +404,7 @@ fn test_decrypt_private_key_preserves_initial_ssh_error_without_retry() {
         }
     }
 
-    let plaintext = build_test_plaintext();
-    let encrypted = encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &plaintext,
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend: &RealSigner::new(),
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
-    .unwrap();
+    let encrypted = encrypt_with_backend(&RealSigner::new()).unwrap();
 
     let backend = FailingBackend {
         calls: Cell::new(0),
@@ -504,19 +436,6 @@ impl SignatureBackend for ForgedSignatureBackend {
     ) -> kapsaro_core::Result<Ed25519RawSignature> {
         Ok(Ed25519RawSignature::new((self.0)(namespace, challenge)))
     }
-}
-
-fn encrypt_with_backend(backend: &dyn SignatureBackend) -> kapsaro_core::Result<PrivateKey> {
-    encrypt_private_key(&PrivateKeyEncryptionParams {
-        plaintext: &build_test_plaintext(),
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE".to_string(),
-        backend,
-        ssh_pubkey: TEST_SSH_PUBKEY,
-        ssh_fpr: build_sha256_fingerprint(TEST_SSH_PUBKEY).unwrap(),
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    })
 }
 
 #[test]

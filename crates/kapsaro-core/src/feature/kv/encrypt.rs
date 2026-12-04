@@ -81,13 +81,6 @@ pub(crate) enum EntryDisclosure<'a> {
     PerEntry(&'a HashMap<String, bool>),
 }
 
-#[cfg(test)]
-impl From<bool> for EntryDisclosure<'_> {
-    fn from(disclosed: bool) -> Self {
-        Self::Uniform(disclosed)
-    }
-}
-
 impl EntryDisclosure<'_> {
     /// An entry with no recorded value is treated as disclosed, the safe side.
     fn of(&self, key: &str) -> bool {
@@ -140,18 +133,18 @@ where
 /// * `members` - Verified public keys with attested identity for recipients
 /// * `signing` - Signing context (signing_key, signer_kid, signer_pub)
 /// * `token_codec` - Token codec to use (JSON/JCS or CBOR)
-/// * `disclosure` - Whether entry values are stored disclosed, for all entries or per entry
+/// * `disclosed` - Whether every entry value is stored disclosed
 /// * `mutate_wrap` - Applied to the freshly built WRAP before entries are encrypted
 ///
 /// # Returns
 /// kv-enc v1 format string with SIG line
 #[cfg(test)]
-pub(crate) fn encrypt_kv_map_with_wrap_mutation<'d, V, F>(
+pub(crate) fn encrypt_kv_map_with_wrap_mutation<V, F>(
     kv_map: &HashMap<String, V>,
     members: &[VerifiedRecipientKey],
     signing: &SigningContext<'_>,
     token_codec: TokenCodec,
-    disclosure: impl Into<EntryDisclosure<'d>>,
+    disclosed: bool,
     mutate_wrap: F,
 ) -> Result<String>
 where
@@ -164,7 +157,7 @@ where
         signing,
         token_codec,
         KvDocumentIdentity::New,
-        disclosure.into(),
+        EntryDisclosure::Uniform(disclosed),
         mutate_wrap,
     )
 }

@@ -8,7 +8,10 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::envelope::suite::MasterKeyContinuity;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
-use crate::feature::kv::encrypt::{encrypt_kv_map_with_wrap_mutation, EntryDisclosure};
+use crate::feature::kv::encrypt::{
+    encrypt_kv_map_with_identity, encrypt_kv_map_with_wrap_mutation, EntryDisclosure,
+    KvDocumentIdentity,
+};
 use crate::feature::rewrap::kv::KV_RECIPIENT_ADDITION;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::feature::verify::kv::signature::verify_kv_content;
@@ -229,6 +232,20 @@ fn test_rewrap_kv_document_rotate_key() {
     assert!(recipient_handles_from_wrap(&wrap).contains(&ALICE_MEMBER_HANDLE));
 }
 
+/// Replace alice's active key with a new one and return the context of the new key.
+fn replace_alice_active_key(temp_dir: &TempDir, old_kid: &str) -> CryptoContext {
+    update_active_private_key_expires_at(
+        temp_dir.path(),
+        ALICE_MEMBER_HANDLE,
+        "2028-01-01T00:00:00Z",
+    );
+    save_active_public_key_to_workspace(temp_dir.path(), temp_dir.path(), ALICE_MEMBER_HANDLE)
+        .unwrap();
+    let new_key_ctx = setup_member_key_context(temp_dir, ALICE_MEMBER_HANDLE, None);
+    assert_ne!(new_key_ctx.kid(), old_kid);
+    new_key_ctx
+}
+
 #[test]
 fn test_rewrap_kv_succeeds_when_only_old_self_wrap_exists() {
     let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
@@ -238,17 +255,8 @@ fn test_rewrap_kv_succeeds_when_only_old_self_wrap_exists() {
     setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &old_kid);
     let encrypted = encrypt_kv_for_alice(&temp_dir, &old_kid, &old_key_ctx);
 
-    update_active_private_key_expires_at(
-        temp_dir.path(),
-        ALICE_MEMBER_HANDLE,
-        "2028-01-01T00:00:00Z",
-    );
-    save_active_public_key_to_workspace(temp_dir.path(), temp_dir.path(), ALICE_MEMBER_HANDLE)
-        .unwrap();
-
-    let new_key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, None);
+    let new_key_ctx = replace_alice_active_key(&temp_dir, &old_kid);
     let new_kid = new_key_ctx.kid().to_string();
-    assert_ne!(new_kid, old_kid);
 
     let request = single_rewrap_request(&new_key_ctx, Some(temp_dir.path()), false, false);
     let before = encrypted.clone();
@@ -747,7 +755,7 @@ fn test_rewrap_kv_master_key_follows_the_plan() {
     );
     rewrap_and_check(
         "rotate key",
-        &alice_only,
+        &alice_and_bob,
         true,
         MasterKeyContinuity::Rotated,
     );
@@ -778,7 +786,7 @@ fn encrypt_kv_for_alice_with_flags(
     let alice_pub = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, alice_kid).unwrap();
     let members = build_verified_recipient_keys(std::slice::from_ref(&alice_pub));
     let kv_map = parse_dotenv("OPEN_ENTRY=one\nCLOSED_ENTRY=two\n").unwrap();
-    encrypt_kv_map_with_wrap_mutation(
+    encrypt_kv_map_with_identity(
         &kv_map,
         &members,
         &SigningContext {
@@ -787,6 +795,7 @@ fn encrypt_kv_for_alice_with_flags(
             signer_pub: alice_pub,
         },
         TokenCodec::JsonJcs,
+        KvDocumentIdentity::New,
         EntryDisclosure::PerEntry(flags),
         |_| Ok(()),
     )
@@ -836,16 +845,8 @@ fn test_rewrap_kv_add_recipient_rewrites_wraps_under_the_current_kids() {
     let before = encrypt_kv_for_alice(&temp_dir, &old_kid, &old_key_ctx);
     setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &old_kid);
 
-    update_active_private_key_expires_at(
-        temp_dir.path(),
-        ALICE_MEMBER_HANDLE,
-        "2028-01-01T00:00:00Z",
-    );
-    save_active_public_key_to_workspace(temp_dir.path(), temp_dir.path(), ALICE_MEMBER_HANDLE)
-        .unwrap();
-    let new_key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, None);
+    let new_key_ctx = replace_alice_active_key(&temp_dir, &old_kid);
     let new_kid = new_key_ctx.kid().to_string();
-    assert_ne!(new_kid, old_kid);
     setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
     let request = single_rewrap_request(&new_key_ctx, Some(temp_dir.path()), false, false);
 
@@ -863,33 +864,34 @@ fn test_rewrap_kv_add_recipient_rewrites_wraps_under_the_current_kids() {
 }
 
 #[test]
-fn test_rewrap_kv_add_recipient_keeps_removed_recipients() {
+fn test_rewrap_kv_keeps_removed_recipients() {
     let (temp_dir, _alice_kid, _bob_kid, key_ctx, removed) = setup_removed_then_readdable();
-    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
 
-    let added = rewrap_kv_content(&KvEncContent::new_unchecked(removed), &request).unwrap();
+    let scenes = [
+        ("add recipient", false, true),
+        ("rotate key alone", true, false),
+    ];
+    for (scene, rotate_key, bob_returns) in scenes {
+        if rotate_key {
+            fs::remove_file(temp_dir.path().join("members/active/bob@example.com.json")).unwrap();
+        }
+        let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), rotate_key, false);
+        let after =
+            rewrap_kv_content(&KvEncContent::new_unchecked(removed.clone()), &request).unwrap();
 
-    let wrap = parse_wrap_from_content(&added);
-    assert_eq!(
-        removed_recipient_handles_from_wrap(&wrap),
-        [BOB_MEMBER_HANDLE]
-    );
-    assert!(recipient_handles_from_wrap(&wrap).contains(&BOB_MEMBER_HANDLE));
-}
-
-#[test]
-fn test_rewrap_kv_rotate_key_alone_keeps_removed_recipients() {
-    let (temp_dir, _alice_kid, _bob_kid, key_ctx, removed) = setup_removed_then_readdable();
-    fs::remove_file(temp_dir.path().join("members/active/bob@example.com.json")).unwrap();
-    let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), true, false);
-
-    let rotated = rewrap_kv_content(&KvEncContent::new_unchecked(removed), &request).unwrap();
-
-    let wrap = parse_wrap_from_content(&rotated);
-    assert_eq!(
-        removed_recipient_handles_from_wrap(&wrap),
-        [BOB_MEMBER_HANDLE]
-    );
+        let wrap = parse_wrap_from_content(&after);
+        assert_eq!(
+            removed_recipient_handles_from_wrap(&wrap),
+            [BOB_MEMBER_HANDLE],
+            "scene: {scene}"
+        );
+        if bob_returns {
+            assert!(
+                recipient_handles_from_wrap(&wrap).contains(&BOB_MEMBER_HANDLE),
+                "scene: {scene}"
+            );
+        }
+    }
 }
 
 fn mixed_flags() -> HashMap<String, bool> {

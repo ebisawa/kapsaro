@@ -17,9 +17,9 @@ use crate::feature::trust::judgment::{
 use crate::feature::trust::known_keys::{add_known_key, KnownKeyIdentity};
 use crate::feature::trust::recipient_sets::{
     collect_wrap_algs, enforce_wrap_algs_match_members, file_recipient_evidence,
-    find_inactive_recipient_kid, find_recipient_handle_mismatch, is_self_only_recipient_set,
-    judge_recipient_set, kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet,
-    RecipientSetJudgment, WrapAlgEntry,
+    find_recipient_handle_mismatch, is_self_only_recipient_set, judge_recipient_set,
+    kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet, RecipientSetJudgment,
+    WrapAlgEntry,
 };
 use crate::feature::trust::signer_keys::document_signer_kid;
 use crate::feature::trust::store_mutation::{TrustStoreMutation, TrustStoreState};
@@ -1376,22 +1376,23 @@ impl TrustPolicyEvaluator {
 
     fn enforce_artifact_recipients_current(&self, subject: &RecipientSetSubject) -> Result<()> {
         enforce_recipient_consistency(subject, &self.members.members_by_kid)?;
-        if let Some(kid) = find_inactive_recipient_kid(&subject.inner, &self.members.members_by_kid)
-        {
-            return Err(build_inactive_recipient_error(kid));
-        }
-        let missing_kid = match self
+        let KidSetMatch::Differs {
+            missing_active_kids,
+            stale_kids,
+        } = self
             .members
             .active_members()
             .judge_kid_set_match(subject.inner.recipient_kids().iter().map(String::as_str))
-        {
-            KidSetMatch::Differs {
-                missing_active_kids,
-                ..
-            } => missing_active_kids.into_iter().next(),
-            KidSetMatch::Exact => None,
+        else {
+            return Ok(());
         };
-        match missing_kid.and_then(|kid| self.members.members_by_kid.get(&kid)) {
+        if let Some(kid) = stale_kids.first() {
+            return Err(build_inactive_recipient_error(kid));
+        }
+        match missing_active_kids
+            .first()
+            .and_then(|kid| self.members.members_by_kid.get(kid))
+        {
             Some(member) => Err(build_active_member_not_recipient_error(member)),
             None => Ok(()),
         }

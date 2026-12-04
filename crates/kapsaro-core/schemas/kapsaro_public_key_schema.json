@@ -22,7 +22,35 @@
       },
       "required": ["format", "subject_handle", "kid", "keys", "attestation", "expires_at"]
     },
-    "signature": { "$ref": "kapsaro_common_schema.json#/$defs/b64url_64" }
+    "signature": {
+      "type": "string",
+      "description": "Raw signature by the signing key in protected.keys.sig, encoded as base64url (no padding); its length is fixed by the signing key type"
+    }
   },
-  "required": ["protected", "signature"]
+  "required": ["protected", "signature"],
+  "if": {
+    "properties": {
+      "protected": {
+        "properties": {
+          "keys": {
+            "properties": {
+              "sig": {
+                "properties": { "kty": { "const": "AKP" } },
+                "required": ["kty"]
+              }
+            },
+            "required": ["sig"]
+          }
+        },
+        "required": ["keys"]
+      }
+    },
+    "required": ["protected"]
+  },
+  "then": {
+    "properties": { "signature": { "$ref": "kapsaro_common_schema.json#/$defs/b64url_3373" } }
+  },
+  "else": {
+    "properties": { "signature": { "$ref": "kapsaro_common_schema.json#/$defs/b64url_64" } }
+  }
 }

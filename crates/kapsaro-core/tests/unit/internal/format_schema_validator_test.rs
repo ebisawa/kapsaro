@@ -575,3 +575,180 @@ fn test_validate_kv_wrap_enc_length_is_tied_to_alg() {
         assert_eq!(result.is_ok(), accepted, "{alg} enc {enc_len}: {result:?}");
     }
 }
+
+const ED25519_SIG_ALG: &str = "eddsa-ed25519";
+const COMPOSITE_SIG_ALG: &str = "mldsa65-ed25519-sha512";
+const ED25519_SIG_LEN: usize = 86;
+const COMPOSITE_SIG_LEN: usize = 4498;
+const AKP_SIG_PUB_LEN: usize = 2646;
+
+fn build_public_key_with_akp_sig(pub_len: usize, signature_len: usize) -> serde_json::Value {
+    let mut public_key = build_public_key_with_github_login("alice-gh");
+    public_key["protected"]["keys"]["sig"] = akp_sig_key(pub_len);
+    public_key["signature"] = serde_json::Value::String("A".repeat(signature_len));
+    public_key
+}
+
+fn akp_sig_key(pub_len: usize) -> serde_json::Value {
+    serde_json::json!({
+        "kty": "AKP",
+        "alg": "MLDSA65-Ed25519-SHA512",
+        "pub": "A".repeat(pub_len),
+    })
+}
+
+#[test]
+fn test_validate_public_key_accepts_okp_sig_with_ed25519_signature() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let mut public_key = build_public_key_with_github_login("alice-gh");
+    public_key["signature"] = serde_json::Value::String("A".repeat(ED25519_SIG_LEN));
+
+    let result = validator.validate_public_key(&public_key);
+
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn test_validate_public_key_accepts_akp_sig_with_composite_signature() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let public_key = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, COMPOSITE_SIG_LEN);
+
+    let result = validator.validate_public_key(&public_key);
+
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn test_validate_public_key_signature_length_is_tied_to_signing_key_type() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let mut okp_with_composite = build_public_key_with_github_login("alice-gh");
+    okp_with_composite["signature"] = serde_json::Value::String("A".repeat(COMPOSITE_SIG_LEN));
+    let akp_with_ed25519 = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, ED25519_SIG_LEN);
+
+    assert!(validator.validate_public_key(&okp_with_composite).is_err());
+    assert!(validator.validate_public_key(&akp_with_ed25519).is_err());
+}
+
+#[test]
+fn test_validate_public_key_accepts_akp_sig_key_of_exact_length_only() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+
+    for (pub_len, accepted) in [(2645, false), (2646, true), (2647, false)] {
+        let public_key = build_public_key_with_akp_sig(pub_len, COMPOSITE_SIG_LEN);
+        let result = validator.validate_public_key(&public_key);
+        assert_eq!(result.is_ok(), accepted, "pub length {pub_len}: {result:?}");
+    }
+}
+
+#[test]
+fn test_validate_public_key_composite_signature_has_exact_length_only() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+
+    for (signature_len, accepted) in [(4497, false), (4498, true), (4499, false)] {
+        let public_key = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, signature_len);
+        let result = validator.validate_public_key(&public_key);
+        assert_eq!(
+            result.is_ok(),
+            accepted,
+            "signature length {signature_len}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn test_validate_public_key_rejects_wrong_sig_key_identifiers_and_mixed_fields() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+    let pub_value = "A".repeat(AKP_SIG_PUB_LEN);
+    let invalid_sig_keys = [
+        serde_json::json!({"kty": "AKP", "alg": "MLKEM768-X25519", "pub": pub_value}),
+        serde_json::json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": pub_value, "x": B64URL_32}),
+        serde_json::json!({"kty": "OKP", "crv": "Ed25519", "x": B64URL_32, "pub": pub_value}),
+        serde_json::json!({"kty": "OKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": pub_value}),
+    ];
+
+    for sig_key in invalid_sig_keys {
+        let mut public_key = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, COMPOSITE_SIG_LEN);
+        public_key["protected"]["keys"]["sig"] = sig_key.clone();
+        assert!(
+            validator.validate_public_key(&public_key).is_err(),
+            "accepted: {sig_key}"
+        );
+    }
+}
+
+#[test]
+fn test_validate_public_key_attestation_sig_stays_ed25519_length_with_akp_sig_key() {
+    let validator = load_embedded_validator(SchemaTarget::PublicKey).unwrap();
+
+    for (attestation_len, accepted) in [(86, true), (4498, false)] {
+        let mut public_key = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, COMPOSITE_SIG_LEN);
+        public_key["protected"]["attestation"]["sig"] =
+            serde_json::Value::String("A".repeat(attestation_len));
+        let result = validator.validate_public_key(&public_key);
+        assert_eq!(
+            result.is_ok(),
+            accepted,
+            "attestation sig {attestation_len}: {result:?}"
+        );
+    }
+}
+
+fn artifact_signature_doc(
+    alg: &str,
+    sig_len: usize,
+    signer_pub: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "alg": alg,
+        "kid": "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD",
+        "signer_pub": signer_pub,
+        "mac": format!("hmac-sha256:{B64URL_32}"),
+        "sig": "A".repeat(sig_len),
+    })
+}
+
+#[test]
+fn test_validate_artifact_signature_length_is_tied_to_alg() {
+    let validator = load_embedded_validator(SchemaTarget::ArtifactSignature).unwrap();
+    let okp_signer = {
+        let mut key = build_public_key_with_github_login("alice-gh");
+        key["signature"] = serde_json::Value::String("A".repeat(ED25519_SIG_LEN));
+        key
+    };
+    let cases = [
+        (ED25519_SIG_ALG, ED25519_SIG_LEN, true),
+        (ED25519_SIG_ALG, COMPOSITE_SIG_LEN, false),
+        (COMPOSITE_SIG_ALG, COMPOSITE_SIG_LEN, true),
+        (COMPOSITE_SIG_ALG, ED25519_SIG_LEN, false),
+        (COMPOSITE_SIG_ALG, 4497, false),
+        (COMPOSITE_SIG_ALG, 4499, false),
+    ];
+
+    for (alg, sig_len, accepted) in cases {
+        let doc = artifact_signature_doc(alg, sig_len, okp_signer.clone());
+        let result = validator.validate_artifact_signature(&doc);
+        assert_eq!(result.is_ok(), accepted, "{alg} sig {sig_len}: {result:?}");
+    }
+}
+
+#[test]
+fn test_validate_artifact_signature_rejects_unknown_alg() {
+    let validator = load_embedded_validator(SchemaTarget::ArtifactSignature).unwrap();
+    let signer_pub = build_public_key_with_github_login("alice-gh");
+
+    for sig_len in [ED25519_SIG_LEN, COMPOSITE_SIG_LEN] {
+        let doc = artifact_signature_doc("rsa-pss", sig_len, signer_pub.clone());
+        assert!(validator.validate_artifact_signature(&doc).is_err());
+    }
+}
+
+#[test]
+fn test_validate_artifact_signature_does_not_cross_check_alg_with_signer_key_type() {
+    let validator = load_embedded_validator(SchemaTarget::ArtifactSignature).unwrap();
+    let akp_signer = build_public_key_with_akp_sig(AKP_SIG_PUB_LEN, COMPOSITE_SIG_LEN);
+    let doc = artifact_signature_doc(ED25519_SIG_ALG, ED25519_SIG_LEN, akp_signer);
+
+    let result = validator.validate_artifact_signature(&doc);
+
+    assert!(result.is_ok(), "{result:?}");
+}

@@ -32,6 +32,12 @@ pub(crate) fn generate_secret_array<const N: usize>() -> Result<Zeroizing<[u8; N
     Ok(bytes)
 }
 
+/// Return the OS RNG handle for callers that draw their own randomness
+/// directly, such as hedged signing.
+pub(crate) fn os_crypto_rng() -> SysRng {
+    SysRng
+}
+
 /// Build the OS-backed RNG handed to an HPKE sender setup.
 ///
 /// `N` is the exact number of random bytes the KEM encapsulation draws:

@@ -71,25 +71,17 @@ fn test_verify_sig_consistency_rejects_public_key_of_another_kind() {
 
 #[test]
 fn test_verify_sig_consistency_rejects_a_mismatch_in_one_half_only() {
-    // Each case names the half whose seed comes from the other key.
-    for (half, other_range) in [
-        ("ml-dsa", 0..MLDSA65_SEED_SIZE),
-        ("ed25519", MLDSA65_SEED_SIZE..COMPOSITE_SEED_SIZE),
-    ] {
+    // Each range is the half whose seed comes from the other key.
+    for other_range in [0..MLDSA65_SEED_SIZE, MLDSA65_SEED_SIZE..COMPOSITE_SEED_SIZE] {
         let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
         let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
         let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
         mixed.copy_from_slice(seed.as_bytes());
         mixed[other_range.clone()].copy_from_slice(&other_seed.as_bytes()[other_range]);
         let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
-        let result = verify_sig_consistency(&mixed, &public);
-        let message = match result {
-            Err(error) => error.to_string(),
-            Ok(_) => panic!("{half} half mismatch must be rejected"),
-        };
-        assert!(
-            message.contains("key pair inconsistency"),
-            "{half}: got: {message}"
+        assert_error_contains(
+            verify_sig_consistency(&mixed, &public),
+            "key pair inconsistency",
         );
     }
 }

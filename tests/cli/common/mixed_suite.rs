@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Shared CLI test fixture for workspaces of any key kind, including mixed X-Wing and X25519 members.
-// Provides `Fixture::with_init_args`, runs doctor and finds a doctor check.
+// Builds workspaces (`Fixture::with_init_args`), adds and approves members, runs doctor and finds a doctor check.
 
 use super::execution::{cmd, kapsaro_std_cmd, run_command_with_pty, run_command_with_pty_script};
 use super::review::set_value_with_member_set_review;

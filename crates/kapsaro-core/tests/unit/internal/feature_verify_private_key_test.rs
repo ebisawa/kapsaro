@@ -128,15 +128,19 @@ fn test_a_public_key_with_another_signing_key_of_the_same_kind_error() {
 
 #[test]
 fn test_a_composite_key_differing_in_one_half_only_error() {
-    for half in ["ml-dsa", "ed25519"] {
+    // Each case names the half whose seed comes from another key.
+    for (half, other_range) in [
+        ("ml-dsa", 0..MLDSA65_SEED_SIZE),
+        (
+            "ed25519",
+            MLDSA65_SEED_SIZE..MLDSA65_SEED_SIZE + ED25519_SEED_SIZE,
+        ),
+    ] {
         let (mut plaintext, public_key) = build_key_pair_of_kind(SigKeyKind::MlDsa65Ed25519);
-        let published = stored_seed_bytes(&plaintext);
+        let mut mixed = stored_seed_bytes(&plaintext).to_vec();
         let other = another_composite_seed_bytes();
-        let seed = if half == "ml-dsa" {
-            composite_seed(&other[..MLDSA65_SEED_SIZE], &published[MLDSA65_SEED_SIZE..])
-        } else {
-            composite_seed(&published[..MLDSA65_SEED_SIZE], &other[MLDSA65_SEED_SIZE..])
-        };
+        mixed[other_range.clone()].copy_from_slice(&other[other_range]);
+        let seed = composite_seed(&mixed[..MLDSA65_SEED_SIZE], &mixed[MLDSA65_SEED_SIZE..]);
         store_sig_seed(&mut plaintext, &seed);
 
         let error = verify_private_sig_matches_public_key(&plaintext, &public_key)

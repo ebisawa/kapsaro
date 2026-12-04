@@ -9,9 +9,9 @@ use crate::crypto::sign::{
     SigKeyKind, COMPOSITE_SIGNATURE_SIZE, ED25519_SIGNATURE_SIZE, MLDSA65_SIGNATURE_SIZE,
 };
 use crate::feature::verify::public_key::verify_public_key_with_attestation_context;
-use crate::format::codec::base64_public::{decode_base64url_nopad, encode_base64url_nopad};
+use crate::format::codec::base64_public::decode_base64url_nopad;
 use crate::model::public_key::PublicKey;
-use crate::service_test_utils::flip_signature_byte;
+use crate::service_test_utils::{flip_signature_byte, other_alg_with_signature_of_its_length};
 use crate::test_utils::keygen_helpers::keygen_test_with_kinds;
 use crate::test_utils::{setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE};
 
@@ -60,11 +60,12 @@ fn test_composite_self_signature_with_only_one_part_tampered_error() {
 
 #[test]
 fn test_self_signature_of_the_length_of_the_other_kind_error() {
-    let mut ed25519_key = generate_public_key(KemKeyKind::X25519, SigKeyKind::Ed25519);
-    ed25519_key.signature = encode_base64url_nopad(&[0u8; COMPOSITE_SIGNATURE_SIZE]);
-    assert!(verify_public_key_with_attestation_context(&ed25519_key, "test").is_err());
-
-    let mut composite_key = generate_public_key(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
-    composite_key.signature = encode_base64url_nopad(&[0u8; ED25519_SIGNATURE_SIZE]);
-    assert!(verify_public_key_with_attestation_context(&composite_key, "test").is_err());
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let mut public_key = generate_public_key(KemKeyKind::X25519, kind);
+        public_key.signature = other_alg_with_signature_of_its_length(kind).1;
+        assert!(
+            verify_public_key_with_attestation_context(&public_key, "test").is_err(),
+            "{kind:?}"
+        );
+    }
 }

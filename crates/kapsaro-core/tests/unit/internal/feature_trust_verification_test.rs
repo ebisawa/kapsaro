@@ -5,14 +5,12 @@
 //! Covers both signing key kinds, the algorithm-to-key binding and its ordering.
 
 use crate::crypto::kem::KemKeyKind;
-use crate::crypto::sign::{SigKeyKind, ED25519_SIGNATURE_SIZE, MLDSA65_SIGNATURE_SIZE};
+use crate::crypto::sign::{SigKeyKind, MLDSA65_SIGNATURE_SIZE};
 use crate::feature::trust::signature::sign_trust_store;
 use crate::feature::trust::signer_keys::SignerKeySnapshot;
 use crate::feature::trust::verification::verify_trust_store;
-use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::trust_store::{TrustStoreDocument, TrustStoreProtected};
-use crate::model::wire::algorithm;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service_test_utils::{flip_signature_byte, other_alg_with_signature_of_its_length};
 use crate::test_support::storage::keystore::storage::load_public_key;
@@ -90,8 +88,9 @@ fn test_verify_trust_store_reports_an_algorithm_of_the_other_kind_with_its_rule(
 #[test]
 fn test_verify_trust_store_reports_the_mismatch_before_the_signer_key_is_verified() {
     let mut store = build_signed_store(SigKeyKind::MlDsa65Ed25519);
-    store.doc.signature.alg = algorithm::SIGNATURE_ED25519.to_string();
-    store.doc.signature.sig = encode_base64url_nopad(&[0u8; ED25519_SIGNATURE_SIZE]);
+    let (other_alg, other_sig) = other_alg_with_signature_of_its_length(SigKeyKind::MlDsa65Ed25519);
+    store.doc.signature.alg = other_alg.to_string();
+    store.doc.signature.sig = other_sig;
     let kid = Kid::from_canonical(store.doc.signature.kid.clone()).unwrap();
     let mut spoiled = store.signer_keys.find(&kid).unwrap().clone();
     spoiled.signature = "AAAA".to_string();

@@ -10,9 +10,9 @@ use crate::crypto::sign::composite::{
 };
 use crate::crypto::sign::ed25519::verify_ed25519_bytes;
 use crate::crypto::sign::{
-    SigKeyKind, SigningKey, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE, COMPOSITE_SEED_SIZE,
-    COMPOSITE_SIGNATURE_SIZE, ED25519_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE,
-    MLDSA65_SIGNATURE_SIZE,
+    derive_signing_key, SigKeyKind, SigningKey, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE,
+    COMPOSITE_SEED_SIZE, COMPOSITE_SIGNATURE_SIZE, ED25519_PUBLIC_KEY_SIZE,
+    MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE,
 };
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
@@ -213,7 +213,7 @@ fn test_sign_composite_ed25519_part_alone_does_not_verify_over_the_original_mess
 fn test_signing_key_and_seed_debug_output_hides_secret_bytes() {
     let seed =
         SigningKeySeed::from_composite_zeroizing(Zeroizing::new([0xA7; COMPOSITE_SEED_SIZE]));
-    let key = crate::crypto::sign::derive_signing_key(&seed).unwrap();
+    let key = derive_signing_key(&seed).unwrap();
     let seed_debug = format!("{seed:?}");
     let key_debug = format!("{key:?}");
     assert!(!seed_debug.contains("167") && !seed_debug.to_lowercase().contains("a7"));

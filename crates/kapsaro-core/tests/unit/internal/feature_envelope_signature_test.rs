@@ -21,7 +21,7 @@ use crate::model::public_key::{
 };
 use crate::model::signature::ArtifactSignature;
 use crate::model::wire::algorithm;
-use crate::service_test_utils::flip_signature_byte;
+use crate::service_test_utils::{flip_signature_byte, other_alg_with_signature_of_its_length};
 use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -240,13 +240,10 @@ fn test_composite_signature_with_only_one_part_tampered_fails() {
 
 #[test]
 fn test_verification_rejects_an_algorithm_of_the_other_kind_with_the_mismatch_rule() {
-    for (signed_kind, other_alg) in [
-        (SigKeyKind::Ed25519, SigAlg::MlDsa65Ed25519),
-        (SigKeyKind::MlDsa65Ed25519, SigAlg::Ed25519),
-    ] {
-        let signing_key = generate_signing_key(signed_kind);
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let signing_key = generate_signing_key(kind);
         let (document, mut signature) = sign_kv_with(&signing_key);
-        signature.alg = other_alg.as_str().to_string();
+        signature.alg = other_alg_with_signature_of_its_length(kind).0.to_string();
         let error =
             verify_kv_signature(&document, signing_key.public_key(), &signature).unwrap_err();
         assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));

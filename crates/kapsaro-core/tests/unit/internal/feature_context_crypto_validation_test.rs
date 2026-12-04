@@ -15,10 +15,12 @@ use crate::feature::key::material::{
     build_private_key_plaintext, generate_keypairs, verify_kem_consistency,
     verify_private_key_material, verify_sig_consistency,
 };
+use crate::format::codec::base64_public::decode_base64url_nopad;
 use crate::format::sig_key::encode_sig_public_key;
 use crate::model::private_key::{JwkKemPrivateKey, JwkSigPrivateKey, PrivateKeyPlaintext};
 use crate::model::public_key::{JwkSigPublicKey, PublicKey};
 use crate::test_utils::keygen_helpers::keygen_test_with_kinds;
+use crate::test_utils::setup_test_keystore_from_fixtures;
 use zeroize::Zeroizing;
 
 const SIG_KINDS: [SigKeyKind; 2] = [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519];
@@ -245,7 +247,7 @@ const IDENTITY_HANDLE: &str = "alice@example.com";
 
 /// Generate a key of the given kinds with real attestation and return its public document.
 fn generate_public_key(sig_kind: SigKeyKind) -> PublicKey {
-    let temp_dir = crate::test_utils::setup_test_keystore_from_fixtures(IDENTITY_HANDLE);
+    let temp_dir = setup_test_keystore_from_fixtures(IDENTITY_HANDLE);
     let ssh_priv = temp_dir.path().join(".ssh").join("test_ed25519");
     let ssh_pub = std::fs::read_to_string(temp_dir.path().join(".ssh").join("test_ed25519.pub"))
         .unwrap()
@@ -340,9 +342,7 @@ fn test_local_key_identity_does_not_match_an_ed25519_key_equal_to_the_composite_
 
 fn decode_sig_public_key_bytes(public_key: &PublicKey) -> Vec<u8> {
     match &public_key.protected.keys.sig {
-        JwkSigPublicKey::Akp(akp) => {
-            crate::format::codec::base64_public::decode_base64url_nopad(&akp.pub_, "pub").unwrap()
-        }
+        JwkSigPublicKey::Akp(akp) => decode_base64url_nopad(&akp.pub_, "pub").unwrap(),
         JwkSigPublicKey::Okp(_) => panic!("expected a composite key"),
     }
 }

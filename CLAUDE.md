@@ -62,7 +62,7 @@ cargo llvm-cov clean --workspace               # 計測データを掃除（前�
 
 ### Rust toolchain
 
-`rust-toolchain.toml` で `1.95.0` に固定されている。
+`rust-toolchain.toml` で `1.100.1` に固定されている。
 
 ## Architecture
 

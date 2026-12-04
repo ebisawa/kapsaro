@@ -12,8 +12,8 @@ workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_jcs = "0.2"
-jsonschema = { version = "0.61", default-features = false }
+serde_jcs = "0.4"
+jsonschema = { version = "0.64", default-features = false }
 uuid = { version = "1", features = ["v4", "serde"] }
 time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 rand = "0.10"

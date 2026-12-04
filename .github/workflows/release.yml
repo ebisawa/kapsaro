@@ -134,7 +134,7 @@ jobs:
           ref: ${{ needs.verify-release-input.outputs.tag }}
 
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.95.0 --profile minimal --no-self-update --target ${{ matrix.target }}
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update --target ${{ matrix.target }}
 
       - name: Install musl-tools
         if: matrix.musl

@@ -6,6 +6,9 @@
 
 use crate::feature::context::crypto::build_signing_context;
 use crate::feature::context::crypto::CryptoContext;
+use crate::feature::kv::encrypt::{
+    encrypt_kv_map_with_identity, EntryDisclosure, KvDocumentIdentity,
+};
 use crate::format::token::TokenCodec;
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::Result;
@@ -16,7 +19,8 @@ pub(crate) fn encrypt_kv_map_with_key_context<V, F>(
     members: &[VerifiedRecipientKey],
     key_ctx: &CryptoContext,
     token_codec: TokenCodec,
-    disclosed: bool,
+    identity: KvDocumentIdentity<'_>,
+    disclosure: EntryDisclosure<'_>,
     mutate_wrap: F,
 ) -> Result<String>
 where
@@ -24,12 +28,13 @@ where
     F: FnOnce(&mut crate::model::kv_enc::header::KvWrap) -> Result<()>,
 {
     let signing = build_signing_context(key_ctx)?;
-    super::super::encrypt::encrypt_kv_map_with_wrap_mutation(
+    encrypt_kv_map_with_identity(
         kv_map,
         members,
         &signing,
         token_codec,
-        disclosed,
+        identity,
+        disclosure,
         mutate_wrap,
     )
 }

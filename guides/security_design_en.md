@@ -142,6 +142,7 @@ The following access capabilities determine which attacks are possible and which
 | Context Confusion Adversary | Ability to extract and splice encrypted segments between different files or entries | Transposing ciphertext blocks between production and staging secrets files |
 | First-Contact MITM | Interception and substitution of public keys, SSH fingerprints, or GitHub handles during initial repository clone | Exploiting unverified initial onboarding before trust anchors are established |
 | Local Keystore Adversary | Local filesystem read or write access targeting `<KAPSARO_HOME>/trust/` | Overwriting local approval databases or rolling back revocation history |
+| Member with kv-enc Write Access | Authority, as a recipient, to add or change entries in a kv-enc file | Adding entries named `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PATH`, `NODE_OPTIONS`, and similar, to run code on other members or CI that execute `run` (residual risk; §8.8.1) |
 
 <a id="22-operational-assumptions"></a>
 
@@ -312,7 +313,7 @@ hpke-32-1-3  (classic; existing keys and keys created with --no-pqc)
 #### 2.2.4 Limitations
 - Base mode provides recipient confidentiality but does not authenticate the sender; author authenticity is independently enforced via Ed25519 signatures.
 - X25519 provides a 128-bit classical security strength level. It does not resist a quantum computer; the hybrid suite exists to address that (§2.2.5).
-- X-Wing has no authenticated encapsulation, so HPKE Auth mode is unavailable. Kapsaro uses Base mode only and relies on Ed25519 signatures and the key-possession MAC for authenticity, so this has no effect.
+- X-Wing has no authenticated encapsulation, so HPKE Auth mode is unavailable. Kapsaro uses Base mode only and relies on Ed25519 signatures and a MAC under a MAC key derived from the MK for authenticity, so this has no effect.
 
 <a id="post-quantum-hybrid-kem"></a>
 
@@ -330,13 +331,15 @@ Why a hybrid: X-Wing combines ML-KEM-768 and X25519, and the shared secret stays
 
 When an artifact is protected: An artifact resists harvest-now-decrypt-later attacks only when every wrap uses `hpke-25722-1-3`. A single X25519 wrap lets an adversary recover the MK by breaking that wrap, so a mixed artifact has no post-quantum protection. Mixed artifacts are allowed because a workspace passes through that state while members replace their keys. Writes that produce a mixed artifact print a warning that names the X25519 recipients. `inspect` shows whether an artifact is fully hybrid, and `doctor` reports members with X25519 keys and artifacts with X25519 wraps as informational results.
 
-Content key and Git history: Adding a recipient or replacing a key keeps the MK, and only recipient removal and `rewrap --rotate-key` generate a new MK (§5.8). An artifact that becomes fully hybrid with an unchanged MK still has earlier versions in Git history whose X25519 wraps open the same MK. Kapsaro does not regenerate the MK on its own because of suite state. After a `rewrap` that keeps the MK and leaves no X25519 wrap, it prints a note recommending `rewrap --rotate-key --target` for that file, and the operator decides. `doctor` does not recommend rotation, because telling whether history holds an X25519 wrap of the same MK requires analyzing that history. Secrets whose future quantum decryption would matter should have their values replaced at the issuing service after migration.
+Content key and Git history: Adding a recipient to a kv-enc artifact, removing a recipient from either format, and `rewrap --rotate-key` generate a new MK. Adding a recipient to a file-enc artifact and replacing a key in either format keep the MK (§5.8). An artifact that becomes fully hybrid with an unchanged MK still has earlier versions in Git history whose X25519 wraps open the same MK. Kapsaro does not regenerate the MK on its own because of suite state. After a `rewrap` that keeps the MK and leaves no X25519 wrap, it prints a note recommending `rewrap --rotate-key --target` for that file, and the operator decides. `doctor` does not recommend rotation, because telling whether history holds an X25519 wrap of the same MK requires analyzing that history. Secrets whose future quantum decryption would matter should have their values replaced at the issuing service after migration.
 
-Downgrade resistance: The wrap items are part of the signed body and are covered by the Ed25519 artifact signature and the key-possession MAC, so rewriting a wrap's `alg` to X25519 fails verification. In addition, `wrap_item.alg` must match the kind of the recipient's KEM key. A mismatch is rejected on read when the recipient's public key can be resolved, and a decryption attempt whose own private key kind does not match `wrap_item.alg` fails without opening the wrap.
+Downgrade resistance: The wrap items are part of the signed body and are covered by the Ed25519 artifact signature and the MAC under the MK-derived MAC key, so rewriting a wrap's `alg` to X25519 fails verification. In addition, `wrap_item.alg` must match the kind of the recipient's KEM key. A mismatch is rejected on read when the recipient's public key can be resolved, and a decryption attempt whose own private key kind does not match `wrap_item.alg` fails without opening the wrap.
 
 Sizes: An X-Wing public key is 1216 bytes (1622 base64url characters, about 1.6 KB). The `enc` field of a wrap is 1120 bytes, and one wrap item is about 1.8 KB in JSON, against 32 bytes of `enc` for X25519. The `:WRAP` token of a kv-enc document may reach 4 MiB so that the limit of 1,000 wrap items stays usable (§9.2).
 
 Key storage: For an X-Wing KEM key, a PrivateKey stores the 32-byte seed as the private component (`priv`) together with the 1216-byte public key (`pub`). The expanded decapsulation key is not stored; it is derived when needed and zeroized after use, together with the seed.
+
+Implementation maturity: The implementation uses the Rust hpke crate 0.15.1, and X-Wing and ML-KEM come through hpke from x-wing 0.1.1 and ml-kem 0.3.4. The READMEs of x-wing and ml-kem state that they have not been independently audited. The README of hpke states that it has had no paid audit and that Cloudflare performed an internal review of version 0.8. None of the referenced specifications (draft-ietf-hpke-pq, the X-Wing draft, and the concrete hybrid KEMs draft) is an RFC. In addition, the standard decapsulation key of x-wing 0.1.1, which hpke 0.15.1 uses, accepts a non-contributory ciphertext for the X25519 component (one that gives an all-zero shared secret). Confidentiality holds because the X-Wing combiner also takes the ML-KEM shared secret. The x-wing crate documentation says, however, that the final specification (RFC) will settle on one treatment of this case and that it will follow that treatment once published. The implementation must follow the final specification once it is settled (§8.8.1).
 
 Out of scope: Ed25519 signatures, the public key self-signature, and SSH attestation are unchanged, and so are the 256-bit symmetric primitives (XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256). See §8.8.7.
 
@@ -441,7 +444,7 @@ The JSON Canonicalization Scheme (JCS) converts JSON data into canonical UTF-8 b
 
 | Primitive | Assumed Cryptographic Guarantee | Architectural Impact on Kapsaro |
 |-----------|---------------------------------|---------------------------------|
-| HPKE Base Mode (RFC 9180) | Recipient confidentiality under the HPKE assumptions; no sender authentication | Ed25519 authenticates the signed bytes; the content-key MAC binds those bytes and the signer ID to possession of the MK. Authorization and approval require separate checks |
+| HPKE Base Mode (RFC 9180) | Recipient confidentiality under the HPKE assumptions; no sender authentication | Ed25519 authenticates the signed bytes; the MAC under the MK-derived MAC key shows that someone able to use the MK made a MAC over those bytes and the signer ID. Authorization and approval require separate checks |
 | XChaCha20-Poly1305 | Confidentiality and ciphertext integrity under the primitive's assumptions, including nonce uniqueness for each key | Nonce reuse compromises security; fresh randomness and key derivation reduce the risk (§2.8) |
 | Ed25519 (PureEdDSA) | Existential unforgeability under chosen-message attacks (EUF-CMA) assuming private key secrecy | Artifact and public key authenticity relies on private key security; guarantees collapse if a signer's private key is leaked |
 | HKDF-SHA256 | Pseudorandom key derivation under assumptions about HMAC and the input source | Extraction can concentrate existing entropy; it cannot create entropy missing from a predictable input. Purpose-separated expansion derives CEKs and protection keys |
@@ -566,7 +569,7 @@ Determining whether an entity is an authorized recipient is an access-control de
 Candidates residing within `members/incoming/` are treated as untrusted inputs (§1.6.1). Until an administrative operator reviews their public key and promotes them to `members/active/` via `rewrap`, candidate members cannot decrypt existing secrets.
 
 The cryptographic implications of membership transitions are asymmetrical (§5.8):
-- Recipient Addition (Promoting Incoming to Active): Both `file-enc` and `kv-enc` maintain the existing Master Key (MK), appending new HPKE wrap entries for the new recipient.
+- Recipient Addition (Promoting Incoming to Active): `file-enc` maintains the existing Master Key (MK) and appends a new HPKE wrap entry for the new recipient. `kv-enc` regenerates the MK and re-encrypts every entry, and wraps only the new MK for the new recipient (§5.8).
 - Recipient Removal (Offboarding): Both formats strictly regenerate the Master Key (MK). In `file-enc`, the full payload is re-encrypted; in `kv-enc`, every entry is re-encrypted under fresh CEKs derived from the new MK (§5.8).
 
 Membership acceptance and human identity validation remain decoupled: administrative inclusion in `members/active/` establishes authorization, whereas identity confidence depends on Layer 4 checks (TOFU, out-of-band verification, GitHub cross-checks).
@@ -624,7 +627,7 @@ Member key replacement and content-key renewal are separate operations. Generate
 - Lifecycle maintenance: Transitioning to a new key generation prior to `expires_at`.
 - Compromise containment: Mitigating exposure following suspected private key disclosure (§8.8.2).
 
-As detailed in §5.8, adding recipients preserves existing content keys, whereas removing recipients or invoking `--rotate-key` forces Master Key regeneration and complete payload/entry re-encryption. Key rotation limits exposure for future commits, but cannot retroactively protect historical ciphertext already distributed to an adversary (§8.8.2).
+As detailed in §5.8, adding a recipient to a `file-enc` artifact preserves the existing content key, whereas adding one to a `kv-enc` artifact, removing recipients, or invoking `--rotate-key` forces Master Key regeneration and complete payload/entry re-encryption. Replacing a key under the same handle (for example at expiry) keeps the MK in both formats and rewrites only the affected wraps. Key rotation limits exposure for future commits, but cannot retroactively protect historical ciphertext already distributed to an adversary (§8.8.2).
 
 ---
 
@@ -642,7 +645,7 @@ Each signed encrypted artifact embeds its signer's complete public key document 
 Both `file-enc` and `kv-enc` artifacts utilize the standardized `signature_v4` structure (implemented as `ArtifactSignature`):
 - Embedded signer public key: Embeds the signer's complete `PublicKey` document (`signer_pub`), ensuring verification key resolution is self-contained.
 - Key Statement Binding: Explicitly declares the signer's `kid`, binding the signature to a specific key generation.
-- Cryptographic Key-Possession Proof (`mac`): Encapsulates an HMAC proving that the signer possesses the underlying Master Key (MK) that decrypts the artifact payload.
+- Cryptographic Key-Possession Proof (`mac`): Stores an HMAC under a MAC key derived from the artifact's Master Key (MK). Every recipient can derive the MAC key, so a successful check shows only that someone able to use the MK made a MAC over the body and the signer's `kid` (§3.1).
 - Integrated Verification Chain: Unifies public key document validation and artifact signature verification into an uninterrupted pipeline (§3.4).
 
 <a id="distinct-document-formats"></a>
@@ -663,7 +666,7 @@ Implementations that assume a single uniform signature schema across all documen
 | `alg` | string | Always `eddsa-ed25519` (PureEdDSA) | Unambiguous declaration of the digital signature algorithm |
 | `kid` | Crockford Base32 (32 chars) | Signer's Key Statement ID | Binds the signature context to the signer's specific key generation (§2.10.4.2, §B) |
 | `signer_pub` | JSON Object | Signer's complete `PublicKey` document | Exclusive source of the verification key; self-signature and SSH attestation are validated here |
-| `mac` | string | `hmac-sha256:<base64url>` | Proves that the signer possessed the Master Key (MK) corresponding to the artifact |
+| `mac` | string | `hmac-sha256:<base64url>` | HMAC under a MAC key derived from the MK; shows that someone able to use the MK made a MAC over the body and the signer's `kid` |
 | `sig` | base64url (unpadded) | 64-byte Ed25519 signature | Guarantees tamper detection across the domain tag, signature header, document body, and MAC |
 
 Artifacts omitting `signer_pub` are rejected fail-closed. Kapsaro strictly prohibits searching the workspace or local keystore as fallback sources for signer keys. Permitting fallback lookup would introduce implementation drift and violate the invariant established in §1.5.
@@ -684,7 +687,7 @@ While both formats adhere to `signature_v4`, they adapt the signed byte serializ
 
 The key-possession proof (`mac`) is computed using a dedicated MAC key derived from the Master Key (MK) via HKDF-SHA256. It executes under the domain `kapsaro:mac:key-possession@1` over the length-framed body bytes and `signature.kid`. The outer Ed25519 signature is then computed under the domain `kapsaro:sig:artifact-signature@1` over the length-framed `signature_header`, body bytes, and `signature.mac`.
 
-Because signature verification validates that `signature.kid` matches `signer_pub.protected.kid`, the HMAC establishes that the creator of the signature possessed the artifact Master Key.
+Because signature verification validates that `signature.kid` matches `signer_pub.protected.kid`, the `kid` covered by the MAC corresponds to the signer's key. The MAC key is derived from the MK, so every recipient who can recover the MK computes the same MAC. When the signature and the MAC both verify, they show that someone able to use the MK made a MAC over that body and the signer's `kid`, and that the signer signed an input containing that MAC with the signing key. They are not evidence that any particular person viewed the plaintext.
 
 <a id="52-file-enc-container-signatures"></a>
 
@@ -706,7 +709,7 @@ In `kv-enc`, the signed byte stream is constructed under domain `kapsaro:sig:art
 2. `canonical_bytes` representing the LF-terminated concatenation of all lines preceding `:SIG` (`:KAPSARO_KV`, `:HEAD`, `:WRAP`, and all `KEY` lines).
 3. ASCII representation of `signature.mac`.
 
-The signature covers the document body, including all entry tokens and variable names, together with the key-possession MAC.
+The signature covers the document body, including all entry tokens and variable names, together with the key-possession MAC. The signed `canonical_bytes` are rebuilt from the parsed lines. Line endings (CRLF is read as LF), the presence of a trailing newline, and inserted blank lines therefore do not affect the signature, and the bytes of a file are not unique for a given content. Avoid workflows that rely on file hashes or byte equality.
 
 <a id="54-multi-stage-cryptographic-verification-pipeline"></a>
 
@@ -936,9 +939,9 @@ Key wrapping distributes the MK, payload AAD binds the file context, and the sig
 
 1. Structural & Schema Validation: Parse the JSON container and validate conformance to the `kapsaro_file_enc_schema.json` schema.
 2. Signer Document Validation: Validate embedded `signer_pub` (Layer A in §3.4: schema, strict self-signature, SSH attestation).
-3. Document Signature Verification: Verify the Ed25519 digital signature over the length-framed signature header, `jcs(protected)`, and `signature.mac` (Layer C in §3.4).
+3. Document Signature Verification: Verify the Ed25519 digital signature over the length-framed signature header, `jcs(protected)`, and `signature.mac` (Layer C in §3.4). For `file-enc`, also verify `protected.sid == payload.protected.sid` immediately after the signature check.
 4. Trust Policy Evaluation: Evaluate whether the signer is authorized under current workspace governance (§6).
-5. Reference Consistency Checks: Verify format tags, AEAD algorithm identifiers, and verify that `protected.sid == payload.protected.sid`.
+5. Reference Consistency Checks: Verify format tags and AEAD algorithm identifiers.
 6. Recipient Key Resolution & HPKE Open: Locate the wrap entry matching the operator's local `kid` and perform HPKE open using the canonicalized context bytes (`kid`, `p`, `sid`) to recover the Master Key (MK).
 7. Key-Possession Proof Verification: Derive the artifact MAC key from the recovered MK, recompute `signature.mac`, and verify that the body, signer `kid`, and content key match.
 8. Payload AEAD Decryption: Derive the payload encryption key from the MK, supply `jcs(payload.protected)` as AAD, and decrypt the ciphertext using XChaCha20-Poly1305.
@@ -969,7 +972,7 @@ The `kv-enc` protocol encrypts each value in an `.env`-style configuration separ
 | `<KEY> <token>` | Environment variable name plus base64url JSON token (`nonce`, `ct`) | Per-entry ciphertext encrypted under a dedicated entry CEK |
 | `:SIG <token>` | Terminal signature token containing `signature_v4` structure | Binds the entire canonical text body and key-possession proof under an Ed25519 signature |
 
-Each token payload consists of a JCS-canonicalized JSON object encoded in unpadded base64url.
+Each token payload consists of a JCS-canonicalized JSON object encoded in unpadded base64url. A `:HEAD`, `:WRAP`, entry, or `:SIG` token whose decoded JSON is not byte-identical to its JCS canonical form is rejected as a schema error. This requirement is separate from line handling: CRLF is read as LF, blank lines are allowed, and a trailing newline is optional (§3.3).
 
 ```text
 :KAPSARO_KV 1
@@ -997,7 +1000,7 @@ In `kv-enc`, one Master Key (MK) is generated per file. An artifact Pseudorandom
 #### 5.2.1 Core Architectural Benefits
 - Selective Single-Entry Mutation (`set`): Modifying or appending a single secret updates only that specific entry's ciphertext and the document signature, eliminating the need to decrypt and re-encrypt the remaining entries.
 - Targeted Entry Decryption (`get`): Operators or processes reading a single configuration value derive only the CEK for that variable, minimizing plaintext exposure in memory.
-- Efficient Recipient Addition: Onboarding a new member requires generating only a new wrap item in `:WRAP`, maintaining the existing MK and entry ciphertexts.
+- History Isolation on Recipient Addition: Adding a new member regenerates the MK and re-encrypts every entry, and only the new MK is wrapped for the new member. The new member cannot decrypt past versions encrypted under the earlier MK (§5.8.1).
 - Strict Isolation on Recipient Removal: Offboarding a recipient regenerates the Master Key (MK) and re-encrypts every entry under fresh CEKs, preventing former members from deriving keys for future entries (§5.7).
 
 <a id="721-encryption-and-decryption-workflow-overview"></a>
@@ -1125,12 +1128,14 @@ Simultaneously, `removed_recipients` metadata is updated, and affected entries a
 
 ### 5.8 Comparative Key Rotation Behavior Across Formats
 
-The `rewrap` command aligns artifact wraps with current workspace membership. The cryptographic impact varies depending on whether recipients are added or removed:
+The `rewrap` command aligns artifact wraps with current workspace membership. The cryptographic impact varies depending on whether a recipient is added, a recipient is removed, or a key is replaced (the same handle with a new `kid`):
 
 | Operational Action | Artifact Format | Content Master Key (MK) | Wrap Array (`wrap[]`) | Payload / Entries |
 |--------------------|-----------------|-------------------------|-----------------------|-------------------|
 | Add Recipient | `file-enc` | Maintained (reused) | Appended | Maintained (no re-encryption) |
-| Add Recipient | `kv-enc` | Maintained (reused) | Appended | Maintained (no re-encryption) |
+| Add Recipient | `kv-enc` | Regenerated | Rebuilt | All Entries Re-encrypted |
+| Replace Key | `file-enc` | Maintained (reused) | Wraps of the affected recipients rewritten | Maintained (no re-encryption) |
+| Replace Key | `kv-enc` | Maintained (reused) | Wraps of the affected recipients rewritten | Maintained (no re-encryption) |
 | Remove Recipient | `file-enc` | Regenerated | Rebuilt | Full Payload Re-encrypted |
 | Remove Recipient | `kv-enc` | Regenerated | Rebuilt | All Entries Re-encrypted |
 | `--rotate-key` Flag | `file-enc` | Regenerated | Rebuilt | Full Payload Re-encrypted |
@@ -1139,6 +1144,10 @@ The `rewrap` command aligns artifact wraps with current workspace membership. Th
 <a id="cryptographic-rationale"></a>
 
 #### 5.8.1 Cryptographic Rationale
+- Recipient Addition (kv-enc): The MK is regenerated and every entry is re-encrypted. If the MK were kept when adding a recipient, a new member who can fetch the Git history could decrypt past values encrypted under the same MK, and entries deleted before they joined. Once the earlier MK has been handed out, this boundary cannot be recovered. With regeneration, the new member receives only the new MK and cannot decrypt versions from before joining. `removed_recipients` and the per-entry `disclosed` flags do not change. Only `rewrap` adds or removes recipients; writing values (`set`, `unset`, `import`) never changes them, and leaves the `:WRAP` line of an existing artifact as it is.
+- Recipient Addition (file-enc): The MK is kept and a wrap is added. The plaintext of a file-enc artifact cannot change after creation, and changing the content produces a different artifact with a new `sid` and MK. Past versions of the same artifact hold the same plaintext, so regenerating the MK on addition would not change what the new member can read.
+- Limits of recipient addition: A new member can read every entry as of joining. For an artifact to which a recipient was added with the MK kept, before kv-enc began regenerating the MK on addition, that earlier MK has already been handed out, and running `--rotate-key` later does not restore the boundary for past versions.
+- Key Replacement: When the key under the same handle changes to a different `kid`, for example at expiry, the MK is kept and only the affected recipient's wrap is rewritten. Anyone who holds the old private key and the old wraps from Git history can also decrypt entries added to a kv-enc file after the replacement. The artifact after the replacement shows only the new `kid`, so the artifact does not reveal that the holder of the old key can still read it. If the old key may have leaked, `rewrap --rotate-key` is required (§8.8.2). The MK is kept because, with periodic renewal at expiry, the holder of the old key is still the recipient themselves, so nobody gains new access. Kapsaro cannot tell periodic renewal from a leak, so a `rewrap` that replaces a key and keeps the MK of a kv-enc artifact prints a note on standard error when it finishes, and the operator decides. No note is printed for file-enc, or when the same `rewrap` regenerates the MK through a recipient addition or removal or `--rotate-key`.
 - Recipient Removal: Regenerating the Master Key (MK) is mandatory. In `kv-enc`, because the MK is a long-lived root key from which per-entry CEKs are derived, failing to regenerate the MK would allow a removed member who retained the MK to derive CEKs for new entries added after their departure.
 - `--rotate-key` Flag: Forces Master Key regeneration and complete re-encryption regardless of membership changes, serving as a decisive damage-containment measure following suspected credential exposure (§8.8.2).
 
@@ -1179,7 +1188,7 @@ Write commands (`encrypt`, `set`, `unset`, `import`, and `rewrap`) produce artif
 
 This architecture prevents stale recipients or deprecated sharing state from silently persisting into new artifacts. Prior to writing, Kapsaro verifies key-owner approval for every recipient against `known_keys` and validates the aggregate output recipient list against `recipient_sets`. If an unapproved key or recipient distribution is encountered, execution prompts for explicit user approval before persisting changes to disk.
 
-When a write operation ingests an existing artifact as input, it first applies standard read-path trust verification. If an ordinary write command encounters historical recipients no longer present in `members/active/`, it refuses to carry them forward into the new artifact. Instead, the user must first synchronize the artifact using `rewrap`. `rewrap` serves as the designated remediation command: it ingests historical artifacts and emits a fresh artifact normalized to the current `members/active/` membership.
+When a write operation ingests an existing artifact as input, it first applies standard read-path trust verification. If an ordinary write command encounters historical recipients no longer present in `members/active/`, it refuses to carry them forward into the new artifact. It also refuses to write when a member of `members/active/` is not among the recipients of the existing artifact; this check runs before decryption and writing, and a refusal changes neither the file nor the local trust store. Instead, the user must first synchronize the artifact using `rewrap`. `rewrap` serves as the designated remediation command: it ingests historical artifacts and emits a fresh artifact normalized to the current `members/active/` membership.
 
 <a id="104-local-trust-store-and-approval-cache"></a>
 
@@ -1312,7 +1321,7 @@ The AAD is computed as `jcs(protected)`, binding all header metadata directly to
 
 #### 7.2.2 Determinism Check
 
-Ed25519 (RFC 8032 PureEdDSA) is specified as a deterministic signature scheme. During key encryption, Kapsaro requests two successive signatures over identical input data and verifies that the resulting signature bytes match exactly. If any divergence is detected, key creation immediately aborts.
+Ed25519 (RFC 8032 PureEdDSA) is specified as a deterministic signature scheme. During key encryption, Kapsaro requests two successive signatures over identical input data and verifies that the resulting signature bytes match exactly. It then verifies the resulting signature with the target SSH public key: it rebuilds the SSHSIG signed data and runs strict Ed25519 verification (`verify_strict`). If the signatures diverge or the verification fails, key creation immediately aborts. This verification keeps a value that is deterministic but not a signature from becoming key material. Decryption does not perform this verification: a wrong signature derives a different key, and the AEAD decryption fails and reveals it.
 
 Because raw signature bytes serve as the IKM, signature determinism is mandatory: non-deterministic signatures would produce divergent `enc_key` values, permanently breaking subsequent decryption. This check also proactively rejects non-deterministic signing devices, such as FIDO2 Ed25519-SK hardware tokens.
 
@@ -1551,6 +1560,10 @@ These attack scenarios share a common structural defense: context bindings (`sid
 | Key Compromise and Forward Secrecy | If a recipient's long-term private key is compromised, all historical wraps addressed to that recipient become decryptable |
 | PrivateKey Protection | If an SSH private key (or signing authority) is compromised alongside `private.json`, the protected Kapsaro key is compromised |
 | Quantum Computers | A mixed or X25519-only artifact is not protected against harvest-now-decrypt-later attacks, and Git history can keep earlier X25519 wraps of the same MK. Ed25519 signatures remain classical |
+| Maturity of the Post-Quantum Components | The hybrid KEM depends on hpke 0.15.1, x-wing 0.1.1, and ml-kem 0.3.4. x-wing and ml-kem have not been independently audited, and hpke has had no paid audit. None of the referenced specifications is an RFC. The standard decapsulation key of x-wing 0.1.1 accepts a non-contributory ciphertext for the X25519 component (all-zero shared secret); confidentiality holds because the ML-KEM shared secret enters the combiner. The implementation must follow the final specification once it is settled (§2.2.5) |
+| Recipient Addition and Past Versions | A new member can read every entry as of joining. For an artifact to which a recipient was added with the MK kept, before kv-enc began regenerating the MK on addition, running `--rotate-key` later does not restore the boundary for past versions (§5.8.1) |
+| Key Replacement and the MK | A `rewrap` that replaces a key under the same handle in a kv-enc artifact keeps the MK. Anyone who holds the old private key and the old wraps from Git history can also decrypt entries added after the replacement. If the old key may have leaked, `rewrap --rotate-key` is required (§5.8.1) |
+| Environment Variables Passed by `run` | The only constraint on kv-enc key names is that they start with a letter or underscore followed by letters, digits, and underscores, so `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PATH`, `NODE_OPTIONS`, and similar can be set. A member who can write to a kv-enc file can make other members and CI that execute `run` run code. This is a property shared by dotenv-style tools. Loader and runtime variables exist per language runtime and tool and cannot be enumerated, so Kapsaro does not reject or warn on names. As a mitigation, review changes to kv-enc files, including the key names being added. Key names are plaintext in a kv-enc file, so they can be reviewed in the Git diff |
 | Irrecoverable Past Disclosure | Cryptographic access cannot be revoked retroactively for plaintext previously decrypted by removed recipients |
 | Git-History Rollback | Older encrypted artifacts restored from Git history cannot be detected as stale by context bindings alone |
 | TOFU and Initial Identity Review | First-contact Man-in-the-Middle (MITM) attacks and whole-workspace substitution cannot be prevented cryptographically |
@@ -1574,6 +1587,8 @@ If an SSH private key (or resident `ssh-agent` socket) used for PrivateKey prote
 2. Remove every compromised key from `members/active/` and any pending candidates, and update affected local approvals. Keeping a compromised key among the recipients would give it access to the new MK.
 3. Re-encrypt all affected artifacts with `rewrap --rotate-key`, including encrypted files outside `.kapsaro/secrets/` that require explicit targeting.
 4. Revoke and replace the underlying credentials in their issuing services, then store the new values. Review and share the member and artifact changes together, and verify reads from that commit with the replacement keys without printing plaintext.
+
+A `rewrap` that only replaces a key under the same handle keeps the MK of a kv-enc artifact. In that case, `rewrap` prints a note on standard error when it finishes. Anyone who holds the old private key and the old wraps from Git history can also decrypt entries added after the replacement, so if the old key may have leaked, run `rewrap --rotate-key` as the note advises (§5.8.1).
 
 <a id="133-past-disclosure-and-rollback"></a>
 
@@ -1641,8 +1656,8 @@ Plaintext compression is intentionally omitted prior to encryption to eliminate 
 
 The hybrid KEM (§2.2.5) protects key delivery against collection of ciphertext for later decryption. It does not change the following:
 
-- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts and any write that keeps the MK of a fully hybrid artifact while adding an X25519 wrap, including one that leaves only X25519 wraps. The `inspect` display shows both states, so that operators can see them.
-- Git history: Earlier versions of a fully hybrid artifact can still hold X25519 wraps of the current MK, because adding recipients and replacing keys keep the MK. `rewrap --rotate-key` replaces it, and the operator chooses whether to run it. It cannot protect old versions already copied by an adversary, so secrets that must not fall to a future quantum computer need their values replaced at the issuing service after migration.
+- Mixed and X25519-only artifacts: One X25519 wrap is enough to recover the MK, so these artifacts get no post-quantum protection. The warning on writes covers mixed artifacts and any write that keeps the MK of a fully hybrid artifact while adding an X25519 wrap, including one that leaves only X25519 wraps. The latter happens when a recipient is added to a file-enc artifact, or when a key replacement switches a recipient to an X25519 key. Adding a recipient to a kv-enc artifact regenerates the MK, so it triggers no such warning. The `inspect` display shows both states, so that operators can see them.
+- Git history: Earlier versions of a fully hybrid artifact can still hold X25519 wraps of the current MK, because adding recipients to a file-enc artifact and replacing keys keep the MK. `rewrap --rotate-key` replaces it, and the operator chooses whether to run it. It cannot protect old versions already copied by an adversary, so secrets that must not fall to a future quantum computer need their values replaced at the issuing service after migration.
 - Signatures: Ed25519 artifact signatures, public key self-signatures, and SSH attestations are not post-quantum. A collected signature gives an adversary nothing to attack later, but once a quantum computer exists, an adversary could forge a public key statement or attestation and have it approved as a recipient. Post-quantum signatures are separate future work.
 - Symmetric primitives: XChaCha20-Poly1305, HKDF-SHA256, and HMAC-SHA256 use 256-bit keys and are not changed.
 - Compatibility: Kapsaro versions that predate the hybrid suite cannot read X-Wing keys or `hpke-25722-1-3` wraps. Upgrade every member and CI runner before anyone creates a hybrid key.
@@ -1660,15 +1675,15 @@ The hybrid KEM (§2.2.5) protects key delivery against collection of ciphertext 
 
 Design and implementation reviews must check the following requirements because violations can invalidate the protections described in this guide.
 
-Auditors must enforce the canonical processing sequence: structural validation → `signer_pub` validation → artifact signature verification (including `signature.mac`) → trust policy evaluation → reference consistency checks → content-key HPKE unwrap (`open`) → key-possession proof verification → plaintext decryption. For `file-enc`, confirming that the outer `sid` exactly matches the payload `sid` is an integral component of format-specific reference consistency checks.
+Auditors must enforce the canonical processing sequence: structural validation → `signer_pub` validation → artifact signature verification (including `signature.mac`) → trust policy evaluation → reference consistency checks → content-key HPKE unwrap (`open`) → key-possession proof verification → plaintext decryption. For `file-enc`, confirming that the outer `sid` exactly matches the payload `sid` happens immediately after artifact signature verification and completes before trust policy evaluation. The format-specific reference consistency checks cover the format tag and the AEAD algorithm identifier.
 
 | Review Target | Expected Implementation Behavior | Risk if Violated |
 | --- | --- | --- |
-| Processing Order | Strictly enforce: Structural validation → `signer_pub` validation → artifact signature verification → trust policy evaluation → reference consistency checks → HPKE open → key-possession proof verification → plaintext decryption | Inverted ordering may decrypt tampered ciphertexts or untrusted payloads prior to verification |
+| Processing Order | Strictly enforce: Structural validation → `signer_pub` validation → artifact signature verification (for `file-enc`, followed immediately by the `sid` match check) → trust policy evaluation → reference consistency checks → HPKE open → key-possession proof verification → plaintext decryption | Inverted ordering may decrypt tampered ciphertexts or untrusted payloads prior to verification |
 | Signature Key Source | Rely exclusively on the embedded `signer_pub` as the verification key, rejecting any workspace or keystore lookups | Ambient state lookups shift trust boundaries and produce divergent acceptance decisions |
 | Context Bindings | Strictly bind `sid`, `kid`, `k`, and `p` into HKDF info and AEAD AAD strings as specified | Omission facilitates cross-context ciphertext splicing, key reuse, and substitution attacks |
 | HPKE Info / AAD Parity | Enforce identical byte representations across HPKE seal/open info strings and AEAD AAD parameters | Weakens early detection of protocol mismatches during key unwrapping |
-| Key-Possession Proof | Recompute `signature.mac` using the derived artifact MAC key, verifying the ciphertext payload, signer `kid`, and content key prior to plaintext decryption | Decouples artifact authorship from content-key possession |
+| Key-Possession Proof | Recompute `signature.mac` using the derived artifact MAC key, verifying the ciphertext payload, signer `kid`, and content key prior to plaintext decryption. Every recipient can derive the MAC key, so a successful check shows only that someone able to use the MK made a MAC over the body and the signer's `kid`; do not use it as evidence that a particular person viewed the plaintext | The binding of the body and the signer's `kid` to the content key goes unverified |
 | Duplicate JSON Member Names | Proactively reject duplicate member keys in raw JSON artifacts, PublicKeys, PrivateKeys, local trust stores, and `kv-enc` token payloads prior to typed deserialization or JCS normalization | Different JSON engines may apply "last-wins" precedence, diverging on what was signed versus executed |
 | PublicKey Verification | Independently verify self-signatures and SSH attestations for both embedded `signer_pub` and workspace PublicKeys | Untrusted or tampered public keys may be admitted into the workspace |
 | Trust-Source Separation | Enforce distinct boundaries: `members/active/` for authorization, `known_keys` for key-owner approval, and `recipient_sets` for write-path recipient review | Conflating roles can lead to unauthorized access or bypass of administrative review |
@@ -1881,7 +1896,7 @@ The recipient list (the array of recipient handles `rh` or public keys) is delib
 <a id="architectural-rationale-5"></a>
 
 #### B.5.1 Architectural Rationale
-Excluding recipient lists from payload AAD permits adding new recipients via `rewrap` without re-encrypting the underlying payload. If the recipient list were embedded within payload AAD, adding a team member would invalidate the existing AAD, forcing a full payload re-encryption and destroying the efficiency of recipient addition.
+Excluding recipient lists from payload AAD permits adding or rewriting recipient wraps via `rewrap` without rebuilding the AAD. In `file-enc`, a new recipient can be added without re-encrypting the underlying payload. If the recipient list were embedded within payload AAD, adding a team member would invalidate the existing AAD, forcing a full payload re-encryption and destroying the efficiency of recipient addition.
 
 Recipient list integrity is independently guaranteed by the outer Ed25519 digital signature, which covers the entire `protected` container (in `file-enc`) or canonical text body (in `kv-enc`).
 
@@ -1916,7 +1931,7 @@ Recipient list integrity is independently guaranteed by the outer Ed25519 digita
 
 | Serialized Field | Architectural Rationale for Exclusion | Alternate Protection Mechanism |
 |------------------|---------------------------------------|--------------------------------|
-| Recipient Array (`wrap[]`) | Permits adding recipients without re-encrypting payload or entries | Ed25519 document signature, read-path proof verification, and write-path recipient-set review |
+| Recipient Array (`wrap[]`) | Permits adding recipients to `file-enc` and replacing keys in both formats without re-encrypting payload or entries | Ed25519 document signature, read-path proof verification, and write-path recipient-set review |
 | Entry Nonce (`nonce`) | Consumed as an input to CEK derivation and AEAD initialization; duplicating it in AAD is redundant | Carried in entry token; protected by Ed25519 document signature and AEAD decryption failure |
 | Disclosure History (`disclosed`) | Permits resetting disclosure history (`--clear-disclosure-history`) without re-encrypting secret values | Carried in entry token; protected by Ed25519 document signature |
 

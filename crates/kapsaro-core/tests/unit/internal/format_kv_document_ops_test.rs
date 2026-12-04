@@ -6,17 +6,13 @@
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
-use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, unset_kv_entry_with_recipients, KvRecipientSnapshot,
-    KvWriteContext,
-};
+use crate::feature::kv::mutate::{set_existing_kv_entries, unset_kv_entry, KvWriteContext};
 use crate::feature::kv::types::KvInputEntry;
 use crate::format::content::KvEncContent;
 use crate::format::kv::document::parse_kv_document;
 use crate::format::kv::dotenv::parse_dotenv;
 use crate::format::schema::document::{parse_kv_head_token_with_source, parse_kv_wrap_token};
 use crate::format::token::TokenCodec;
-use crate::io::workspace::members::test_support::{list_active_member_handles, load_member_files};
 use crate::model::kv_enc::verified::VerifiedKvEncDocument;
 use crate::model::public_key::PublicKey;
 use crate::model::verification::{SignatureVerificationProof, VerifyingKeySource};
@@ -527,18 +523,6 @@ fn encrypt_initial_kv_doc(
 
     crate::test_utils::save_public_key(keystore_root, member_handle, kid, public_key).unwrap();
 
-    // Create workspace with active member for signature verification
-    let workspace_dir = keystore_root.parent().unwrap().join("workspace");
-    let members_dir = workspace_dir.join("members/active");
-    std::fs::create_dir_all(&members_dir).unwrap();
-    std::fs::create_dir_all(workspace_dir.join("members/incoming")).unwrap();
-    let member_file = members_dir.join(format!("{}.json", member_handle));
-    std::fs::write(
-        &member_file,
-        serde_json::to_string_pretty(public_key).unwrap(),
-    )
-    .unwrap();
-
     let verified_members = build_verified_recipient_keys(std::slice::from_ref(public_key));
 
     let mut kv_map = std::collections::HashMap::new();
@@ -586,43 +570,6 @@ fn kv_head_field(content: &str, field: &str) -> String {
     }
 }
 
-fn set_kv_entry(
-    existing_content: Option<&KvEncContent>,
-    entries: &[(String, String)],
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<KvEncContent> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
-    let entries = entries
-        .iter()
-        .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    set_kv_entry_with_recipients(existing_content, &entries, &recipients, ctx)
-}
-
-fn unset_kv_entry(
-    content: &KvEncContent,
-    key: &str,
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<String> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
-    unset_kv_entry_with_recipients(content, key, &recipients, ctx)
-}
-
-fn build_recipient_snapshot(
-    workspace_root: &std::path::Path,
-) -> kapsaro_core::Result<KvRecipientSnapshot> {
-    let member_handles = list_active_member_handles(workspace_root)?;
-    let public_keys = load_member_files(workspace_root, &member_handles)?;
-    let verified_members =
-        crate::feature::verify::public_key::verify_recipient_public_keys(&public_keys)?;
-    Ok(KvRecipientSnapshot {
-        member_handles,
-        verified_members,
-    })
-}
-
 fn assert_preserved_document_state(before: &str, after: &str, retained: &[&str]) {
     for field in ["sid", "created_at"] {
         assert_eq!(
@@ -654,15 +601,17 @@ fn test_set_preserves_document_state() {
         &[("KEY1", "value1")][..],
         &[("KEY1", "value1"), ("KEY2", "value2")][..],
     ] {
-        let (initial, key_ctx, temp, _ssh_temp) = setup_mutation_test_ctx(entries);
+        let (initial, key_ctx, _temp, _ssh_temp) = setup_mutation_test_ctx(entries);
         let retained = entries.iter().map(|(key, _)| *key).collect::<Vec<_>>();
         let new_key = format!("KEY{}", entries.len() + 1);
         let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
         let content = KvEncContent::new_unchecked(initial.clone());
-        let result = set_kv_entry(
-            Some(&content),
-            &[(new_key.clone(), format!("value{}", entries.len() + 1))],
-            &temp.path().join("workspace"),
+        let result = set_existing_kv_entries(
+            &content,
+            &[KvInputEntry::new(
+                new_key.clone(),
+                format!("value{}", entries.len() + 1),
+            )],
             &ctx,
         )
         .unwrap();
@@ -673,11 +622,11 @@ fn test_set_preserves_document_state() {
 
 #[test]
 fn test_unset_preserves_document_state() {
-    let (initial, key_ctx, temp, _ssh_temp) =
+    let (initial, key_ctx, _temp, _ssh_temp) =
         setup_mutation_test_ctx(&[("KEY1", "value1"), ("KEY2", "value2")]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     let content = KvEncContent::new_unchecked(initial.clone());
-    let result = unset_kv_entry(&content, "KEY1", &temp.path().join("workspace"), &ctx).unwrap();
+    let result = unset_kv_entry(&content, "KEY1", &ctx).unwrap();
     assert_preserved_document_state(&initial, &result, &["KEY2"]);
     assert!(kv_entry_token(&result, "KEY1").is_none());
 }

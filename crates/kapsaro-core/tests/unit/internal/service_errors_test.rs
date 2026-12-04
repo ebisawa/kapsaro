@@ -3,57 +3,9 @@
 
 //! Unit tests for service/errors.rs helpers.
 
-use crate::feature::kv::error::build_key_not_found_error;
-use crate::service::errors::{build_kv_key_not_found_error, serialize_to_json_value};
-use crate::{Error, ErrorKind};
+use crate::service::errors::serialize_to_json_value;
+use crate::ErrorKind;
 use serde::{Serialize, Serializer};
-use std::path::Path;
-
-#[test]
-fn test_build_kv_key_not_found_error_names_the_file_holding_the_missing_key() {
-    let err = build_key_not_found_error("foo");
-    let wrapped = build_kv_key_not_found_error(err, Path::new("/tmp/x.kvenc"), "foo");
-    assert_eq!(wrapped.kind(), ErrorKind::NotFound);
-    assert!(wrapped
-        .format_user_message()
-        .contains("Key 'foo' not found"));
-    assert!(wrapped.format_user_message().contains("x.kvenc"));
-}
-
-#[test]
-fn test_build_kv_key_not_found_error_passthrough_for_an_unmarked_look_alike_message() {
-    let err = Error::build_invalid_operation_error("Key 'foo' not found");
-    let wrapped = build_kv_key_not_found_error(err, Path::new("/tmp/x.kvenc"), "foo");
-    assert_eq!(wrapped.kind(), ErrorKind::InvalidOperation);
-    assert_eq!(wrapped.format_user_message(), "Key 'foo' not found");
-}
-
-#[test]
-fn test_build_kv_key_not_found_error_passthrough_for_unrelated_operation() {
-    let err = Error::build_invalid_operation_error("something else entirely");
-    let wrapped = build_kv_key_not_found_error(err, Path::new("/tmp/x.kvenc"), "foo");
-    assert_eq!(wrapped.kind(), ErrorKind::InvalidOperation);
-    assert_eq!(wrapped.format_user_message(), "something else entirely");
-}
-
-#[test]
-fn test_build_kv_key_not_found_error_passthrough_for_not_found_context() {
-    let err = Error::build_not_found_error("entry foo not found in document");
-    let wrapped = build_kv_key_not_found_error(err, Path::new("/tmp/x.kvenc"), "foo");
-    assert_eq!(wrapped.kind(), ErrorKind::NotFound);
-    assert_eq!(
-        wrapped.format_user_message(),
-        "entry foo not found in document"
-    );
-}
-
-#[test]
-fn test_build_kv_key_not_found_error_passthrough_for_unrelated_not_found() {
-    let err = Error::build_not_found_error("member alice missing");
-    let wrapped = build_kv_key_not_found_error(err, Path::new("/tmp/x.kvenc"), "foo");
-    assert_eq!(wrapped.kind(), ErrorKind::NotFound);
-    assert_eq!(wrapped.format_user_message(), "member alice missing");
-}
 
 #[test]
 fn test_serialize_to_json_value_serializes_value() {

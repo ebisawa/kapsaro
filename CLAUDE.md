@@ -160,11 +160,12 @@ KV 暗号化: KV マップ → MK 生成 → エントリごとの CEK と MAC k
 
 #### production tree に置くテスト専用コード
 
-`src/` 配下には、`#[cfg(test)]` で本番ビルドから消えるテスト専用コードが3種類ある。
+`src/` 配下には、`#[cfg(test)]` で本番ビルドから消えるテスト専用コードが4種類ある。
 
 - `crates/kapsaro-core/src/support/fs/test_umask.rs` — マクロが crate-private 項目を `crate::` パスで参照するため `src/` から出せない
 - フォールトインジェクション用のフック — 書き込みの途中で失敗させたり、ロックを保持している区間の内側を観測したりするには、本番の制御フローにシームを置くしかない。`support/fs` の作成・書き込み・走査経路と、`io/keystore` および `io/trust` の保存経路にある
 - テスト専用の中置コンストラクタ — 本番は検証を経る `try_new` 系だけを使うが、テストではリテラル値から直接組み立てたい箇所がある。`feature/kv/types.rs` の `KvInputEntry::new`、`feature/trust/judgment/identity.rs` の `TrustIdentity::new`、`feature/trust/judgment/self_trust.rs` の `SelfTrustSet::new` が該当し、いずれも `#[cfg(test)]` 付きで対応する `try_new` を呼んで invalid な入力なら panic する
+- テスト専用の入口関数 — 本番は文書の識別子を新規に作るか既存の文書から引き継ぐかを明示して暗号化するが、テストでは新規の kv-enc を短く組み立てたい。`feature/kv/encrypt.rs` の `encrypt_kv_map_with_wrap_mutation` が該当し、新規作成を指定して本番と同じ本体を呼ぶ
 
 フックを新しく足すときは、既存のフックと同じ形に揃える。thread_local の slot に登録し、実行側は `take()` で自己消費してテスト間に持ち越さない。本番ビルドでは呼び出しが no-op になるようにする。
 

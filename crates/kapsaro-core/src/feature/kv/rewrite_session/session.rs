@@ -7,6 +7,7 @@
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
+use crate::feature::kv::encrypt::{EntryDisclosure, KvDocumentIdentity};
 use crate::feature::kv::query::decode_decrypted_kv_values;
 use crate::feature::recipient::resolve_verified_recipients;
 use crate::feature::verify::kv::signature::verify_kv_content;
@@ -22,7 +23,7 @@ use std::collections::HashMap;
 
 use super::super::entry_codec::detect_token_codec;
 use super::encrypt::encrypt_kv_map_with_key_context;
-use super::history::{detect_disclosed_entries, merge_removed_history_from_old};
+use super::history::{collect_entry_disclosure, merge_removed_history_from_old};
 use super::unsigned::{
     build_unsigned_from_verified, sign_unsigned_with_key_context, unwrap_master_key_from_verified,
 };
@@ -37,8 +38,16 @@ pub(crate) struct VerifiedKvRewriteSession<'a> {
 pub(crate) struct KvRecipientRewriteRequest<'a> {
     pub new_recipients: &'a [String],
     pub removed_recipients: &'a [String],
-    pub disclosed: bool,
-    pub preserve_removed_history: bool,
+    pub disclosure: RewriteDisclosure,
+}
+
+/// How a rewrite sets the disclosed flag of the entries it encrypts again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RewriteDisclosure {
+    /// Every entry becomes disclosed.
+    MarkAll,
+    /// Every entry keeps its own flag.
+    KeepPerEntry,
 }
 
 impl<'a> VerifiedKvRewriteSession<'a> {
@@ -80,10 +89,6 @@ impl<'a> VerifiedKvRewriteSession<'a> {
         detect_token_codec(doc.wrap_token(), self.token_codec)
     }
 
-    pub(crate) fn disclosed(&self) -> bool {
-        detect_disclosed_entries(self.document())
-    }
-
     pub(crate) fn build_unsigned(&self, head: KvHeader) -> Result<KvDocumentDraft> {
         build_unsigned_from_verified(&self.verified, head, self.token_codec)
     }
@@ -112,18 +117,21 @@ impl<'a> VerifiedKvRewriteSession<'a> {
             resolve_verified_recipients(target_members, self.key_ctx, request.new_recipients)?;
         let decrypted_content = self.decrypt_all_values()?;
         let old_wrap = self.document().wrap();
+        let kept_flags = collect_entry_disclosure(self.document());
+        let disclosure = match request.disclosure {
+            RewriteDisclosure::MarkAll => EntryDisclosure::Uniform(true),
+            RewriteDisclosure::KeepPerEntry => EntryDisclosure::PerEntry(&kept_flags),
+        };
 
         encrypt_kv_map_with_key_context(
             &decrypted_content,
             &verified_members,
             self.key_ctx,
             self.token_codec(),
-            request.disclosed,
+            KvDocumentIdentity::Inherit(&self.document().head),
+            disclosure,
             |new_wrap| {
-                if request.preserve_removed_history {
-                    merge_removed_history_from_old(new_wrap, old_wrap, request.removed_recipients)?;
-                }
-                Ok(())
+                merge_removed_history_from_old(new_wrap, old_wrap, request.removed_recipients)
             },
         )
     }

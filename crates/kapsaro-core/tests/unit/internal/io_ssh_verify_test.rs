@@ -9,8 +9,12 @@ use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::codec::format_codec_base64_fixtures::encode_base64_standard;
 use crate::format::public_key::AttestationBodyInput;
 use crate::io::ssh::protocol::constants::ATTESTATION_METHOD_SSH_SIGN;
+use crate::io::ssh::protocol::sshsig::build_sshsig_signed_data;
+use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::io::ssh::protocol::wire::encode_ssh_string;
-use crate::io::ssh::verify::{build_attestation_signed_data, verify_attestation};
+use crate::io::ssh::verify::{
+    build_attestation_signed_data, verify_attestation, verify_sshsig_raw_signature,
+};
 use crate::model::public_key::{BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey};
 use ed25519_dalek::{Signer, SigningKey};
 
@@ -242,4 +246,74 @@ fn test_verify_attestation_rejects_invalid_ssh_public_key() {
     .unwrap_err();
 
     assert!(error.to_string().contains("Failed to decode base64"));
+}
+
+const SSHSIG_TEST_NAMESPACE: &str = "kapsaro-test";
+const SSHSIG_TEST_MESSAGE: &[u8] = b"sshsig verification message";
+
+fn sign_sshsig_raw(
+    signing_key: &SigningKey,
+    namespace: &str,
+    message: &[u8],
+) -> Ed25519RawSignature {
+    let signed_data = build_sshsig_signed_data(message, namespace).unwrap();
+    Ed25519RawSignature::new(signing_key.sign(&signed_data).to_bytes())
+}
+
+#[test]
+fn test_verify_sshsig_raw_signature_accepts_genuine_signature() {
+    let signing_key = test_signing_key();
+    let ssh_pubkey = ssh_public_key_text(&signing_key);
+    let sig = sign_sshsig_raw(&signing_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE);
+
+    verify_sshsig_raw_signature(
+        &ssh_pubkey,
+        SSHSIG_TEST_NAMESPACE,
+        SSHSIG_TEST_MESSAGE,
+        &sig,
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_verify_sshsig_raw_signature_rejects_mismatches() {
+    let signing_key = test_signing_key();
+    let ssh_pubkey = ssh_public_key_text(&signing_key);
+    let other_key = SigningKey::from_bytes(&[8u8; 32]);
+    let genuine = sign_sshsig_raw(&signing_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE);
+    let scenes = [
+        (
+            "fixed bytes as signature",
+            Ed25519RawSignature::new([0xAB; 64]),
+            SSHSIG_TEST_NAMESPACE,
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "signature by another key",
+            sign_sshsig_raw(&other_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE),
+            SSHSIG_TEST_NAMESPACE,
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "another namespace",
+            genuine.clone(),
+            "other-namespace",
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "another message",
+            genuine,
+            SSHSIG_TEST_NAMESPACE,
+            b"other message".as_slice(),
+        ),
+    ];
+    for (scene, sig, namespace, message) in scenes {
+        let error = verify_sshsig_raw_signature(&ssh_pubkey, namespace, message, &sig)
+            .expect_err("a mismatching signature must be rejected");
+
+        assert!(
+            error.to_string().contains("signature verification failed"),
+            "scene: {scene}: must fail signature verification: {error}"
+        );
+    }
 }

@@ -17,6 +17,7 @@ use crate::cli::common::presentation::tty;
 use crate::cli::common::read_review::{accept_rewrap_non_member, approve_next_rewrap_request};
 use kapsaro_core::api::diagnostics::take_local_state_warnings;
 use kapsaro_core::api::operation::OperationOptions;
+use kapsaro_core::api::rewrap::KeyReplacementNotice;
 use kapsaro_core::api::rewrap::{
     AuthorizedRewrapInput, RewrapAcceptance, RewrapOptions, RewrapSession, RewrapSessionDecision,
     RewrapTarget,
@@ -101,6 +102,12 @@ fn collect_unique_targets(targets: Vec<RewrapTarget>) -> Vec<RewrapTarget> {
         .collect()
 }
 
+/// The advice a published rewrap owes its operator.
+struct PublishedRewrap {
+    suite: SuiteNotice,
+    key_replacement: Option<KeyReplacementNotice>,
+}
+
 fn execute_targets(
     session: &RewrapSession<'_>,
     targets: Vec<RewrapTarget>,
@@ -115,7 +122,8 @@ fn execute_targets(
         let output_path = target.path().to_path_buf();
         match execute_target(session, target, options, allow_non_member) {
             Ok(published) => {
-                print_rotation_note(&published, &output_path);
+                print_rotation_note(&published.suite, &output_path);
+                print_key_replacement_note(published.key_replacement.as_ref(), &output_path);
                 outcome
                     .processed_files
                     .push(RewrapFileSuccess { output_path });
@@ -140,14 +148,21 @@ fn execute_target(
     target: RewrapTarget,
     options: RewrapOptions,
     allow_non_member: bool,
-) -> Result<SuiteNotice> {
+) -> Result<PublishedRewrap> {
     let target_path = target.path().to_path_buf();
     let mut decision = session.begin_rewrap(target, options, allow_non_member)?;
     print_warnings(&suite_warnings_of(&decision, &target_path));
     let mut acceptance: Option<RewrapAcceptance> = None;
     loop {
         decision = match decision {
-            RewrapSessionDecision::Authorized(authorized) => return authorized.publish(),
+            RewrapSessionDecision::Authorized(authorized) => {
+                let key_replacement = authorized.key_replacement_notice().cloned();
+                let suite = authorized.publish()?;
+                return Ok(PublishedRewrap {
+                    suite,
+                    key_replacement,
+                });
+            }
             RewrapSessionDecision::ReviewRequired(mut review) => {
                 if review.non_member_signer().is_some() {
                     if !tty::is_interactive() {
@@ -175,6 +190,13 @@ fn execute_target(
 fn print_rotation_note(published: &SuiteNotice, path: &Path) {
     if let Some(note) = published.rotation_note(path) {
         eprintln!("{note}");
+    }
+}
+
+/// Printed on the same terms as the rotation note.
+fn print_key_replacement_note(notice: Option<&KeyReplacementNotice>, path: &Path) {
+    if let Some(notice) = notice {
+        eprintln!("{}", notice.note(path));
     }
 }
 

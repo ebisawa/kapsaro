@@ -18,6 +18,7 @@ use crate::Result;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// Default ssh-agent signer bound to one caller-selected socket.
 pub struct DefaultAgentSigner {
@@ -133,7 +134,7 @@ impl AgentClient {
         self.save_bytes(body, deadline)
     }
 
-    fn load_packet(&mut self, deadline: Instant) -> Result<Vec<u8>> {
+    fn load_packet(&mut self, deadline: Instant) -> Result<Zeroizing<Vec<u8>>> {
         let mut len_buf = [0u8; 4];
         self.load_exact_bytes(&mut len_buf, deadline)?;
         let len = u32::from_be_bytes(len_buf) as usize;
@@ -145,7 +146,7 @@ impl AgentClient {
                 ),
             )));
         }
-        let mut body = vec![0u8; len];
+        let mut body = Zeroizing::new(vec![0u8; len]);
         self.load_exact_bytes(&mut body, deadline)?;
         Ok(body)
     }

@@ -11,6 +11,7 @@ use crate::crypto::sign::verify_detached_signature;
 use crate::format::codec::base64_public::decode_base64url_nopad_array;
 use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInput};
 use crate::io::ssh::protocol::constants as ssh;
+use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::io::ssh::SshError;
 use crate::Result;
 use ed25519_dalek::VerifyingKey;
@@ -130,16 +131,37 @@ pub fn verify_attestation(
     // Step 2: Decode signature
     let sig = decode_attestation_signature(sig_b64url)?;
 
-    // Step 3: Extract Ed25519 public key from SSH format
-    let verifying_key = extract_ed25519_pubkey_from_ssh(ssh_pubkey)?;
+    // Step 3: Verify against the SSH public key
+    verify_signed_data(ssh_pubkey, &signed_data, &sig, "Attestation")
+}
 
-    // Step 4: Verify signature
-    verify_detached_signature(&signed_data, &verifying_key, &sig).map_err(|e| {
+/// Verify a raw Ed25519 signature over the SSHSIG signed data of `message`.
+///
+/// Confirms that `signature` is a genuine signature by the private key behind
+/// `ssh_pubkey` for the given namespace and message.
+pub fn verify_sshsig_raw_signature(
+    ssh_pubkey: &str,
+    namespace: &str,
+    message: &[u8],
+    signature: &Ed25519RawSignature,
+) -> Result<()> {
+    let signed_data = sshsig::build_sshsig_signed_data(message, namespace)?;
+    let sig = ed25519_dalek::Signature::from_bytes(signature.as_bytes());
+    verify_signed_data(ssh_pubkey, &signed_data, &sig, "SSH")
+}
+
+/// Verify `sig` over `signed_data` with the Ed25519 key in `ssh_pubkey`.
+fn verify_signed_data(
+    ssh_pubkey: &str,
+    signed_data: &[u8],
+    sig: &ed25519_dalek::Signature,
+    label: &str,
+) -> Result<()> {
+    let verifying_key = extract_ed25519_pubkey_from_ssh(ssh_pubkey)?;
+    verify_detached_signature(signed_data, &verifying_key, sig).map_err(|e| {
         crate::Error::from(SshError::build_operation_failed_error_with_source(
-            format!("Attestation signature verification failed: {}", e),
+            format!("{} signature verification failed: {}", label, e),
             e,
         ))
-    })?;
-
-    Ok(())
+    })
 }

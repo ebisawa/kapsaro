@@ -10,14 +10,14 @@ use std::io::Read;
 
 use crate::feature::context::crypto::DecryptionKeyInfo;
 use crate::feature::envelope::key_possession::verify_kv_key_possession;
-use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::{
     decrypt_kv_document_with_context, decrypt_kv_single_entry_with_context,
 };
 use crate::feature::kv::error::{is_key_not_found_error, normalize_key_not_found_error};
 use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, unset_kv_entry_with_recipients, KvRecipientSnapshot,
+    set_existing_kv_entries, set_new_kv_entries, unset_kv_entry, KvRecipientSnapshot,
     KvWriteContext,
 };
 use crate::feature::kv::query::{
@@ -121,11 +121,6 @@ pub struct KvGetResult {
     disclosed_entries: Vec<KvDisclosedEntry>,
 }
 
-struct KvFacadeWriteInput<'a> {
-    recipients: KvRecipientSnapshot,
-    ctx: KvWriteContext<'a>,
-}
-
 const KV_ENC_LOAD_POLICY: ArtifactLoadPolicy = EncArtifactKind::Kv.load_policy();
 
 /// Load a bounded dotenv input for KV import.
@@ -200,28 +195,19 @@ impl KvEncArtifact {
         recipients: &RecipientKeys,
         key_ctx: &KeyContext,
     ) -> Result<(Self, SuiteNotice)> {
-        let notice = assess_mutation_suites(None, recipients.keys())?;
+        let notice = assess_mutation_suites(recipients.keys())?;
         let internal_entries = into_internal_entries(entries);
-        let artifact =
-            Self::rewrite_internal_entries(None, &internal_entries, recipients, key_ctx)?;
-        Ok((artifact, notice))
+        let encrypted = set_new_kv_entries(
+            &internal_entries,
+            &build_kv_recipient_snapshot(recipients),
+            &build_kv_write_context(key_ctx),
+        )?;
+        Ok((Self::from_written(encrypted.as_str())?, notice))
     }
 
     /// Return the serialized artifact text.
     pub fn as_str(&self) -> &str {
         self.text.as_str()
-    }
-
-    fn rewrite_internal_entries(
-        existing: Option<&KvEncContent>,
-        entries: &[InternalKvInputEntry],
-        recipients: &RecipientKeys,
-        key_ctx: &KeyContext,
-    ) -> Result<Self> {
-        let input = build_kv_write_input(recipients, key_ctx);
-        let encrypted =
-            set_kv_entry_with_recipients(existing, entries, &input.recipients, &input.ctx)?;
-        Self::from_written(encrypted.as_str())
     }
 
     /// Wrap text a write produced, refusing a document no later read accepts.
@@ -334,9 +320,10 @@ impl<'a> AuthorizedKvMutation<'a> {
         })
     }
 
-    /// Add or replace entries using the bound artifact, recipients, and signing key.
+    /// Add or replace entries in the bound artifact, keeping its existing WRAP line.
     ///
-    /// The notice tells which suites the rewritten artifact leaves its recipients on.
+    /// The entries are signed with the bound signing key. The bound recipients only
+    /// feed the notice, which tells which suites the rewritten artifact leaves them on.
     pub fn set_entries(&self, entries: Vec<KvInputEntry>) -> Result<(KvEncArtifact, SuiteNotice)> {
         let entries = into_internal_entries(entries);
         self.set_internal_entries(&entries)
@@ -347,38 +334,24 @@ impl<'a> AuthorizedKvMutation<'a> {
         entries: &[InternalKvInputEntry],
     ) -> Result<(KvEncArtifact, SuiteNotice)> {
         self.enforce_operation("set", matches!(self.operation, KvMutationOperation::Set))?;
-        let notice = self.assess_kept_master_key()?;
-        let artifact = KvEncArtifact::rewrite_internal_entries(
-            Some(&self.artifact.content),
-            entries,
-            self.recipients,
-            self.key_ctx,
-        )?;
-        Ok((artifact, notice))
+        let notice = assess_mutation_suites(self.recipients.keys())?;
+        let ctx = build_kv_write_context(self.key_ctx);
+        let encrypted = set_existing_kv_entries(&self.artifact.content, entries, &ctx)?;
+        Ok((KvEncArtifact::from_written(encrypted.as_str())?, notice))
     }
 
-    /// The suites a write that keeps the content key leaves on the bound artifact.
-    fn assess_kept_master_key(&self) -> Result<SuiteNotice> {
-        let before = WrapSuiteSet::from_wrap_items(&self.artifact.inner().document().wrap().wrap)?;
-        assess_mutation_suites(Some(&before), self.recipients.keys())
-    }
-
-    /// Remove an entry using the bound artifact, recipients, and signing key.
+    /// Remove an entry from the bound artifact, keeping its existing WRAP line.
     ///
-    /// The notice tells which suites the rewritten artifact leaves its recipients on.
+    /// The result is signed with the bound signing key. The bound recipients only
+    /// feed the notice, which tells which suites the rewritten artifact leaves them on.
     pub fn unset_entry(&self, key: &str) -> Result<(KvEncArtifact, SuiteNotice)> {
         self.enforce_operation(
             "unset",
             matches!(self.operation, KvMutationOperation::Unset),
         )?;
-        let notice = self.assess_kept_master_key()?;
-        let input = build_kv_write_input(self.recipients, self.key_ctx);
-        let content = unset_kv_entry_with_recipients(
-            &self.artifact.content,
-            key,
-            &input.recipients,
-            &input.ctx,
-        )?;
+        let notice = assess_mutation_suites(self.recipients.keys())?;
+        let ctx = build_kv_write_context(self.key_ctx);
+        let content = unset_kv_entry(&self.artifact.content, key, &ctx)?;
         Ok((KvEncArtifact::from_written(&content)?, notice))
     }
 
@@ -564,17 +537,15 @@ fn collect_kv_read_warnings(
     Ok(warnings)
 }
 
-fn build_kv_write_input<'a>(
-    recipients: &RecipientKeys,
-    key_ctx: &'a KeyContext,
-) -> KvFacadeWriteInput<'a> {
-    KvFacadeWriteInput {
-        recipients: KvRecipientSnapshot {
-            member_handles: recipients.handles().to_vec(),
-            verified_members: recipients.keys().to_vec(),
-        },
-        ctx: KvWriteContext::new(key_ctx.member_handle(), key_ctx.inner()),
+fn build_kv_recipient_snapshot(recipients: &RecipientKeys) -> KvRecipientSnapshot {
+    KvRecipientSnapshot {
+        member_handles: recipients.handles().to_vec(),
+        verified_members: recipients.keys().to_vec(),
     }
+}
+
+fn build_kv_write_context(key_ctx: &KeyContext) -> KvWriteContext<'_> {
+    KvWriteContext::new(key_ctx.member_handle(), key_ctx.inner())
 }
 
 fn into_internal_entries(entries: Vec<KvInputEntry>) -> Vec<InternalKvInputEntry> {

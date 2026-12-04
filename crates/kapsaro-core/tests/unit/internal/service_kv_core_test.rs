@@ -142,9 +142,6 @@ fn test_evaluate_kv_mutation_requires_output_recipient_reviews() {
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
-        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
-        .unwrap();
     let output_recipients = key_store
         .load_recipient_keys([
             member_handle(BOB_MEMBER_HANDLE),
@@ -156,7 +153,7 @@ fn test_evaluate_kv_mutation_requires_output_recipient_reviews() {
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -253,9 +250,6 @@ fn test_evaluate_kv_mutation_accepts_approved_output_recipient_set_and_persists_
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
-        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
-        .unwrap();
     let output_recipients = key_store
         .load_recipient_keys([
             member_handle(BOB_MEMBER_HANDLE),
@@ -267,7 +261,7 @@ fn test_evaluate_kv_mutation_accepts_approved_output_recipient_set_and_persists_
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -337,7 +331,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
+    let alice_only = key_store
         .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
         .unwrap();
     let output_recipients = key_store
@@ -351,7 +345,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -379,7 +373,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         .unwrap();
     approvals.push(TrustApproval::recipient_set_for_test(
         verified.recipient_set_subject().unwrap().sid(),
-        vec![input_recipients.keys()[0].document().protected.kid.clone()],
+        vec![alice_only.keys()[0].document().protected.kid.clone()],
     ));
     let trust_store = LocalTrustStore::open(temp_dir.path(), member_handle(ALICE_MEMBER_HANDLE))
         .expect("open trust store");
@@ -418,7 +412,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         .expect("a changed recipient set names the set approved before it");
     assert_eq!(
         approved.recipient_kids,
-        vec![input_recipients.keys()[0].document().protected.kid.clone()]
+        vec![alice_only.keys()[0].document().protected.kid.clone()]
     );
     let mut reviewed_kids = changed
         .recipient_kids()
@@ -507,7 +501,7 @@ fn test_evaluate_kv_mutation_rejects_store_owner_before_recipient_lookup() {
 }
 
 #[test]
-fn test_evaluate_kv_mutation_output_recipient_subset_error() {
+fn test_evaluate_kv_mutation_rejects_recipient_sets_that_miss_an_active_member() {
     let (temp_dir, workspace_dir) =
         setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
     let key_ctx = KeyContext::from_inner(setup_member_key_context(
@@ -515,36 +509,68 @@ fn test_evaluate_kv_mutation_output_recipient_subset_error() {
         ALICE_MEMBER_HANDLE,
         None,
     ));
-    let recipients = LocalKeyStore::open(temp_dir.path().join("keys"))
-        .expect("open keystore")
+    let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
+    let alice_only = key_store
         .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
         .unwrap();
-    let artifact = KvEncArtifact::encrypt_entries(
-        vec![KvInputEntry::new(
-            "KEY1",
-            SecretString::new("value1".to_string()),
-        )],
-        &recipients,
-        &key_ctx,
-    )
-    .unwrap()
-    .0;
-    let verified = artifact.verify(OperationOptions::default()).unwrap();
-    let evaluator = TrustPolicyEvaluator::new(
-        CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap(),
-        None,
-    );
+    let all_members = key_store
+        .load_recipient_keys([
+            member_handle(ALICE_MEMBER_HANDLE),
+            member_handle(BOB_MEMBER_HANDLE),
+        ])
+        .unwrap();
+    // (scene, recipients the document was encrypted for, output recipients, rule, message parts)
+    let scenes = [
+        (
+            "output recipients miss an active member",
+            &all_members,
+            &alice_only,
+            "E_TRUST_REJECTED",
+            &[][..],
+        ),
+        (
+            "input recipients miss an active member",
+            &alice_only,
+            &all_members,
+            "E_ACTIVE_MEMBER_NOT_RECIPIENT",
+            &[
+                BOB_MEMBER_HANDLE,
+                "The artifact must be rewrapped before writing.",
+            ][..],
+        ),
+    ];
+    for (scene, encrypted_for, output, rule, message_parts) in scenes {
+        let artifact = KvEncArtifact::encrypt_entries(
+            vec![KvInputEntry::new(
+                "KEY1",
+                SecretString::new("value1".to_string()),
+            )],
+            encrypted_for,
+            &key_ctx,
+        )
+        .unwrap()
+        .0;
+        let verified = artifact.verify(OperationOptions::default()).unwrap();
+        let evaluator = TrustPolicyEvaluator::new(
+            CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap(),
+            None,
+        );
 
-    let error = match evaluator.evaluate_kv_mutation(
-        &verified,
-        &recipients,
-        &key_ctx,
-        KvMutationOperation::Set,
-        OperationOptions::default(),
-    ) {
-        Err(error) => error,
-        Ok(_) => panic!("output recipients must include every active member"),
-    };
+        let error = match evaluator.evaluate_kv_mutation(
+            &verified,
+            output,
+            &key_ctx,
+            KvMutationOperation::Set,
+            OperationOptions::default(),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("{scene}: the write must be refused"),
+        };
 
-    assert_eq!(error.rule(), Some("E_TRUST_REJECTED"));
+        assert_eq!(error.rule(), Some(rule), "{scene}");
+        let message = error.format_user_message();
+        for part in message_parts {
+            assert!(message.contains(part), "{scene}: {message}");
+        }
+    }
 }

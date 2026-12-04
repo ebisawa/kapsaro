@@ -10,15 +10,15 @@ pub use crate::feature::envelope::suite::{MixedSuiteWarning, SuiteNotice};
 
 use crate::feature::envelope::suite::{assess_wrap_suites, MasterKeyContinuity, WrapSuiteSet};
 use crate::model::public_key::VerifiedRecipientKey;
+use crate::service::artifact::rotation_advice::format_rotation_advice;
 use crate::support::path::format_finding_path;
-use crate::support::shell::format_option_command;
 use crate::Result;
 
 /// The notice for a document written for exactly these recipients.
 ///
 /// `before` is the suites of the document being replaced, absent for a new one.
-/// A write that keeps the content key of an existing document can still add
-/// newly active members, so the history-exposure warning applies to it.
+/// A rewrap that keeps the content key of an existing document can add
+/// recipients, so the history-exposure warning applies to it.
 pub(crate) fn assess_recipient_suites(
     before: Option<&WrapSuiteSet>,
     recipients: &[VerifiedRecipientKey],
@@ -28,19 +28,12 @@ pub(crate) fn assess_recipient_suites(
     Ok(assess_wrap_suites(before, &after, master_key))
 }
 
-/// The notice for a write that keeps the content key of `existing`, or makes a new one.
+/// The notice for a write whose recipients are exactly those of the document it replaces, or of a new one.
 ///
-/// `existing` is the suites of the document being rewritten, absent for a new document.
-pub(crate) fn assess_mutation_suites(
-    existing: Option<&WrapSuiteSet>,
-    recipients: &[VerifiedRecipientKey],
-) -> Result<SuiteNotice> {
-    let master_key = if existing.is_some() {
-        MasterKeyContinuity::Kept
-    } else {
-        MasterKeyContinuity::Rotated
-    };
-    assess_recipient_suites(existing, recipients, master_key)
+/// Such a write never adds recipients under an old content key, so only the
+/// mixed-suite warning can apply.
+pub(crate) fn assess_mutation_suites(recipients: &[VerifiedRecipientKey]) -> Result<SuiteNotice> {
+    assess_recipient_suites(None, recipients, MasterKeyContinuity::Rotated)
 }
 
 impl SuiteNotice {
@@ -60,7 +53,7 @@ impl SuiteNotice {
         }
         if self.history_exposure {
             warnings.push(format!(
-                "Adding X25519 recipients keeps the current content key, so earlier versions of {path} become decryptable through the new X25519 wraps."
+                "Adding X25519 wraps to {path} keeps its current content key, so earlier versions of it become decryptable through the new X25519 wraps."
             ));
         }
         warnings
@@ -77,12 +70,7 @@ impl SuiteNotice {
             let lead = format!(
                 "Note: All recipients of {shown} now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, "
             );
-            match format_option_command("kapsaro rewrap --rotate-key", "--target", path) {
-                Some(command) => format!("{lead}run: {command}"),
-                None => format!(
-                    "{lead}run kapsaro rewrap --rotate-key with --target naming this file (no command is shown because the path holds bytes that are not valid UTF-8 or contains characters that cannot be displayed safely)"
-                ),
-            }
+            format_rotation_advice(&lead, path)
         })
     }
 }

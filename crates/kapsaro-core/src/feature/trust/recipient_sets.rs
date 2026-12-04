@@ -15,9 +15,9 @@ pub(crate) use evidence::{
 };
 pub use mutation::{purge_recipient_sets, remove_recipient_set, upsert_recipient_set};
 pub use record::{
-    find_inactive_recipient_kid, find_recipient_handle_mismatch, is_self_only_recipient_set,
-    judge_recipient_set, validate_recipient_set_record, ArtifactRecipientSet,
-    RecipientHandleMismatch, RecipientSetJudgment,
+    find_recipient_handle_mismatch, is_self_only_recipient_set, judge_recipient_set,
+    validate_recipient_set_record, ArtifactRecipientSet, RecipientHandleMismatch,
+    RecipientSetJudgment,
 };
 pub(crate) use wrap_alg::{collect_wrap_algs, enforce_wrap_algs_match_members, WrapAlgEntry};
 // Crate code computes the hash inside `record`; this re-export exists so the

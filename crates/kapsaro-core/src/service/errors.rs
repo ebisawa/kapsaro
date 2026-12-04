@@ -3,30 +3,9 @@
 
 //! Service-layer error helpers.
 
-use crate::feature::kv::error::is_key_not_found_error;
-use crate::support::path::format_path_relative_to_cwd;
-use crate::Error;
-use std::path::Path;
-
 #[cfg(test)]
 #[path = "../../tests/unit/internal/service_errors_test.rs"]
 mod service_errors_test;
-
-/// Build a KV key-not-found error with file path context when applicable.
-pub fn build_kv_key_not_found_error(error: Error, input_path: &Path, key: &str) -> Error {
-    if is_key_not_found_error(&error, key) {
-        return build_kv_key_file_not_found_error(error.format_user_message(), input_path);
-    }
-    error
-}
-
-fn build_kv_key_file_not_found_error(message: &str, input_path: &Path) -> Error {
-    Error::build_not_found_error(format!(
-        "{} in {}",
-        message,
-        format_path_relative_to_cwd(input_path)
-    ))
-}
 
 /// Serialize a value to `serde_json::Value`, mapping the error to `Error::Parse`.
 pub fn serialize_to_json_value<T: serde::Serialize>(value: &T) -> crate::Result<serde_json::Value> {

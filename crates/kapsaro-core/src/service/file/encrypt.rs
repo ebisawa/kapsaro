@@ -99,7 +99,7 @@ pub fn resolve_encrypt_file_command<'a>(
         .collect::<Vec<_>>();
     warnings.extend(trust_plan.warnings().iter().cloned());
     let suite_notice =
-        assess_mutation_suites(None, trust_plan.workspace_members().verified_recipients())?;
+        assess_mutation_suites(trust_plan.workspace_members().verified_recipients())?;
 
     Ok(EncryptFileCommand {
         capabilities,

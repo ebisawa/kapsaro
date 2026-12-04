@@ -3,6 +3,7 @@
 
 //! Schema-aware parsers for Kapsaro JSON documents and JSON tokens.
 
+use crate::format::jcs;
 use crate::format::number::{validate_integer, FLOAT_ERROR};
 use crate::format::schema::validator::{load_embedded_validator, SchemaTarget, Validator};
 use crate::format::token::decode_token_bytes;
@@ -183,9 +184,27 @@ where
     let (bytes, _) = decode_token_bytes(token, max_token_len)?;
     validate_json_limits(&bytes)?;
     let value = parse_json_value(&bytes, source_name, token_name)?;
+    validate_canonical_token_json(&bytes, &value, source_name, token_name)?;
     validate(load_embedded_validator(target)?, &value)
         .map_err(|e| add_source_to_schema_error(e, source_name))?;
     deserialize_json_value(value, source_name, token_name)
+}
+
+/// Require a token's JSON to be byte-identical to its JCS form, so a token has
+/// exactly one encoding and no unsigned representation survives a rewrite.
+fn validate_canonical_token_json(
+    bytes: &[u8],
+    value: &Value,
+    source_name: &str,
+    token_name: &str,
+) -> Result<()> {
+    if jcs::normalize_to_bytes(value)? == bytes {
+        return Ok(());
+    }
+    Err(Error::build_schema_error(insert_schema_source(
+        &format!("{token_name} JSON is not in canonical (JCS) form"),
+        source_name,
+    )))
 }
 
 fn parse_json_value(bytes: &[u8], source_name: &str, kind: &str) -> Result<Value> {

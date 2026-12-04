@@ -17,9 +17,9 @@ use crate::feature::trust::judgment::{
 use crate::feature::trust::known_keys::{add_known_key, KnownKeyIdentity};
 use crate::feature::trust::recipient_sets::{
     collect_wrap_algs, enforce_wrap_algs_match_members, file_recipient_evidence,
-    find_inactive_recipient_kid, find_recipient_handle_mismatch, is_self_only_recipient_set,
-    judge_recipient_set, kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet,
-    RecipientSetJudgment, WrapAlgEntry,
+    find_recipient_handle_mismatch, is_self_only_recipient_set, judge_recipient_set,
+    kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet, RecipientSetJudgment,
+    WrapAlgEntry,
 };
 use crate::feature::trust::signer_keys::document_signer_kid;
 use crate::feature::trust::store_mutation::{TrustStoreMutation, TrustStoreState};
@@ -1376,10 +1376,26 @@ impl TrustPolicyEvaluator {
 
     fn enforce_artifact_recipients_current(&self, subject: &RecipientSetSubject) -> Result<()> {
         enforce_recipient_consistency(subject, &self.members.members_by_kid)?;
-        match find_inactive_recipient_kid(&subject.inner, &self.members.members_by_kid) {
-            Some(kid) => Err(build_inactive_recipient_error(kid)),
-            None => Ok(()),
+        let KidSetMatch::Differs {
+            missing_active_kids,
+            stale_kids,
+        } = self
+            .members
+            .active_members()
+            .judge_kid_set_match(subject.inner.recipient_kids().iter().map(String::as_str))
+        else {
+            return Ok(());
+        };
+        if let Some(kid) = stale_kids.first() {
+            return Err(build_inactive_recipient_error(kid));
         }
+        let Some(member) = missing_active_kids
+            .first()
+            .and_then(|kid| self.members.members_by_kid.get(kid))
+        else {
+            unreachable!("a differing kid set without stale kids names a missing active member");
+        };
+        Err(build_active_member_not_recipient_error(member))
     }
 
     fn enforce_output_recipient_current(&self, recipient: &PublicKey) -> Result<()> {
@@ -1580,6 +1596,19 @@ fn build_inactive_recipient_error(kid: &str) -> Error {
              Kid: {}\n\
              The artifact must be rewrapped before writing.",
             kid
+        ),
+    )
+}
+
+fn build_active_member_not_recipient_error(member: &PublicKey) -> Error {
+    Error::build_verification_error(
+        "E_ACTIVE_MEMBER_NOT_RECIPIENT".to_string(),
+        format!(
+            "Active member is not a recipient of the artifact.\n\
+             Member: {}\n\
+             Kid: {}\n\
+             The artifact must be rewrapped before writing.",
+            member.protected.subject_handle, member.protected.kid
         ),
     )
 }

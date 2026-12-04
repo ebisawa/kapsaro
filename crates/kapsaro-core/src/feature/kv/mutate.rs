@@ -4,12 +4,11 @@
 //! Mutating operations for kv-enc documents.
 
 use crate::feature::context::crypto::CryptoContext;
-use crate::feature::envelope::wrap::{build_wraps_for_recipients, WrapFormat};
+use crate::feature::kv::encrypt::{EntryDisclosure, KvDocumentIdentity};
 use crate::feature::kv::error::build_key_not_found_error;
 use crate::format::content::KvEncContent;
 use crate::format::kv::document::KvDocumentDraft;
 use crate::format::token::TokenCodec;
-use crate::model::kv_enc::header::KvWrap;
 use crate::model::kv_enc::line::KvEncLine;
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::Result;
@@ -43,34 +42,8 @@ pub struct KvRecipientSnapshot {
     pub verified_members: Vec<VerifiedRecipientKey>,
 }
 
-pub fn set_kv_entry_with_recipients(
-    existing_content: Option<&KvEncContent>,
-    entries: &[KvInputEntry],
-    recipients: &KvRecipientSnapshot,
-    ctx: &KvWriteContext<'_>,
-) -> Result<KvEncContent> {
-    match existing_content {
-        None => set_kv_new_file(entries, recipients, ctx),
-        Some(content) => set_kv_existing_file(content, entries, recipients, ctx),
-    }
-}
-
-pub fn unset_kv_entry_with_recipients(
-    content: &KvEncContent,
-    key: &str,
-    recipients: &KvRecipientSnapshot,
-    ctx: &KvWriteContext<'_>,
-) -> Result<String> {
-    rewrite_existing_kv_content(content, recipients, ctx, |unsigned, session, _| {
-        if !contains_key(session.document().lines(), key) {
-            return Err(build_key_not_found_error(key));
-        }
-        unsigned.unset_entry(key);
-        Ok(())
-    })
-}
-
-fn set_kv_new_file(
+/// Encrypt entries into a new kv-enc document for the given recipients.
+pub fn set_new_kv_entries(
     entries: &[KvInputEntry],
     recipients: &KvRecipientSnapshot,
     ctx: &KvWriteContext<'_>,
@@ -85,39 +58,57 @@ fn set_kv_new_file(
         &recipients.verified_members,
         ctx.key_ctx,
         codec,
-        false,
+        KvDocumentIdentity::New,
+        EntryDisclosure::Uniform(false),
         |_| Ok(()),
     )?;
     Ok(KvEncContent::new_unchecked(encrypted))
 }
 
-fn set_kv_existing_file(
+/// Add or replace entries of an existing document, keeping its WRAP line as is.
+pub fn set_existing_kv_entries(
     content: &KvEncContent,
     entries: &[KvInputEntry],
-    recipients: &KvRecipientSnapshot,
     ctx: &KvWriteContext<'_>,
 ) -> Result<KvEncContent> {
-    let encrypted =
-        rewrite_existing_kv_content(content, recipients, ctx, |unsigned, session, master_key| {
-            let entry_tokens = build_entry_tokens(
-                entries,
-                master_key,
-                &session.document().head.sid,
-                session.token_codec(),
-            )?;
-            let new_entries: HashMap<&str, &str> = entry_tokens
-                .iter()
-                .map(|(key, value)| (*key, value.as_str()))
-                .collect();
-            unsigned.set_entries(&new_entries);
-            Ok(())
-        })?;
+    let encrypted = rewrite_existing_kv_content(content, ctx, |unsigned, session, master_key| {
+        let entry_tokens = build_entry_tokens(
+            entries,
+            master_key,
+            &session.document().head.sid,
+            session.token_codec(),
+        )?;
+        let new_entries: HashMap<&str, &str> = entry_tokens
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        unsigned.set_entries(&new_entries);
+        Ok(())
+    })?;
     Ok(KvEncContent::new_unchecked(encrypted))
 }
 
+/// Remove an entry from an existing document, keeping its WRAP line as is.
+pub fn unset_kv_entry(
+    content: &KvEncContent,
+    key: &str,
+    ctx: &KvWriteContext<'_>,
+) -> Result<String> {
+    rewrite_existing_kv_content(content, ctx, |unsigned, session, _| {
+        if !contains_key(session.document().lines(), key) {
+            return Err(build_key_not_found_error(key));
+        }
+        unsigned.unset_entry(key);
+        Ok(())
+    })
+}
+
+/// Re-sign an existing document with the mutation applied.
+///
+/// The draft built from the verified document carries its WRAP token over
+/// verbatim, so recipients and removal history never change on a value write.
 fn rewrite_existing_kv_content<F>(
     content: &KvEncContent,
-    recipients: &KvRecipientSnapshot,
     ctx: &KvWriteContext<'_>,
     mutate_unsigned: F,
 ) -> Result<String>
@@ -135,36 +126,10 @@ where
         ctx.token_codec,
     )?;
     let head = build_updated_header(session.document())?;
-    let sid = session.document().head.sid;
-    let removed_recipients = session.document().wrap.removed_recipients.clone();
     let master_key = session.unwrap_master_key()?;
     let mut unsigned = session.build_unsigned(head)?;
     mutate_unsigned(&mut unsigned, &session, &master_key)?;
-    unsigned.set_wrap(build_current_wrap(
-        &sid,
-        recipients,
-        &master_key,
-        removed_recipients,
-    )?);
     session.sign(unsigned, &master_key)
-}
-
-fn build_current_wrap(
-    sid: &uuid::Uuid,
-    recipients: &KvRecipientSnapshot,
-    master_key: &crate::crypto::types::keys::MasterKey,
-    removed_recipients: Option<Vec<crate::model::common::RemovedRecipient>>,
-) -> Result<KvWrap> {
-    let wrap = build_wraps_for_recipients(
-        &recipients.verified_members,
-        sid,
-        master_key,
-        WrapFormat::Kv,
-    )?;
-    Ok(KvWrap {
-        wrap,
-        removed_recipients,
-    })
 }
 
 fn contains_key(lines: &[KvEncLine], key: &str) -> bool {

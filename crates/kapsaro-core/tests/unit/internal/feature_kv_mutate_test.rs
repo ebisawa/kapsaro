@@ -6,16 +6,13 @@
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
-use crate::feature::kv::mutate::{
-    set_kv_entry_with_recipients, KvRecipientSnapshot, KvWriteContext,
-};
+use crate::feature::kv::mutate::{set_existing_kv_entries, KvWriteContext};
 use crate::feature::kv::types::KvInputEntry;
 use crate::feature::rewrap::{rewrap_content, RewrapRequest};
 use crate::format::content::{EncContent, KvEncContent};
 use crate::format::kv::document::parse_kv_document;
 use crate::format::schema::document::parse_kv_entry_token_with_source;
 use crate::format::token::TokenCodec;
-use crate::io::workspace::members::test_support::{list_active_member_handles, load_member_files};
 use crate::model::kv_enc::entry::KvEntryValue;
 use crate::model::kv_enc::line::KvEncLine;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
@@ -140,35 +137,8 @@ fn remove_bob_recipient(
     rewrap_kv_content(&encrypted, &request).unwrap()
 }
 
-fn build_recipient_snapshot(
-    workspace_root: &std::path::Path,
-) -> kapsaro_core::Result<KvRecipientSnapshot> {
-    let member_handles = list_active_member_handles(workspace_root)?;
-    let public_keys = load_member_files(workspace_root, &member_handles)?;
-    let verified_members =
-        crate::feature::verify::public_key::verify_recipient_public_keys(&public_keys)?;
-    Ok(KvRecipientSnapshot {
-        member_handles,
-        verified_members,
-    })
-}
-
-fn set_kv_entry(
-    existing_content: Option<&KvEncContent>,
-    entries: &[(String, String)],
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<KvEncContent> {
-    let recipients = build_recipient_snapshot(workspace_root)?;
-    let entries = entries
-        .iter()
-        .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    set_kv_entry_with_recipients(existing_content, &entries, &recipients, ctx)
-}
-
 #[test]
-fn test_set_kv_entry_resets_disclosed_after_recipient_removal() {
+fn test_set_kv_entry_keeps_disclosed_for_untouched_entries_after_recipient_removal() {
     let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
     let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
     let encrypted = encrypt_two_member_document(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
@@ -179,52 +149,33 @@ fn test_set_kv_entry_resets_disclosed_after_recipient_removal() {
     let after_remove = remove_bob_recipient(&temp_dir, encrypted, &key_ctx, &alice_kid);
     let flags_after_remove = extract_disclosed_flags(&after_remove);
     assert!(flags_after_remove.iter().all(|(_, disclosed)| *disclosed));
-
-    let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     let after_remove = KvEncContent::new_unchecked(after_remove);
-    let result = set_kv_entry(
-        Some(&after_remove),
-        &[("KEY1".to_string(), "new_value".to_string())],
-        temp_dir.path(),
-        &ctx,
-    )
-    .unwrap();
-
-    let flags_after_set = extract_disclosed_flags(result.as_str());
-    assert_eq!(flags_after_set.len(), 2);
-    for (key, disclosed) in &flags_after_set {
-        match key.as_str() {
-            "KEY1" => assert!(!disclosed),
-            "KEY2" => assert!(*disclosed),
-            other => panic!("unexpected key: {}", other),
-        }
-    }
-}
-
-#[test]
-fn test_set_kv_entry_new_entry_has_disclosed_false() {
-    let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
-    let encrypted = encrypt_two_member_document(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
-    let after_remove = remove_bob_recipient(&temp_dir, encrypted, &key_ctx, &alice_kid);
-
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
-    let after_remove = KvEncContent::new_unchecked(after_remove);
-    let result = set_kv_entry(
-        Some(&after_remove),
-        &[("KEY3".to_string(), "value3".to_string())],
-        temp_dir.path(),
-        &ctx,
-    )
-    .unwrap();
 
-    let flags_after_set = extract_disclosed_flags(result.as_str());
-    assert_eq!(flags_after_set.len(), 3);
-    for (key, disclosed) in &flags_after_set {
-        match key.as_str() {
-            "KEY1" | "KEY2" => assert!(*disclosed),
-            "KEY3" => assert!(!disclosed),
-            other => panic!("unexpected key: {}", other),
-        }
+    // (scene, written key, expected disclosed flag per key after the write)
+    let scenes = [
+        (
+            "an existing entry is replaced",
+            "KEY1",
+            vec![("KEY1", false), ("KEY2", true)],
+        ),
+        (
+            "a new entry is added",
+            "KEY3",
+            vec![("KEY1", true), ("KEY2", true), ("KEY3", false)],
+        ),
+    ];
+    for (scene, key, expected) in scenes {
+        let result =
+            set_existing_kv_entries(&after_remove, &[KvInputEntry::new(key, "new_value")], &ctx)
+                .unwrap();
+
+        let mut flags = extract_disclosed_flags(result.as_str());
+        flags.sort();
+        let expected = expected
+            .into_iter()
+            .map(|(key, disclosed)| (key.to_string(), disclosed))
+            .collect::<Vec<_>>();
+        assert_eq!(flags, expected, "{scene}");
     }
 }

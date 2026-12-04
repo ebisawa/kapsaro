@@ -74,8 +74,16 @@ pub mod context {
     pub const HKDF_INFO_KV_MAC_KEY_V1: &str = "kapsaro:hkdf-info:kv:mac-key@1";
 
     /// MAC domain separator for artifact key-possession proof.
+    ///
+    /// The decimal length of the first framed field follows this string with no
+    /// delimiter. A later identifier whose version number ends in a digit must
+    /// place a delimiter between the version and that length, or two versions
+    /// could frame the same bytes.
     pub const MAC_DOMAIN_KEY_POSSESSION_V1: &str = "kapsaro:mac:key-possession@1";
     /// Signature-input domain separator for signed artifacts.
+    ///
+    /// Framed like [`MAC_DOMAIN_KEY_POSSESSION_V1`], so the same constraint on a
+    /// later version applies.
     pub const SIG_DOMAIN_ARTIFACT_SIGNATURE_V1: &str = "kapsaro:sig:artifact-signature@1";
 
     /// Sign message header for SSH `PrivateKey` protection.

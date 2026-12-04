@@ -126,7 +126,7 @@ impl FileEncArtifact {
         recipients: &RecipientKeys,
         key_ctx: &KeyContext,
     ) -> Result<(Self, SuiteNotice)> {
-        let notice = assess_mutation_suites(None, recipients.keys())?;
+        let notice = assess_mutation_suites(recipients.keys())?;
         let signing = build_signing_context(key_ctx.inner())?;
         let content = encrypt_file_content(plaintext, recipients.keys(), &signing)?;
         ensure_readable_output(EncArtifactKind::File, &content)?;

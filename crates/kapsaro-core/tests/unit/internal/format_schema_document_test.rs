@@ -647,3 +647,121 @@ fn test_non_wrap_tokens_over_one_mib_are_rejected() {
         );
     }
 }
+
+type TokenParser = fn(&str) -> crate::Result<()>;
+
+fn parse_head(token: &str) -> crate::Result<()> {
+    parse_kv_head_token_with_source(token, "HEAD token").map(drop)
+}
+
+fn parse_wrap(token: &str) -> crate::Result<()> {
+    parse_kv_wrap_token_with_source(token, "WRAP token").map(drop)
+}
+
+fn parse_entry(token: &str) -> crate::Result<()> {
+    parse_kv_entry_token_with_source(token, "KV entry token").map(drop)
+}
+
+fn parse_signature(token: &str) -> crate::Result<()> {
+    parse_kv_signature_token(token).map(drop)
+}
+
+fn kv_token_parsers() -> [(&'static str, TokenParser); 4] {
+    [
+        ("HEAD", parse_head),
+        ("WRAP", parse_wrap),
+        ("entry", parse_entry),
+        ("SIG", parse_signature),
+    ]
+}
+
+fn canonical_kv_token_values() -> [serde_json::Value; 4] {
+    let key_kid = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
+    [
+        serde_json::json!({
+            "sid": "123e4567-e89b-12d3-a456-426614174000",
+            "alg": {"aead": algorithm::AEAD_XCHACHA20_POLY1305},
+            "created_at": "2026-01-14T00:00:00Z",
+            "updated_at": "2026-01-14T00:00:00Z",
+        }),
+        // Two top-level members, so reordering them changes the encoding.
+        serde_json::json!({
+            "wrap": [{
+                "rh": "alice@example.com",
+                "kid": key_kid,
+                "alg": algorithm::HPKE_X25519_HKDF_SHA256_CHACHA20_POLY1305,
+                "enc": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "ct": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            }],
+            "removed_recipients": [{
+                "rh": "bob@example.com",
+                "kid": "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GE",
+                "removed_at": "2026-01-14T00:00:00Z",
+            }],
+        }),
+        serde_json::json!({
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "ct": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "disclosed": false,
+        }),
+        serde_json::json!({
+            "alg": algorithm::SIGNATURE_ED25519,
+            "kid": key_kid,
+            "signer_pub": build_dummy_public_key(key_kid),
+            "mac": build_dummy_key_possession_proof(),
+            "sig": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ",
+        }),
+    ]
+}
+
+/// Re-serialize a canonical token's JSON with the given function and encode it.
+fn encode_reserialized(value: &serde_json::Value, reserialize: fn(&str) -> String) -> String {
+    let canonical = String::from_utf8(crate::format::jcs::normalize_to_bytes(value).unwrap());
+    encode_base64url_nopad(reserialize(&canonical.unwrap()).as_bytes())
+}
+
+fn insert_space_after_first_brace(json: &str) -> String {
+    format!("{{ {}", &json[1..])
+}
+
+fn reverse_members(json: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap();
+    let object = value.as_object().unwrap();
+    let mut members: Vec<String> = object
+        .iter()
+        .map(|(k, v)| format!("{}:{}", serde_json::to_string(k).unwrap(), v))
+        .collect();
+    members.reverse();
+    format!("{{{}}}", members.join(","))
+}
+
+#[test]
+fn test_parse_kv_tokens_accept_canonical_json() {
+    let values = canonical_kv_token_values();
+    for ((name, parse), value) in kv_token_parsers().into_iter().zip(values.iter()) {
+        let token = encode_reserialized(value, str::to_string);
+        assert!(parse(&token).is_ok(), "{name} token should be accepted");
+    }
+}
+
+type Reserializer = fn(&str) -> String;
+
+#[test]
+fn test_parse_kv_tokens_reject_non_canonical_json() {
+    let reserializers: [(&str, Reserializer); 2] = [
+        ("whitespace", insert_space_after_first_brace),
+        ("reordered members", reverse_members),
+    ];
+    let values = canonical_kv_token_values();
+    for (scene, reserialize) in reserializers {
+        for ((name, parse), value) in kv_token_parsers().into_iter().zip(values.iter()) {
+            let token = encode_reserialized(value, reserialize);
+            let error = parse(&token).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::Schema, "{scene}: {name}");
+            assert!(
+                error.format_user_message().contains("canonical"),
+                "{scene}: {name}"
+            );
+        }
+    }
+}

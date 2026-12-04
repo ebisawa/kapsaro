@@ -14,15 +14,18 @@ use std::fs;
 use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
-const HISTORY_EXPOSURE_SENTENCE: &str =
-    "Adding X25519 recipients keeps the current content key, so earlier versions of";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
 const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
+const KEY_REPLACEMENT_NOTE_HEAD: &str =
+    "keeps its content key (MK) although the keys of these recipients were replaced";
+const KEY_REPLACEMENT_NOTE_TAIL: &str = "replaced: bob@example.com.";
 
-fn rotate_bob_to_xwing(fixture: &Fixture) {
+fn replace_bob_key(fixture: &Fixture, key_new_args: &[&str]) {
     cmd()
-        .args(["key", "new", "--member-handle", BOB_MEMBER_HANDLE, "-i"])
+        .args(["key", "new"])
+        .args(key_new_args)
+        .args(["--member-handle", BOB_MEMBER_HANDLE, "-i"])
         .arg(&fixture.ssh_priv)
         .env("KAPSARO_HOME", fixture.home.path())
         .assert()
@@ -61,15 +64,11 @@ fn rewrap_output(fixture: &Fixture, extra_args: &[&str]) -> Output {
 }
 
 #[test]
-fn test_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
+fn test_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_the_mixed_suites_e2e() {
     let (fixture, rewrap_output) = setup_workspace_with_x25519_member();
 
     assert!(
         rewrap_output.contains(MIXED_WARNING_TAIL),
-        "{rewrap_output}"
-    );
-    assert!(
-        rewrap_output.contains(HISTORY_EXPOSURE_SENTENCE),
         "{rewrap_output}"
     );
     assert!(
@@ -93,10 +92,6 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
 
     let set_output = fixture.set_value("OTHER_TOKEN", "other");
     assert!(set_output.contains(MIXED_WARNING_TAIL), "{set_output}");
-    assert!(
-        !set_output.contains(HISTORY_EXPOSURE_SENTENCE),
-        "{set_output}"
-    );
 
     let plain = fixture.home.path().join("mixed.env");
     let encrypted = fixture.home.path().join("mixed.env.encrypted");
@@ -126,7 +121,7 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
 #[test]
 fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_once_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    rotate_bob_to_xwing(&fixture);
+    replace_bob_key(&fixture, &[]);
 
     let migration_output = rewrap_with_promotion(&fixture, &[]);
     assert!(
@@ -146,6 +141,10 @@ fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_on
     );
     assert!(
         !migration_output.contains(MIXED_WARNING_TAIL),
+        "{migration_output}"
+    );
+    assert!(
+        !migration_output.contains(KEY_REPLACEMENT_NOTE_HEAD),
         "{migration_output}"
     );
 
@@ -176,7 +175,7 @@ fn test_quiet_rewrap_keeps_warnings_and_json_rewrap_keeps_stdout_clean_e2e() {
 #[test]
 fn test_quiet_rewrap_still_prints_the_rotation_note_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
-    rotate_bob_to_xwing(&fixture);
+    replace_bob_key(&fixture, &[]);
 
     let output = rewrap_with_promotion(&fixture, &["--quiet"]);
 
@@ -292,15 +291,36 @@ fn setup_hybrid_kv_file_with_unprocessed_x25519_member() -> Fixture {
 }
 
 #[test]
-fn test_set_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
+fn test_writes_to_a_kv_file_wait_for_the_rewrap_that_adds_a_new_member_e2e() {
     let fixture = setup_hybrid_kv_file_with_unprocessed_x25519_member();
+    let before = fs::read(fixture.secrets_file()).unwrap();
 
+    let mut unset = kapsaro_std_cmd();
+    unset.args(["unset", "SERVICE_TOKEN", "--force"]);
+    fixture.with_context(&mut unset);
+    for mut command in [
+        set_command(&fixture, &[]),
+        import_command(&fixture, &[]),
+        unset,
+    ] {
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains(BOB_MEMBER_HANDLE), "{stderr}");
+        assert!(
+            stderr.contains("The artifact must be rewrapped before writing."),
+            "{stderr}"
+        );
+        assert_eq!(fs::read(fixture.secrets_file()).unwrap(), before);
+    }
+
+    rewrap_reviewed(
+        &fixture,
+        &["--target", fixture.secrets_file().to_str().unwrap()],
+    );
     let output = fixture.set_value("OTHER_TOKEN", "other");
 
     assert!(output.contains(MIXED_WARNING_TAIL), "{output}");
-    assert!(output.contains(HISTORY_EXPOSURE_SENTENCE), "{output}");
-    assert!(output.contains("become decryptable"), "{output}");
-    assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
     let inspected = cmd()
         .args(["inspect", "--json"])
         .arg(fixture.secrets_file())
@@ -383,4 +403,20 @@ fn test_json_import_keeps_stdout_a_single_json_document_e2e() {
     serde_json::from_slice::<Value>(&output.stdout).expect("stdout is one JSON document");
     assert!(stderr.contains(MIXED_WARNING_TAIL), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("quantum"));
+}
+
+#[test]
+fn test_rewrap_after_an_x25519_key_is_replaced_by_x25519_prints_the_key_replacement_note_e2e() {
+    let (fixture, _) = setup_workspace_with_x25519_member();
+    replace_bob_key(&fixture, &["--no-pqc"]);
+
+    let output = rewrap_with_promotion(&fixture, &[]);
+
+    assert_eq!(
+        output.matches(KEY_REPLACEMENT_NOTE_HEAD).count(),
+        1,
+        "{output}"
+    );
+    assert!(output.contains(KEY_REPLACEMENT_NOTE_TAIL), "{output}");
+    assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
 }

@@ -130,10 +130,6 @@ impl KvDocumentDraft {
         self.head.updated_at = updated_at;
     }
 
-    pub fn set_wrap(&mut self, wrap: KvWrap) {
-        self.wrap = WrapSource::decoded(wrap);
-    }
-
     pub(crate) fn token_codec(&self) -> TokenCodec {
         self.token_codec
     }

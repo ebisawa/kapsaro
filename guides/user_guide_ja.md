@@ -407,7 +407,7 @@ kapsaro set -n prod DATABASE_URL "postgres://user:pass@prod/db"
 
 <a id="workspace-sharing"></a>
 
-名前付きストア（`dev`、`staging`、`prod` など）は、同じワークスペースのメンバー向けに秘密情報を整理するためのものです。受信者には `members/active/` のメンバーを使うため、メンバー変更後は `rewrap` で既存ファイルを同期してください。アクセスできる人を分ける場合は、別のメンバー構成を持つワークスペースを作成し、明示的に指定します。
+名前付きストア（`dev`、`staging`、`prod` など）は、同じワークスペースのメンバー向けに秘密情報を整理するためのものです。受信者には `members/active/` のメンバーを使うため、メンバー変更後は `rewrap` で既存ファイルを同期してください。同期していない既存ファイルへの `set`、`unset`、`import` は失敗し、`rewrap` を案内します。アクセスできる人を分ける場合は、別のメンバー構成を持つワークスペースを作成し、明示的に指定します。
 
 ```bash
 kapsaro set --workspace .kapsaro-prod -n prod DATABASE_URL --stdin
@@ -480,6 +480,8 @@ kapsaro run -- python manage.py runserver
 ```
 
 `kapsaro run` は親シェルの環境変数を継承し、そこから `KAPSARO_` で始まる変数を除去します。最後に復号した値を設定するため、親シェルの同名変数は上書きされます。
+
+注意: kv-enc のキー名の制約は、英字か下線で始まり英数字と下線が続くことだけなので、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES`、`PATH`、`NODE_OPTIONS` など、ローダーや実行環境に影響する名前も設定できます。kv-enc に書き込めるメンバーは、`run` を実行する他のメンバーや CI の上でコードを実行させられます。dotenv 系のツールに共通する性質で、Kapsaro は名前による拒否や警告を設けていません。kv-enc の変更は、追加されるキー名も含めてレビューで確認してください。キー名は kv-enc の中で平文なので、Git の差分で確認できます。
 
 ### `.env` ファイルの一括インポート
 
@@ -597,6 +599,7 @@ Signature Verification が `OK`、または JSON 出力の `signature_verificati
    ```bash
    kapsaro rewrap --target certs/ca.pem.encrypted
    ```
+   kv-enc ファイルに受信者を追加する `rewrap` は、コンテンツ鍵（MK）を再生成して全エントリを再暗号化します。新メンバーが得るのは新しい MK だけなので、加入前の版は復号できません。ただし、加入時点の全エントリは読めます。受信者を増減させるのは `rewrap` だけで、`set`、`unset`、`import` は受信者を変えません。メンバーを追加した後に `rewrap` していない kv-enc ファイルへ `set`、`unset`、`import` を実行すると、書き込みは失敗し、`rewrap` を案内します。file-enc は、受信者を追加しても MK を維持します。file-enc の平文は作成後に変更できず、過去の版も同じ平文だからです。kv-enc の受信者追加で MK を再生成するようになる前の Kapsaro で、MK を維持したまま受信者を追加した kv-enc ファイルでは、当時の MK がすでに配られているため、後から `--rotate-key` を実行しても過去の版の境界は回復しません。同じハンドルの鍵を交換しただけで kv-enc の MK が維持された場合は、完了時に案内が表示されます（[定期的な鍵ローテーション手順](#regular-key-rotation)）。
 
 3. 署名と復号を検証します。
    すべての対象ファイルについて、受信者が意図した構成であり、署名が有効で、復号できることを確認します。
@@ -737,7 +740,7 @@ kapsaro rewrap
 - Kapsaro 秘密鍵の保護に使う Ed25519 SSH 鍵を、強いパスフレーズなどで保護する
 - 侵害が疑われる場合は安全な端末から対応し、該当する SSH 鍵と Kapsaro 鍵を交換する。古い SSH 鍵は登録先で失効させ、各端末の `kapsaro trust keys remove <kid>` で漏洩鍵の承認を削除する
 
-以下の通常の手順では、メンバーの鍵を交換します。漏洩が疑われる場合は、漏洩鍵が `active` と `incoming` の両方から外れたことを確認し、関係するすべてのファイルに `rewrap --rotate-key` を実行して、発行元で資格情報を失効させます。同じハンドルの鍵を交換するだけでは、既存のマスター鍵が保持される場合があります。漏洩鍵には、通常の移行用の保管期間を適用しないでください。
+以下の通常の手順では、メンバーの鍵を交換します。漏洩が疑われる場合は、漏洩鍵が `active` と `incoming` の両方から外れたことを確認し、関係するすべてのファイルに `rewrap --rotate-key` を実行して、発行元で資格情報を失効させます。同じハンドルの鍵を交換するだけの `rewrap` は、kv-enc のコンテンツ鍵（MK）を維持します。古い秘密鍵と Git 履歴の古い wrap を持つ人は、交換後に kv-enc へ追加されるエントリも復号できるため、`rewrap` は完了時に案内を表示します（[定期的な鍵ローテーション手順](#regular-key-rotation)）。古い鍵が漏洩した可能性があるなら、案内のコマンドで `rewrap --rotate-key` を実行してください。漏洩鍵には、通常の移行用の保管期間を適用しないでください。
 
 ### 鍵のステータス
 
@@ -768,6 +771,14 @@ git push
 
 マージ後、[共通完了手順](#membership-completion) に従って `rewrap` を実行し、完了コミットを共有します。
 
+鍵の交換だけの `rewrap` は、コンテンツ鍵（MK）を維持します。有効期限による定期的な更新では、古い鍵の持ち主が引き続き受信者である本人で、新たに読めるようになる人は生じません。Kapsaro は定期的な更新と漏洩を区別できないので、kv-enc の MK を維持したまま同じハンドルの鍵を交換した `rewrap` は、そのファイルの保存直後に、次の案内を標準エラー出力へ表示します。案内のコマンドを実行するかどうかは、運用者が判断します。
+
+```
+Note: secrets/app.kvenc keeps its content key (MK) although the keys of these recipients were replaced: alice@example.com. Anyone who holds a replaced private key and an earlier version of this file from Git history can also read entries added from now on. If a replaced key may have leaked, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
+```
+
+古い鍵が漏洩した可能性があるなら、案内のコマンドを実行します。案内は `--quiet` を指定しても抑制されません。file-enc では表示されません。同じ `rewrap` で受信者の追加や削除、`--rotate-key` により MK が再生成される場合も表示されません。X25519 から X-Wing への移行で [ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) の案内が表示される場合は、そちらだけが表示されます。案内のコマンドは、ファイルを絶対パスで指定します。
+
 `key new --no-pqc` は X25519 の鍵を作ります。更新できていない Kapsaro が残っていて、ハイブリッドの鍵を読めない場合にだけ使ってください。
 
 <a id="migrating-to-hybrid-keys"></a>
@@ -788,7 +799,7 @@ git push
 Warning: secrets/app.kvenc is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com, carol@example.com
 ```
 
-wrap がすべてハイブリッドだったファイルに、コンテンツ鍵を維持したまま X25519 の wrap が加わる場合は、旧版のファイルも新しい X25519 の wrap から復号できるようになる旨を警告します。全受信者が X25519 の鍵になり、混在の警告が出ない場合も、この警告は表示されます。
+wrap がすべてハイブリッドだったファイルに、コンテンツ鍵を維持したまま X25519 の wrap が加わる場合は、旧版のファイルも新しい X25519 の wrap から復号できるようになる旨を警告します。コンテンツ鍵を維持するのは、file-enc への受信者追加と、鍵の交換で X25519 の鍵に替わる場合です。kv-enc への受信者追加ではコンテンツ鍵を再生成するため、この警告は出ません。全受信者が X25519 の鍵になり、混在の警告が出ない場合も、この警告は表示されます。
 
 `rewrap` の結果、コンテンツ鍵を維持したままファイルから X25519 の wrap がなくなると、次の案内が表示されます。
 
@@ -845,7 +856,7 @@ kapsaro key remove <old_kid>
 kapsaro rewrap --rotate-key
 ```
 
-別の場所の暗号化ファイルは `--target` で指定し、[共通の検証・コミット手順](#membership-completion) を完了させます。受信者の削除時にも MK は自動で更新されます。ハイブリッドの鍵へ移行した後は、この更新で、Git 履歴に残る旧い X25519 の wrap から取り出せるコンテンツ鍵を置き換えます（[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照）。鍵を更新しても平文の値は変わらないため、発行元サービスのパスワードやトークンは別途再発行します。
+別の場所の暗号化ファイルは `--target` で指定し、[共通の検証・コミット手順](#membership-completion) を完了させます。受信者の削除時と、kv-enc ファイルへの受信者の追加時にも MK は自動で更新されます。kv-enc で追加時に MK を更新するのは、MK を維持すると、新メンバーが Git 履歴から加入前の版や、加入前に削除された項目も復号できてしまうためです。file-enc への受信者の追加では MK を維持します。ハイブリッドの鍵へ移行した後は、この更新で、Git 履歴に残る旧い X25519 の wrap から取り出せるコンテンツ鍵を置き換えます（[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照）。鍵を更新しても平文の値は変わらないため、発行元サービスのパスワードやトークンは別途再発行します。
 
 ---
 
@@ -1229,7 +1240,7 @@ allow_non_member = "no"
 
 ### `rewrap`
 
-メンバーや鍵の変更に合わせて暗号化ファイルの受信者を同期し、承認した incoming の鍵を active に昇格する操作です。受信者の削除時、または `--rotate-key` 指定時には、内容の暗号化に使うマスター鍵も生成し直して全内容を再暗号化します。
+メンバーや鍵の変更に合わせて暗号化ファイルの受信者を同期し、承認した incoming の鍵を active に昇格する操作です。受信者の削除時、kv-enc ファイルへの受信者の追加時、または `--rotate-key` 指定時には、内容の暗号化に使うコンテンツ鍵（MK）も生成し直して全内容を再暗号化します。
 
 ### ハイブリッド耐量子暗号の鍵
 

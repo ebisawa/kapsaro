@@ -481,7 +481,7 @@ kapsaro run -- python manage.py runserver
 
 `kapsaro run` inherits the parent shell environment, strips any variables starting with `KAPSARO_`, and injects decrypted secrets last, overriding conflicting parent variables.
 
-Caution: The only constraint on kv-enc key names is alphanumerics and underscores, so names that affect the loader or runtime, such as `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PATH`, and `NODE_OPTIONS`, can also be set. A member who can write to a kv-enc file can make other members and CI that execute `run` run code. This is a property shared by dotenv-style tools, and Kapsaro does not reject or warn on names. Review changes to kv-enc files, including the key names being added. Key names are plaintext in a kv-enc file, so they can be reviewed in the Git diff.
+Caution: The only constraint on kv-enc key names is that they start with a letter or underscore followed by letters, digits, and underscores, so names that affect the loader or runtime, such as `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PATH`, and `NODE_OPTIONS`, can also be set. A member who can write to a kv-enc file can make other members and CI that execute `run` run code. This is a property shared by dotenv-style tools, and Kapsaro does not reject or warn on names. Review changes to kv-enc files, including the key names being added. Key names are plaintext in a kv-enc file, so they can be reviewed in the Git diff.
 
 ### Bulk Importing a `.env` File
 
@@ -1235,7 +1235,7 @@ In the workspace, `incoming` holds keys awaiting review; `active` holds approved
 
 ### `rewrap`
 
-The operation that synchronizes encrypted files' recipients after membership or key changes and promotes approved `incoming` keys to `active`. Removing recipients or passing `--rotate-key` also generates a new content master key and re-encrypts the contents.
+The operation that synchronizes encrypted files' recipients after membership or key changes and promotes approved `incoming` keys to `active`. Removing recipients, adding recipients to a kv-enc file, or passing `--rotate-key` also generates a new content master key and re-encrypts the contents.
 
 ### Hybrid Post-Quantum Key
 

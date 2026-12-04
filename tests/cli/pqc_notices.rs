@@ -6,8 +6,9 @@
 
 use crate::cli::common::{
     add_bob_to_incoming, approve_rewrap_with_new_member, assert_member_set_review_success, cmd,
-    encrypt_file_with_member_set_review, kapsaro_std_cmd, run_command_with_pty_script,
-    setup_workspace_with_x25519_member, Fixture, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    encrypt_file_with_member_set_review, find_doctor_check, kapsaro_std_cmd,
+    run_command_with_pty_script, setup_workspace_with_x25519_member, Fixture, BOB_MEMBER_HANDLE,
+    TEST_MEMBER_HANDLE,
 };
 use serde_json::Value;
 use std::fs;
@@ -15,7 +16,7 @@ use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
-const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
+const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
 const KEY_REPLACEMENT_NOTE_HEAD: &str =
     "keeps its content key (MK) although the keys of these recipients were replaced";
@@ -200,14 +201,14 @@ fn test_inspect_and_doctor_report_the_suite_state_e2e() {
         serde_json::json!([BOB_MEMBER_HANDLE])
     );
     let inspect_text = cmd().arg("inspect").arg(&kv_file).output().unwrap();
-    assert!(String::from_utf8_lossy(&inspect_text.stdout)
+    assert!(wrap_data_section(&inspect_text.stdout)
         .contains("Post-quantum: no (X25519 recipients: bob@example.com)"));
 
-    let checks = doctor_checks(&fixture);
-    let kem = find_check(&checks, "members.active.kem");
+    let report = fixture.doctor_report();
+    let kem = find_doctor_check(&report, "members.active.kem", None);
     assert_eq!(kem["status"], "ok");
     assert!(kem["message"].as_str().unwrap().contains(BOB_MEMBER_HANDLE));
-    let suite = find_check(&checks, "artifact.hpke_suite");
+    let suite = find_doctor_check(&report, "artifact.hpke_suite", None);
     assert_eq!(suite["status"], "ok");
     assert!(suite["message"]
         .as_str()
@@ -232,29 +233,25 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
         serde_json::json!([])
     );
     let inspect_text = cmd().arg("inspect").arg(&kv_file).output().unwrap();
-    assert!(String::from_utf8_lossy(&inspect_text.stdout).contains("Post-quantum: yes"));
+    assert!(wrap_data_section(&inspect_text.stdout)
+        .lines()
+        .any(|line| line == "  Post-quantum: yes"));
 
-    let checks = doctor_checks(&fixture);
+    let report = fixture.doctor_report();
     for id in ["members.active.kem", "artifact.hpke_suite"] {
-        let check = find_check(&checks, id);
+        let check = find_doctor_check(&report, id, None);
         assert_eq!(check["status"], "ok");
         assert!(check["message"].as_str().unwrap().contains("hybrid"));
     }
 }
 
-fn doctor_checks(fixture: &Fixture) -> Vec<Value> {
-    let mut command = kapsaro_std_cmd();
-    command.args(["doctor", "--json"]);
-    let output = fixture.with_context(&mut command).output().unwrap();
-    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    value["checks"].as_array().unwrap().clone()
-}
-
-fn find_check<'a>(checks: &'a [Value], id: &str) -> &'a Value {
-    checks
-        .iter()
-        .find(|check| check["id"] == id)
-        .unwrap_or_else(|| panic!("doctor reported no {id} check"))
+/// The Wrap Data section of the text inspect output, up to the next blank line.
+fn wrap_data_section(stdout: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stdout).into_owned();
+    let start = text
+        .find("Wrap Data\n")
+        .expect("inspect prints a Wrap Data section");
+    text[start..].split("\n\n").next().unwrap().to_string()
 }
 
 /// A fully hybrid kv file next to a second encrypted file. An X25519 member joins

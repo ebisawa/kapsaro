@@ -133,14 +133,18 @@ GitHub-backed online verification checks whether `attestation.pub`, the SSH publ
 
 ### Protection Against Future Quantum Computers
 
-Encrypted files stay in Git history for a long time. Someone could copy them now and try to decrypt them years later with a quantum computer. To reduce this risk, a new key uses MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519, for the public-key encryption that protects each file's content key.
+Encrypted files stay in Git history for a long time. Someone could copy them now and try to decrypt them years later with a quantum computer. To reduce this risk, a new key uses MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519, for the public-key encryption that protects each file's content key. The same key signs with a composite of ML-DSA-65 and Ed25519, so that a quantum computer cannot forge the signature of a member on a file.
 
-- `key new`, `init`, and `join` create a hybrid key by default. Add `--no-pqc` to create a classic X25519 key instead.
+- `key new`, `init`, and `join` create a hybrid key by default, with both the encryption key and the signing key in the new form. Add `--no-pqc` to create a classic key instead, with X25519 for encryption and Ed25519 for signing. You cannot change only one of the two.
 - Other commands follow the key type each member already has. No configuration value or environment variable switches it.
-- Existing X25519 keys and the files encrypted for them keep working.
-- A file or KV store gets this protection only when every recipient has a hybrid key. Kapsaro warns you when a write produces a file whose recipients mix hybrid and X25519 keys. A file whose recipients all use X25519 keys gets no warning, so use `kapsaro inspect` to check its protection.
-- Digital signatures still use Ed25519 and are not changed.
-- Kapsaro versions that predate this feature cannot read hybrid keys or files that contain hybrid wraps. Upgrade every member and CI runner before anyone creates a hybrid key.
+- Existing X25519 and Ed25519 keys, and the files encrypted and signed with them, keep working.
+- A file or KV store gets this protection only when the encryption key of every recipient is a hybrid (X-Wing) key. Kapsaro warns you when a write produces a file whose recipients mix hybrid and X25519 keys. A file whose recipients all use X25519 keys gets no warning, so use `kapsaro inspect` to check its protection.
+- The signature method follows the signer's key: a hybrid key signs with the composite signature, and a classic key signs with Ed25519. A composite signature is valid only when both its ML-DSA-65 part and its Ed25519 part verify, so a flaw found in ML-DSA alone does not weaken it below Ed25519.
+- Signatures resist a quantum computer only when every signing key that a reader accepts is a hybrid key. An attacker with a quantum computer can forge the signature of any member who still has an Ed25519 key in `members/active/`, and of an old Ed25519 key of your own that remains in your local keystore. Kapsaro does not warn about the signing key type when you write, so check it with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor --json`.
+- Some weak points remain. The SSH attestation, the protection of your private key by an SSH signature, and the 160-bit key ID (`kid`) stay classical. When you approve a new key, compare its key ID with its owner through a channel separate from the repository.
+- The ML-DSA implementation (the RustCrypto `ml-dsa` crate) has not been audited by a third party. The composite limits the effect of a defect in it.
+- A composite signing key makes the signer's public key embedded in each file, and the signature, larger. Compared with an Ed25519 signing key, each file grows by about 11 KB, and each KV store by about 15 KB, regardless of the number of recipients. On top of that, the X-Wing encryption key makes the public key a little larger, and the wrap for each recipient grows too.
+- Kapsaro versions that predate this feature cannot read hybrid keys, files that contain hybrid wraps, or files signed with the composite signature. Upgrade every member and CI runner before anyone creates a hybrid key.
 
 See [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) for the procedure.
 
@@ -265,23 +269,29 @@ kapsaro init --member-handle alice@example.com
 Output:
 
 ```
+No local key found for 'alice@example.com'. Generating a new key...
+
+Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
+SSH signature determinism: OK
+
+Generated key for 'alice@example.com':
+  Key ID: 7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
+  KEM: MLKEM768-X25519
+  Signature: MLDSA65-Ed25519-SHA512
+  Expires: 2027-03-19
 Creating workspace .kapsaro/
   Created members/active/
   Created members/incoming/
   Created secrets/
-Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
-SSH signature determinism: OK
-Generated and activated key for 'alice@example.com':
-  Key ID:   7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
-  KEM:      MLKEM768-X25519
-  Expires:  2027-03-19T00:00:00Z
 Added 'alice@example.com' to members/active/
+
+Ready! Commit .kapsaro/ to your repository.
 ```
 
 `kapsaro init` performs these steps:
 
 - Creates the `.kapsaro/` directory hierarchy
-- Uses your local keypair or generates one in `~/.config/kapsaro/keys/` if needed. A new key is a hybrid post-quantum key; add `--no-pqc` to create an X25519 key
+- Uses your local keypair or generates one in `~/.config/kapsaro/keys/` if needed. A new key is a hybrid post-quantum key; add `--no-pqc` to create a classic key (X25519 and Ed25519)
 - Registers your public key at `.kapsaro/members/active/alice@example.com.json`
 
 If the workspace already contains active members, init completes only missing structure. When the structure is complete, it exits without changes. Use kapsaro join to submit a key to an existing workspace.
@@ -343,17 +353,22 @@ kapsaro join --member-handle bob@example.com
 Output:
 
 ```
+No local key found for 'bob@example.com'. Generating a new key...
+
 Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
-Generated and activated key for 'bob@example.com':
-  Key ID:   9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
-  KEM:      MLKEM768-X25519
-  Expires:  2027-03-19T00:00:00Z
+SSH signature determinism: OK
+
+Generated key for 'bob@example.com':
+  Key ID: 9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
+  KEM: MLKEM768-X25519
+  Signature: MLDSA65-Ed25519-SHA512
+  Expires: 2027-03-19
 Added 'bob@example.com' to members/incoming/
 
 Ready! Create a PR to share your public key with the team.
 ```
 
-`join` submits a key to an existing workspace. It uses your available local key or generates a keypair if needed, then places the public key in `members/incoming/`. A newly generated key is a hybrid post-quantum key unless you pass `--no-pqc`; an existing key keeps its type. Existing members also use `join` to submit replacement keys.
+`join` submits a key to an existing workspace. It uses your available local key or generates a keypair if needed, then places the public key in `members/incoming/`. A newly generated key is a hybrid post-quantum key unless you pass `--no-pqc`, which creates a classic key (X25519 and Ed25519); an existing key keeps its type. Existing members also use `join` to submit replacement keys.
 
 #### Step 3: Create a Pull Request
 
@@ -552,6 +567,7 @@ Displayed information includes:
 - Signer handle and key identifier
 - Cryptographic algorithms, including each wrap's HPKE suite
 - Whether every wrap is post-quantum (`Post-quantum: yes`, or `Post-quantum: no` followed by the recipients that still use X25519 keys)
+- The signature algorithm and whether the signature is post-quantum (`Post-quantum: yes` for a composite signature, `Post-quantum: no (Ed25519 signature)` for Ed25519, in the Signature section). This line describes the signing method and does not affect whether the signature verifies
 - Created and modified timestamps
 - Historical disclosure records
 
@@ -668,12 +684,14 @@ git push
 # List all members (active + incoming)
 kapsaro member list
 
-# Show detailed information for a member
+# Show detailed information for a member, including the key types
 kapsaro member show bob@example.com
 
 # Verify active members against GitHub and approve
 kapsaro member verify --approve
 ```
+
+`member show` displays the key types in the Algorithm line, as the encryption key followed by the signing key, for example `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512`. A classic key shows `X25519 + Ed25519`.
 
 ### Managing the Local Trust Store
 
@@ -778,21 +796,23 @@ Note: secrets/app.kvenc keeps its content key (MK) although the keys of these re
 
 If the old key may have leaked, run the command in the note. `--quiet` does not suppress the note. It is not printed for file-enc files, and not when the same `rewrap` regenerates the MK through a recipient addition or removal or `--rotate-key`. When the rotation note of [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) applies, such as in a migration from X25519 to X-Wing, only that note is printed. The command names the file by its absolute path.
 
-`key new --no-pqc` creates an X25519 key. Use it only when some installations cannot be upgraded yet, because older versions cannot read hybrid keys.
+`key new --no-pqc` creates a classic key, with X25519 for encryption and Ed25519 for signing. Use it only when some installations cannot be upgraded yet, because older versions cannot read hybrid keys or composite signatures.
 
 <a id="migrating-to-hybrid-keys"></a>
 
 ### Migrating to Hybrid Keys
 
-Migration is optional. X25519 keys and the files encrypted for them keep working. To move a workspace to hybrid keys, proceed in this order:
+Migration is optional. X25519 and Ed25519 keys and the files encrypted and signed with them keep working. A hybrid key replaces both the encryption key and the signing key, so one migration covers both. To move a workspace to hybrid keys, proceed in this order:
 
-1. Upgrade Kapsaro for every member and CI runner. Older versions cannot read hybrid keys or files that contain hybrid wraps, so finish this before anyone creates a new key.
-2. Have each member replace their key with the [regular key rotation workflow](#regular-key-rotation). `key new` creates a hybrid key by default. Replace the CI member's key the same way and export a new protected private key for CI.
-3. When `rewrap` replaces the last X25519 key, every wrap in the files becomes hybrid, and `rewrap` prints a note for each such file that recommends `rewrap --rotate-key --target <file>`.
+1. Upgrade Kapsaro for every member and CI runner. Older versions cannot read hybrid keys, files that contain hybrid wraps, or files signed with the composite signature, so finish this before anyone creates a new key.
+2. Have each member replace their key with the [regular key rotation workflow](#regular-key-rotation). `key new` creates a hybrid key by default. The other members must approve the new key ID again. Replace the CI member's key the same way and export a new protected private key for CI.
+3. Run `rewrap` to rewrite the files. `rewrap` signs each file with the key of the member who runs it, so a member who has already switched to the new key should run it. When `rewrap` replaces the last X25519 key, every wrap in the files becomes hybrid, and `rewrap` prints a note for each such file that recommends `rewrap --rotate-key --target <file>`.
 4. For files that need post-quantum protection, run the command from the note, `kapsaro rewrap --rotate-key --target <file>`, to generate a new content key for that file. Whether to run it is your decision.
-5. Run `kapsaro doctor`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key and no X25519 wrap remains.
+5. Have each member run `kapsaro trust resign` to re-sign the local trust store with the new key. Kapsaro also re-signs it at the next update of the trust store.
+6. Remove the old keys. Confirm that no old key remains in `members/active/`, then delete your own old keys from the local keystore with `kapsaro key remove <old_kid>`.
+7. Run `kapsaro doctor --json`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key or an Ed25519 signing key, no X25519 wrap, and no file signed with Ed25519 remains.
 
-Writes keep working while members are mid-migration. A file then holds both kinds of wraps, and `encrypt`, `set`, `unset`, `import`, and `rewrap` print a warning that names the recipients with X25519 keys:
+Writes keep working while members are mid-migration. Files signed with Ed25519 and with the composite signature are both accepted, and Kapsaro prints no warning for the signing key type. A file then holds both kinds of wraps, and `encrypt`, `set`, `unset`, `import`, and `rewrap` print a warning that names the recipients with X25519 keys:
 
 ```
 Warning: secrets/app.kvenc is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com, carol@example.com
@@ -803,13 +823,17 @@ If a write keeps the content key of a file whose wraps were all hybrid and leave
 When a `rewrap` leaves a file with no X25519 wrap while keeping its content key, Kapsaro prints this note:
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
 ```
 
 These messages go to standard error, and `--quiet` does not suppress them. `rewrap` prints the note right after it saves the file, so a later interruption in the same batch does not lose it. The command in the note names the file by its absolute path, quoted as a single shell word. `rewrap` takes its workspace from where it runs or from `--workspace` and `--global`, not from `--target`, so run the command in the same workspace as the original `rewrap`: from the same directory, or with the same `--workspace` or `--global` option. If the path cannot be shown safely, the note leaves the command out and asks you to name the file with `--target` yourself.
 
+Signatures resist a quantum computer only when every signing key that a reader accepts is a hybrid key. While a member with an Ed25519 signing key remains in `members/active/`, an attacker with a quantum computer can forge that member's signature. An old Ed25519 key of your own that remains in your local keystore has the same effect, because Kapsaro accepts its signatures without checking the approval record. This makes step 6 part of the migration. Deleting an old key also means that you can no longer decrypt the earlier versions in Git history that were wrapped for that key. If you must still read those versions, keep the old key for that time, and until you delete it the weak point remains.
+
+The SSH attestation and the protection of your private key by an SSH signature depend on your SSH key (Ed25519), and they do not change. When you approve a new key with `kapsaro member verify --approve`, compare its key ID with its owner through a channel separate from the repository.
+
 > [!IMPORTANT]
-> Git history keeps the earlier versions of each file, and their X25519 wraps open the same content key. Migrating does not give past contents post-quantum protection. Rotating the content key protects later versions, not the old ones. Change the value of any secret that you do not want a future quantum computer to reveal at its issuing service after the migration.
+> Git history keeps the earlier versions of each file, and their X25519 wraps open the same content key. Migrating does not give past contents post-quantum protection. Rotating the content key protects later versions, not the old ones. Change the value of any secret that you do not want a future quantum computer to reveal at its issuing service after the migration. Earlier versions signed with Ed25519 also stay in Git history. Kapsaro verifies the current version in the working tree and does not verify earlier ones. To read an earlier version after you check it out, the reader must accept that version's signer key, as before.
 
 <a id="new-key-verification"></a>
 
@@ -1009,7 +1033,7 @@ The checks cover:
 
 - Workspace structure and Git association
 - Active and incoming member records, key expiration, duplicate `kid` values, and GitHub verification
-- The KEM key type of active members, and whether each encrypted file is fully hybrid; these checks report the recipients that still use X25519 keys as information, never as WARN or FAIL, and `doctor` does not suggest content key rotation for them
+- The KEM key type and the signing key type of active members, the signature method of each encrypted file, and whether each file is fully hybrid. `doctor --json` shows these results. The checks report the recipients that still use X25519 keys and the members with Ed25519 signing keys as information, never as WARN or FAIL, and `doctor` does not suggest content key rotation for them
 - Local keystore readiness and active private key access
 - Local trust store approvals
 - Permissions and ownership under `<KAPSARO_HOME>`
@@ -1062,10 +1086,10 @@ These files contain public keys and identity metadata, not private keys. They ca
 An SSH agent provides signatures without giving Kapsaro the SSH private key file. Those signatures protect or unlock the local Kapsaro key. If you prefer direct signing, use `--ssh-keygen --ssh-identity ~/.ssh/id_ed25519`, or set `ssh_signing_method = "ssh-keygen"` in global configuration. See the [WSL guide](wsl_user_guide_en.md) for Windows-hosted SSH agents.
 
 #### Q: Why Does Kapsaro Warn That a File Is Not Protected Against Future Quantum Attacks?
-The file still has a wrap for a recipient with an X25519 key. One X25519 wrap is enough for someone with a future quantum computer to recover the content key, so the file is protected only when every recipient has a hybrid key. The warning lists those recipients. Ask them to replace their keys; see [Migrating to Hybrid Keys](#migrating-to-hybrid-keys).
+The file still has a wrap for a recipient with an X25519 key. One X25519 wrap is enough for someone with a future quantum computer to recover the content key, so the file is protected only when the encryption key of every recipient is a hybrid (X-Wing) key. The warning lists those recipients. Ask them to replace their keys; see [Migrating to Hybrid Keys](#migrating-to-hybrid-keys).
 
 #### Q: Why Can an Older Kapsaro Not Read a File or Key?
-Versions that predate hybrid keys cannot read hybrid public keys or `hpke-25722-1-3` wraps. Upgrade Kapsaro on every workstation and CI runner. A file that contains even one hybrid wrap is unreadable to those versions, so upgrade everyone before the first hybrid key joins the workspace.
+Versions that predate hybrid keys cannot read hybrid public keys, composite signing keys, `hpke-25722-1-3` wraps, or files signed with the composite signature (`mldsa65-ed25519-sha512`). Upgrade Kapsaro on every workstation and CI runner. A file that contains even one hybrid wrap, or that a hybrid key has signed, is unreadable to those versions, so upgrade everyone before the first hybrid key joins the workspace.
 
 <a id="git-conflict-resolution"></a>
 
@@ -1144,8 +1168,8 @@ Assuming a `git merge` stopped with conflicts:
 
 | Category | Command | Description |
 | :--- | :--- | :--- |
-| Setup | `kapsaro init [--no-pqc]` | Initialize a new workspace and register first member; `--no-pqc` makes a newly generated key X25519 |
-| | `kapsaro join [--no-pqc]` | Submit a request to join an existing workspace; `--no-pqc` makes a newly generated key X25519 |
+| Setup | `kapsaro init [--no-pqc]` | Initialize a new workspace and register first member; `--no-pqc` makes a newly generated key classic (X25519 and Ed25519) |
+| | `kapsaro join [--no-pqc]` | Submit a request to join an existing workspace; `--no-pqc` makes a newly generated key classic (X25519 and Ed25519) |
 | KV Store | `kapsaro set <KEY> <VALUE>` | Add or update a secret entry |
 | | `kapsaro set <KEY> --stdin` | Read a secret value from standard input |
 | | `kapsaro get <KEY>` | Decrypt and print a specific secret |
@@ -1168,7 +1192,7 @@ Assuming a `git merge` stopped with conflicts:
 | | `kapsaro trust keys remove <kid>` | Remove a key approval record |
 | | `kapsaro trust recipients list` | List reviewed artifact recipient sets |
 | | `kapsaro trust resign` | Re-sign local trust store with current active key |
-| Key Lifecycle | `kapsaro key new [--no-pqc]` | Generate a new local keypair (hybrid post-quantum by default; `--no-pqc` for X25519) |
+| Key Lifecycle | `kapsaro key new [--no-pqc]` | Generate a new local keypair (hybrid post-quantum by default; `--no-pqc` for X25519 and Ed25519) |
 | | `kapsaro key list` | List local keys and their status |
 | | `kapsaro key activate <kid>` | Switch active local signing key |
 | | `kapsaro key remove <kid>` | Remove a local keypair |
@@ -1239,7 +1263,7 @@ The operation that synchronizes encrypted files' recipients after membership or 
 
 ### Hybrid Post-Quantum Key
 
-A key whose public-key encryption part is MLKEM768-X25519 (X-Wing), a combination of ML-KEM-768 and X25519. ML-KEM-768 protects content keys against a future quantum computer, and X25519 keeps classical-strength protection if a weakness is found in ML-KEM. It is the default for new keys; `--no-pqc` creates an X25519 key. Ed25519 signatures are unchanged.
+A key whose public-key encryption part is MLKEM768-X25519 (X-Wing), a combination of ML-KEM-768 and X25519, and whose signing part is a composite signature of ML-DSA-65 and Ed25519. ML-KEM-768 protects content keys against a future quantum computer, and X25519 keeps classical-strength protection if a weakness is found in ML-KEM. ML-DSA-65 resists forged signatures from a quantum computer, and Ed25519 keeps classical-strength protection if a weakness is found in ML-DSA, because a composite signature is valid only when both parts verify. It is the default for new keys; `--no-pqc` creates a classic key with X25519 and Ed25519.
 
 ### Member Handle
 

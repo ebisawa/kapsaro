@@ -6,7 +6,8 @@
 //! Tests the join command that joins an existing workspace without creating it.
 
 use crate::cli::common::{
-    assert_stderr_order, cmd, generate_temp_ssh_keypair, setup_secret_home, TEST_MEMBER_HANDLE,
+    assert_stderr_order, cmd, generate_temp_ssh_keypair, setup_secret_home, CLASSICAL_KEY_SUMMARY,
+    HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use serde_json::Value;
@@ -351,7 +352,7 @@ fn joined_kem_key(workspace_dir: &std::path::Path) -> Value {
 }
 
 #[test]
-fn test_join_generates_xwing_kem_key_by_default() {
+fn test_join_generates_hybrid_keys_by_default() {
     let workspace_dir = setup_joinable_workspace();
     let home_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
@@ -366,7 +367,7 @@ fn test_join_generates_xwing_kem_key_by_default() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+        .stderr(predicate::str::contains(HYBRID_KEY_SUMMARY));
 
     let kem = joined_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -374,7 +375,7 @@ fn test_join_generates_xwing_kem_key_by_default() {
 }
 
 #[test]
-fn test_join_no_pqc_generates_x25519_kem_key() {
+fn test_join_no_pqc_generates_classical_keys() {
     let workspace_dir = setup_joinable_workspace();
     let home_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
@@ -390,7 +391,7 @@ fn test_join_no_pqc_generates_x25519_kem_key() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: X25519"));
+        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
 
     let kem = joined_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "OKP");

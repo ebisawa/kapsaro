@@ -64,12 +64,12 @@ fn print_skipped_message(member_handle: &str) {
 }
 
 fn print_key_info(member_handle: &str, key_result: &MemberKeySetupResult) -> Result<(), Error> {
-    if let Some(kem_kind) = key_result.kem_kind {
+    if let Some(key_kind) = key_result.key_kind {
         print_generated_key_binding_info(key_result)?;
         print_generated_key_summary(
             member_handle,
             &key_result.kid,
-            kem_kind,
+            key_kind,
             format_expiry_date(&key_result.expires_at),
             false,
         );

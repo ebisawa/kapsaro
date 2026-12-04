@@ -17,8 +17,8 @@ pub use metadata::{
     FilePayloadProtectedMetadata, GithubAccountMetadata, IdentityKeysMetadata, InspectMetadata,
     JwkPublicKeyMetadata, KemPublicKeyMetadata, KvEncInspectMetadata, KvEntryMetadata,
     KvHeaderMetadata, KvSummaryMetadata, OnlineVerificationMetadata, PayloadCiphertextMetadata,
-    RemovedRecipientMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
-    SignerPublicKeyProtectedMetadata, WrapDataMetadata, WrapItemMetadata,
+    RemovedRecipientMetadata, SigPublicKeyMetadata, SignatureVerificationMetadata,
+    SignerPublicKeyMetadata, SignerPublicKeyProtectedMetadata, WrapDataMetadata, WrapItemMetadata,
 };
 
 use collection::{build_online_output, build_signature_report, load_inspect_content};

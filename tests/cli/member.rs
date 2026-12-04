@@ -664,7 +664,7 @@ fn test_member_remove_debug_logs_artifact_scan() {
             "[MEMBER] remove scan: verify artifact",
         ))
         .stdout(predicate::str::contains(
-            "[VERIFY] Ed25519: verify_artifact_bytes",
+            "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes",
         ))
         .stdout(predicate::str::contains("member remove debug preview").not());
 }

@@ -6,8 +6,7 @@
 
 use std::ops::Deref;
 
-use ed25519_dalek::SigningKey;
-
+use crate::crypto::sign::SigningKey;
 use crate::error::PRIVATE_KEY_MISMATCH_RULE;
 use crate::feature::verify::private_key::verify_private_kem_matches_public_key;
 use crate::feature::verify::public_key::{
@@ -78,7 +77,7 @@ pub fn build_signing_context(key_ctx: &CryptoContext) -> Result<VerifiedSigningC
 /// signs, under the key id the signature names.
 ///
 /// A verifier reads the signature against this document, so a key naming
-/// another member, another key id, or another Ed25519 public point would leave
+/// another member, another key id, or another signing public key would leave
 /// a signature nobody can verify, or one attributed to a key it was never made
 /// with. The signing key and the key it claims to be are settled together here
 /// rather than left to disagree.

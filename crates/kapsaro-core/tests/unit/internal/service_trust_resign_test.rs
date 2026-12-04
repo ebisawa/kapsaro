@@ -6,6 +6,8 @@
 
 use std::fs;
 
+use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::model::identity::Kid;
 use crate::service::trust::resign::resign_trust_store_command;
@@ -13,6 +15,7 @@ use crate::service_test_utils::{
     build_test_command_options, build_test_trust_command_session, load_test_trust_store,
     rotate_active_key, save_trust_store_signed_by_active_key,
 };
+use crate::test_utils::keygen_helpers::install_active_key_of_kinds;
 use crate::test_utils::{member_handle, setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE};
 use crate::ErrorKind;
 use tempfile::TempDir;
@@ -62,6 +65,33 @@ fn test_resign_moves_the_signature_to_the_active_key() {
         Some(rotated_kid.as_str())
     );
     assert_eq!(stored.protected.updated_at, STORED_AT);
+}
+
+/// A store signed with an Ed25519 key moves to a composite key when the owner's
+/// active key becomes one, and what is written verifies against that key.
+#[test]
+fn test_resign_signs_with_the_composite_scheme_once_the_active_key_is_composite() {
+    let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    save_signed_trust_store(&home);
+    let composite_kid = install_active_key_of_kinds(
+        home.path(),
+        ALICE_MEMBER_HANDLE,
+        KemKeyKind::XWing,
+        SigKeyKind::MlDsa65Ed25519,
+    );
+    let options = build_test_command_options(home.path(), None);
+    let session = build_test_trust_command_session(&home, ALICE_MEMBER_HANDLE);
+
+    let result = resign_trust_store_command(&session).unwrap();
+
+    assert!(result.resigned);
+    assert_eq!(result.signer_kid, composite_kid.as_str());
+    let path = get_trust_store_file_path(home.path(), &member_handle(ALICE_MEMBER_HANDLE));
+    let document: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(document["signature"]["alg"], "mldsa65-ed25519-sha512");
+    assert!(load_test_trust_store(&options, ALICE_MEMBER_HANDLE)
+        .unwrap()
+        .is_some());
 }
 
 #[test]

@@ -17,7 +17,13 @@ pub mod workspace;
 /// test that compares two saves sees only the fields it changed.
 pub const TRUST_STORE_STORED_AT: &str = "2026-03-29T12:34:56Z";
 
-pub use artifact::{assert_stderr_order, tamper_kv_signature};
+/// Key summary lines the CLI prints for a hybrid (post-quantum) identity key.
+pub const HYBRID_KEY_SUMMARY: &str = "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512";
+
+/// Key summary lines the CLI prints for a classical identity key.
+pub const CLASSICAL_KEY_SUMMARY: &str = "  KEM: X25519\n  Signature: Ed25519";
+
+pub use artifact::{assert_stderr_order, tamper_kv_signature, zeroed_signature_for_alg};
 #[cfg(unix)]
 pub use artifact::{setup_unapproved_file_read_fixture, setup_unapproved_kv_read_fixture};
 pub use execution::cmd;
@@ -32,8 +38,8 @@ pub use kapsaro_test_support::constants::{
 pub use kapsaro_test_support::trust_store_state::save_trust_store_signed_by_active_key;
 #[cfg(unix)]
 pub use mixed_suite::{
-    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member, rewrap_std_command,
-    setup_workspace_with_x25519_member, Fixture, SERVICE_TOKEN_VALUE,
+    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member, find_doctor_check,
+    rewrap_std_command, setup_workspace_with_x25519_member, Fixture, SERVICE_TOKEN_VALUE,
 };
 #[cfg(unix)]
 pub use review::{

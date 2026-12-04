@@ -5,19 +5,29 @@
 //!
 //! Tests for encryption use cases.
 
-use crate::feature::context::crypto::SigningContext;
+use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
+use crate::feature::context::crypto::{CryptoContext, SigningContext};
 use crate::feature::decrypt::file::decrypt_file_document_with_context;
 use crate::feature::encrypt::encrypt_file_content;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
+use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::verify::file::verify_file_document;
 use crate::feature::verify::kv::signature::verify_kv_document;
 use crate::format::kv::document::parse_kv_document;
+use crate::format::token::TokenCodec;
 use crate::model::file_enc::FileEncDocument;
+use crate::model::public_key::{PublicKey, VerifiedRecipientKey};
+use crate::model::signature::ArtifactSignature;
 use crate::model::wire::format::FILE_ENC_V1;
+use crate::service_test_utils::other_alg_with_signature_of_its_length;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
-use crate::test_utils::keygen_helpers::build_verified_recipient_key;
+use crate::test_utils::keygen_helpers::{
+    build_verified_recipient_key, install_active_key_of_kinds,
+};
 use crate::test_utils::ALICE_MEMBER_HANDLE;
 use crate::test_utils::{setup_member_key_context, setup_test_keystore_from_fixtures};
+use std::collections::HashMap;
 
 #[test]
 fn test_encrypt_file_document() {
@@ -66,10 +76,6 @@ fn test_encrypt_file_document() {
 
 #[test]
 fn test_encrypt_kv_document_via_inner_api() {
-    use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
-    use crate::format::token::TokenCodec;
-    use std::collections::HashMap;
-
     // Use keys from fixture keystore
     let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
     let keystore_root = temp_dir.path().join("keys");
@@ -135,4 +141,138 @@ fn test_encrypt_kv_document_via_inner_api() {
         decrypted_map.get("API_KEY").map(String::as_str),
         Some("secret123")
     );
+}
+
+const ALL_KIND_COMBINATIONS: [(KemKeyKind, SigKeyKind); 4] = [
+    (KemKeyKind::X25519, SigKeyKind::Ed25519),
+    (KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519),
+    (KemKeyKind::XWing, SigKeyKind::Ed25519),
+    (KemKeyKind::XWing, SigKeyKind::MlDsa65Ed25519),
+];
+
+/// A member whose active key is of the requested kinds, with its signing key loaded.
+struct InstalledSigner {
+    _temp_dir: tempfile::TempDir,
+    kid: String,
+    key_ctx: CryptoContext,
+    public_key: PublicKey,
+}
+
+fn install_signer(kem_kind: KemKeyKind, sig_kind: SigKeyKind) -> InstalledSigner {
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    let kid = install_active_key_of_kinds(temp_dir.path(), ALICE_MEMBER_HANDLE, kem_kind, sig_kind);
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
+    let keystore_root = temp_dir.path().join("keys");
+    let public_key = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &kid).unwrap();
+    assert_eq!(key_ctx.signing_key().kind(), sig_kind);
+    InstalledSigner {
+        _temp_dir: temp_dir,
+        kid,
+        key_ctx,
+        public_key,
+    }
+}
+
+impl InstalledSigner {
+    fn signing(&self) -> SigningContext<'_> {
+        SigningContext {
+            signing_key: self.key_ctx.signing_key(),
+            signer_kid: &self.kid,
+            signer_pub: self.public_key.clone(),
+        }
+    }
+
+    fn members(&self) -> Vec<VerifiedRecipientKey> {
+        vec![build_verified_recipient_key(self.public_key.clone())]
+    }
+
+    fn encrypt_file(&self) -> String {
+        encrypt_file_content(b"payload", &self.members(), &self.signing()).unwrap()
+    }
+
+    fn encrypt_kv(&self) -> String {
+        let mut kv_map = HashMap::new();
+        kv_map.insert("API_KEY".to_string(), "secret123".to_string());
+        encrypt_kv_map_with_wrap_mutation(
+            &kv_map,
+            &self.members(),
+            &self.signing(),
+            TokenCodec::JsonJcs,
+            false,
+            |_| Ok(()),
+        )
+        .unwrap()
+    }
+}
+
+#[test]
+fn test_file_enc_for_every_kem_and_signing_key_combination_roundtrip() {
+    for (kem_kind, sig_kind) in ALL_KIND_COMBINATIONS {
+        let signer = install_signer(kem_kind, sig_kind);
+        let doc: FileEncDocument = serde_json::from_str(&signer.encrypt_file()).unwrap();
+        let verified = verify_file_document(&doc).unwrap();
+        let decrypted =
+            decrypt_file_document_with_context(&verified, ALICE_MEMBER_HANDLE, &signer.key_ctx)
+                .unwrap();
+        assert_eq!(decrypted.value.as_ref() as &[u8], b"payload");
+    }
+}
+
+#[test]
+fn test_kv_enc_for_every_kem_and_signing_key_combination_roundtrip() {
+    for (kem_kind, sig_kind) in ALL_KIND_COMBINATIONS {
+        let signer = install_signer(kem_kind, sig_kind);
+        let doc = parse_kv_document(&signer.encrypt_kv()).unwrap();
+        let verified = verify_kv_document(&doc).unwrap();
+        let decrypted =
+            decrypt_kv_document_with_context(&verified, ALICE_MEMBER_HANDLE, &signer.key_ctx)
+                .unwrap();
+        let value = decrypted.value.into_iter().find(|(k, _)| k == "API_KEY");
+        assert_eq!(value.map(|(_, v)| v.to_vec()), Some(b"secret123".to_vec()));
+    }
+}
+
+/// Spoil the embedded signer statement so that any verification of it fails.
+fn spoil_signer_pub(signature: &mut ArtifactSignature) {
+    signature.signer_pub.signature = "AAAA".to_string();
+}
+
+#[test]
+fn test_file_enc_with_the_algorithm_of_the_other_kind_is_refused_before_the_signer_is_verified() {
+    for sig_kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let signer = install_signer(KemKeyKind::X25519, sig_kind);
+        let mut doc: FileEncDocument = serde_json::from_str(&signer.encrypt_file()).unwrap();
+        verify_file_document(&doc).unwrap();
+
+        let (alg, sig) = other_alg_with_signature_of_its_length(sig_kind);
+        doc.signature.alg = alg.to_string();
+        doc.signature.sig = sig;
+        let error = verify_file_document(&doc).unwrap_err();
+        assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
+
+        // The mismatch is reported even when the signer statement is unusable,
+        // because it is settled before that statement is verified.
+        spoil_signer_pub(&mut doc.signature);
+        let error = verify_file_document(&doc).unwrap_err();
+        assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
+    }
+}
+
+#[test]
+fn test_kv_enc_with_the_algorithm_of_the_other_kind_is_refused_before_the_signer_is_verified() {
+    for sig_kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let signer = install_signer(KemKeyKind::X25519, sig_kind);
+        let mut doc = parse_kv_document(&signer.encrypt_kv()).unwrap();
+        verify_kv_document(&doc).unwrap();
+
+        let (alg, sig) = other_alg_with_signature_of_its_length(sig_kind);
+        doc.signature.alg = alg.to_string();
+        doc.signature.sig = sig;
+        let error = verify_kv_document(&doc).unwrap_err();
+        assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
+
+        spoil_signer_pub(&mut doc.signature);
+        let error = verify_kv_document(&doc).unwrap_err();
+        assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
+    }
 }

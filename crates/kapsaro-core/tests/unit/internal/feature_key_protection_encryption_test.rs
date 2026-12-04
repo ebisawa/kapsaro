@@ -15,8 +15,8 @@ use crate::io::ssh::protocol::fingerprint::build_sha256_fingerprint;
 use crate::io::ssh::protocol::sshsig::build_sshsig_signed_data;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::model::private_key::{
-    IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKey, PrivateKeyAlgorithm, PrivateKeyEncData,
-    PrivateKeyPlaintext, PrivateKeyProtected,
+    IdentityKeysPrivate, JwkOkpPrivateKey, JwkSigPrivateKey, PrivateKey, PrivateKeyAlgorithm,
+    PrivateKeyEncData, PrivateKeyPlaintext, PrivateKeyProtected,
 };
 use crate::model::wire::{
     algorithm, context::SSHSIG_MESSAGE_PREFIX_PRIVATE_KEY_PROTECTION_V1, format,
@@ -39,12 +39,12 @@ fn build_test_plaintext() -> PrivateKeyPlaintext {
                 x: b64(&[2u8; 32]),
                 d: b64(&[1u8; 32]),
             }),
-            sig: JwkOkpPrivateKey {
+            sig: JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: b64(&[4u8; 32]),
                 d: b64(&[3u8; 32]),
-            },
+            }),
         },
     }
 }

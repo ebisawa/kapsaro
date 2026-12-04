@@ -3,19 +3,23 @@
 
 //! Verifying key construction for signature verification.
 
+use crate::crypto::sign::SigPublicKey;
+use crate::format::signature::enforce_signature_alg_for_signer;
 use crate::model::public_key::PublicKey;
 use crate::model::signature::ArtifactSignature;
 use crate::model::verification::VerifyingKeySource;
 use crate::support::kid::format_kid_display_lossy;
 use crate::{Error, Result};
-use ed25519_dalek::VerifyingKey;
 
-use super::public_key::{verify_public_key_for_verification_context, EMBEDDED_SIGNER_PUB_CONTEXT};
+use super::public_key::{
+    decode_verified_sig_public_key, verify_public_key_for_verification_context,
+    EMBEDDED_SIGNER_PUB_CONTEXT,
+};
 
 /// Result of building a verifying key from a signature
 #[derive(Debug)]
 pub struct SignatureVerificationKey {
-    pub verifying_key: VerifyingKey,
+    pub sig_public_key: SigPublicKey,
     pub member_handle: String,
     pub source: VerifyingKeySource,
     pub warnings: Vec<String>,
@@ -25,9 +29,15 @@ pub struct SignatureVerificationKey {
 /// Build a verifying key from a signature's embedded signer_pub.
 ///
 /// Expired keys are allowed for verification but generate a warning.
+///
+/// The signature algorithm is held against the kind of the signer's key first,
+/// outside the wrap that the document verification errors get, so a mismatch
+/// reaches the caller with its own rule and before anything of the signer's
+/// statement is verified.
 pub fn build_verifying_key_from_signature(
     signature: &ArtifactSignature,
 ) -> Result<SignatureVerificationKey> {
+    enforce_signature_alg_for_signer(&signature.alg, &signature.signer_pub)?;
     build_verifying_key(
         &signature.signer_pub,
         &signature.kid,
@@ -61,7 +71,7 @@ fn build_verifying_key(
     }
 
     Ok(SignatureVerificationKey {
-        verifying_key: *verified.verified_public_key.verifying_key(),
+        sig_public_key: decode_verified_sig_public_key(&verified.verified_public_key)?,
         member_handle: doc.protected.subject_handle.clone(),
         source,
         warnings: verified.warnings,

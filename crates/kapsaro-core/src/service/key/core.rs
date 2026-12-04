@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::feature::context::crypto::{
-    build_signing_key, load_crypto_context_from_keystore,
-    load_crypto_context_from_keystore_with_selected_kid, CryptoContext,
+    load_crypto_context_from_keystore, load_crypto_context_from_keystore_with_selected_kid,
+    CryptoContext,
 };
 use crate::feature::context::expiry::LocalKeyPairExpiry;
 use crate::feature::envelope::wrap_set::WrapSet;
@@ -316,13 +316,12 @@ fn build_environment_crypto_context(
     workspace: &WorkspaceAccess,
 ) -> Result<CryptoContext> {
     let kid = Kid::try_from(result.verified_key.proof().kid().to_string())?;
-    let signing_key = build_signing_key(result.verified_key.document())?;
     let context = CryptoContext::new(
         result.member_handle,
         kid,
         Box::new(WorkspacePublicKeySource::new(workspace.directory().clone())),
         result.verified_key,
-        signing_key,
+        result.signing_key,
         LocalKeyPairExpiry::from_private_key(result.expires_at),
     );
     Ok(context.with_local_key_access(None, None))

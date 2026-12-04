@@ -19,6 +19,8 @@ use tracing::debug;
 
 /// KEM suite of a generated key, chosen by the caller.
 pub use crate::crypto::kem::KemKeyKind;
+/// Signature scheme of a generated key, chosen by the caller.
+pub use crate::crypto::sign::SigKeyKind;
 
 /// Options for key generation.
 pub struct KeyGenerationOptions {
@@ -27,6 +29,7 @@ pub struct KeyGenerationOptions {
     pub expires_at: String,
     pub github_account: Option<GithubAccount>,
     pub kem_kind: KemKeyKind,
+    pub sig_kind: SigKeyKind,
     /// Pre-resolved SSH signing context.
     pub ssh_binding: SshBindingContext,
 }
@@ -35,51 +38,47 @@ struct KeyDocumentParams<'a> {
     member_handle: &'a str,
     created_at: &'a str,
     expires_at: &'a str,
-    github_account: Option<GithubAccount>,
+    github_account: Option<&'a GithubAccount>,
     kem_kind: KemKeyKind,
+    sig_kind: SigKeyKind,
+}
+
+impl<'a> From<&'a KeyGenerationOptions> for KeyDocumentParams<'a> {
+    fn from(opts: &'a KeyGenerationOptions) -> Self {
+        Self {
+            member_handle: &opts.member_handle,
+            created_at: &opts.created_at,
+            expires_at: &opts.expires_at,
+            github_account: opts.github_account.as_ref(),
+            kem_kind: opts.kem_kind,
+            sig_kind: opts.sig_kind,
+        }
+    }
 }
 
 /// Generate a new key pair and return unsigned persistence inputs.
 pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
-    let KeyGenerationOptions {
-        member_handle,
-        created_at,
-        expires_at,
-        github_account,
-        kem_kind,
-        ssh_binding,
-    } = opts;
-
     debug!(
         "[KEYGEN] start member_handle={}, github_binding={}",
-        member_handle,
-        github_account.is_some()
+        opts.member_handle,
+        opts.github_account.is_some()
     );
-    ensure_determinism(&ssh_binding.determinism)?;
+    ensure_determinism(&opts.ssh_binding.determinism)?;
     debug!("[KEYGEN] ssh determinism verified");
-    let documents = build_key_documents(
-        &KeyDocumentParams {
-            member_handle: &member_handle,
-            created_at: &created_at,
-            expires_at: &expires_at,
-            github_account,
-            kem_kind,
-        },
-        &ssh_binding,
-    )?;
+    let documents = build_key_documents(&KeyDocumentParams::from(&opts), &opts.ssh_binding)?;
     debug!(
         "[KEYGEN] generated key pair member_handle={}",
-        member_handle
+        opts.member_handle
     );
 
     Ok(KeyGenerationResult {
-        member_handle,
+        member_handle: opts.member_handle,
         kid: documents.kid,
-        expires_at,
+        expires_at: opts.expires_at,
         private_key: documents.private_key,
         public_key: documents.public_key,
-        ssh_fingerprint: ssh_binding.fingerprint,
-        ssh_determinism: ssh_binding.determinism,
+        ssh_fingerprint: opts.ssh_binding.fingerprint,
+        ssh_determinism: opts.ssh_binding.determinism,
     })
 }
 
@@ -99,7 +98,7 @@ fn build_key_documents(
     request: &KeyDocumentParams<'_>,
     ssh_binding: &SshBindingContext,
 ) -> Result<KeyDocumentSet> {
-    let key_material = material::generate_keypairs(request.kem_kind)?;
+    let key_material = material::generate_keypairs(request.kem_kind, request.sig_kind)?;
     let public_key = build_public_key_document(request, &key_material, ssh_binding)?;
     let kid = public_key.protected.kid.clone();
     debug!(
@@ -132,7 +131,7 @@ fn build_public_key_document(
     ssh_binding: &SshBindingContext,
 ) -> Result<PublicKey> {
     let keys = material::build_identity_keys(&key_material.kem_pk, &key_material.sig_pk)?;
-    let binding_claims = public_key_document::build_binding_claims(request.github_account.clone());
+    let binding_claims = public_key_document::build_binding_claims(request.github_account.cloned());
     let attestation = public_key_document::build_attestation(
         ssh_binding,
         &AttestationBodyInput {
@@ -162,7 +161,7 @@ fn encrypt_private_key_document(
 ) -> Result<PrivateKey> {
     let plaintext = material::build_private_key_plaintext(
         &key_material.kem_sk,
-        &key_material.sig_sk,
+        &key_material.sig_seed,
         &key_material.sig_pk,
     )?;
     encrypt_private_key(&PrivateKeyEncryptionParams {

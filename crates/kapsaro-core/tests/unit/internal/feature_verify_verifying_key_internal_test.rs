@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
 use crate::feature::context::expiry::{
     build_recipient_key_expiry_warning, enforce_recipient_key_not_expired,
 };
@@ -12,11 +13,13 @@ use crate::feature::key::public_key_document::{
 };
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::feature::verify::public_key::{
-    build_public_key_expiry_warning, verify_public_key_for_verification_context,
-    verify_public_key_with_attestation_context, verify_recipient_public_keys,
+    build_public_key_expiry_warning, decode_verified_sig_public_key,
+    verify_public_key_for_verification_context, verify_public_key_with_attestation_context,
+    verify_recipient_public_keys,
 };
-use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
+use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::public_key::AttestationBodyInput;
+use crate::format::sig_key::decode_sig_public_key;
 use crate::io::ssh::backend::ssh_keygen::SshKeygenBackend;
 use crate::io::ssh::backend::SignatureBackend;
 use crate::io::ssh::external::keygen::DefaultSshKeygen;
@@ -73,7 +76,7 @@ fn build_test_public_key_with(
     let (ssh_temp, ssh_priv, ssh_pub_content) = generate_ssh_keypair();
     let ssh_context = build_test_ssh_context(&ssh_priv, &ssh_pub_content);
 
-    let keypairs = generate_keypairs(kem_kind).unwrap();
+    let keypairs = generate_keypairs(kem_kind, SigKeyKind::Ed25519).unwrap();
     let mut keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
     tweak_kem(&mut keys.kem);
     let attestation = build_attestation(
@@ -166,11 +169,9 @@ fn test_verify_public_key_for_verification_exposes_signing_key_material() {
 
     let verified = verify_public_key_for_verification_context(&public_key, "test").unwrap();
 
-    let expected_key: [u8; 32] =
-        decode_base64url_nopad_array(&public_key.protected.keys.sig.x, "Ed25519 public key")
-            .unwrap();
+    let expected_key = decode_sig_public_key(&public_key.protected.keys.sig).unwrap();
     assert_eq!(
-        verified.verified_public_key.verifying_key().to_bytes(),
+        decode_verified_sig_public_key(&verified.verified_public_key).unwrap(),
         expected_key
     );
     assert_eq!(

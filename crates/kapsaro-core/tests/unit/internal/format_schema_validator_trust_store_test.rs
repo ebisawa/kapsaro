@@ -347,3 +347,24 @@ fn load_signer_keys(home: &tempfile::TempDir, doc: &TrustStoreDocument) -> Signe
     let owner = MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap();
     load_signer_key_snapshot(&keystore, &owner, document_signer_kid(doc).as_ref()).unwrap()
 }
+
+#[test]
+fn test_trust_store_schema_signature_length_is_tied_to_alg() {
+    let validator = load_embedded_trust_validator().unwrap();
+    let cases = [
+        ("eddsa-ed25519", 86, true),
+        ("eddsa-ed25519", 4498, false),
+        ("mldsa65-ed25519-sha512", 4498, true),
+        ("mldsa65-ed25519-sha512", 86, false),
+        ("mldsa65-ed25519-sha512", 4497, false),
+        ("mldsa65-ed25519-sha512", 4499, false),
+    ];
+
+    for (alg, sig_len, accepted) in cases {
+        let mut doc = trust_schema_document();
+        doc["signature"]["alg"] = alg.into();
+        doc["signature"]["sig"] = "A".repeat(sig_len).into();
+        let result = validator.validate_trust_store(&doc);
+        assert_eq!(result.is_ok(), accepted, "{alg} sig {sig_len}: {result:?}");
+    }
+}

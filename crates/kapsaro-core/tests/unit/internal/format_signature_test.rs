@@ -13,10 +13,11 @@ use crate::model::file_enc::{
     FilePayloadHeader,
 };
 use crate::model::wire::algorithm;
-use ed25519_dalek::SigningKey;
+use crate::service_test_utils::other_alg_with_signature_of_its_length;
 use uuid::Uuid;
 
-use crate::test_utils::keygen_helpers::build_dummy_public_key;
+use crate::crypto::sign::{derive_signing_key, generate_signing_key_seed, SigKeyKind};
+use crate::test_utils::keygen_helpers::{build_dummy_public_key, build_ed25519_signing_key};
 use zeroize::Zeroizing;
 
 fn build_test_file_enc_document_protected() -> FileEncDocumentProtected {
@@ -71,7 +72,7 @@ fn test_build_canonical_bytes_file_deterministic() {
 #[test]
 fn test_sign_file_document_returns_valid_structure() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
     let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let doc = build_test_file_enc_document_protected();
@@ -96,8 +97,8 @@ fn test_sign_file_document_returns_valid_structure() {
 #[test]
 fn test_verify_file_enc_signature_accepts_valid_signature() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
     let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let doc = build_test_file_enc_document_protected();
@@ -117,8 +118,8 @@ fn test_verify_file_enc_signature_accepts_valid_signature() {
 #[test]
 fn test_verify_file_enc_signature_rejects_tampered_document() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
     let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let doc = build_test_file_enc_document_protected();
@@ -148,8 +149,8 @@ fn test_verify_file_enc_signature_rejects_tampered_document() {
 #[test]
 fn test_verify_file_enc_signature_rejects_tampered_signature_kid() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
     let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let doc = build_test_file_enc_document_protected();
@@ -177,7 +178,7 @@ fn test_verify_file_enc_signature_rejects_tampered_signature_kid() {
 #[test]
 fn test_sign_file_document_deterministic() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
     let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let doc = build_test_file_enc_document_protected();
@@ -202,4 +203,45 @@ fn test_sign_file_document_deterministic() {
 
     // Ed25519 signatures are deterministic per RFC 8032
     assert_eq!(sig1.sig, sig2.sig);
+}
+
+#[test]
+fn test_file_signature_for_both_kinds_with_the_alg_of_the_key_roundtrip() {
+    for (kind, alg) in [
+        (SigKeyKind::Ed25519, algorithm::SIGNATURE_ED25519),
+        (
+            SigKeyKind::MlDsa65Ed25519,
+            algorithm::SIGNATURE_MLDSA65_ED25519_SHA512,
+        ),
+    ] {
+        let sk = derive_signing_key(&generate_signing_key_seed(kind).unwrap()).unwrap();
+        let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
+        let doc = build_test_file_enc_document_protected();
+        let mac_key = derive_mac_key(&doc, &content_key);
+        let kid = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
+
+        let sig =
+            sign_file_document(&doc, &mac_key, &sk, kid, build_dummy_public_key(kid)).unwrap();
+
+        assert_eq!(sig.alg, alg);
+        verify_file_signature(&doc, sk.public_key(), &sig).unwrap();
+    }
+}
+
+#[test]
+fn test_file_signature_with_the_algorithm_of_the_other_kind_reports_the_rule_error() {
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let sk = derive_signing_key(&generate_signing_key_seed(kind).unwrap()).unwrap();
+        let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));
+        let doc = build_test_file_enc_document_protected();
+        let mac_key = derive_mac_key(&doc, &content_key);
+        let kid = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
+        let mut sig =
+            sign_file_document(&doc, &mac_key, &sk, kid, build_dummy_public_key(kid)).unwrap();
+        sig.alg = other_alg_with_signature_of_its_length(kind).0.to_string();
+
+        let error = verify_file_signature(&doc, sk.public_key(), &sig).unwrap_err();
+
+        assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
+    }
 }

@@ -4,10 +4,14 @@
 //! Keystore-backed crypto context loading.
 //! Pins which value the loader treats as the identity of the key it loaded.
 
-use super::load_crypto_context_from_keystore;
+use super::{load_crypto_context_from_keystore, load_verified_private_key_from_keystore};
+use crate::crypto::sign::SigKeyKind;
+use crate::error::PRIVATE_KEY_MISMATCH_RULE;
 use crate::io::keystore::access::KeystoreAccess;
+use crate::model::identity::Kid;
 use crate::model::identity::MemberHandle;
 use crate::test_utils::ed25519_backend::Ed25519DirectBackend;
+use crate::test_utils::keygen_helpers::install_key_with_mismatched_signing_key;
 use crate::test_utils::{
     build_test_private_key, ensure_local_state_dir, keygen_test, restrict_local_state_file,
     setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE,
@@ -103,4 +107,69 @@ fn test_load_crypto_context_refuses_a_key_stored_under_another_kid() {
     assert!(message.contains(&directory_kid), "{message}");
     assert!(message.contains(&document_kid), "{message}");
     assert!(message.contains("stored as member"), "{message}");
+}
+
+fn read_test_ssh_public_key(home: &Path) -> String {
+    fs::read_to_string(home.join(".ssh/test_ed25519.pub"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+/// A private key whose signing key differs from the one its sibling public key
+/// publishes is refused by every load path, whichever kind the keys are of.
+#[test]
+fn test_load_crypto_context_refuses_a_signing_key_that_differs_from_the_published_one() {
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+        let kid =
+            install_key_with_mismatched_signing_key(temp_dir.path(), ALICE_MEMBER_HANDLE, kind);
+        let backend =
+            Ed25519DirectBackend::new(&temp_dir.path().join(".ssh/test_ed25519")).unwrap();
+
+        let result = load_crypto_context_from_keystore(
+            KeystoreAccess::open(temp_dir.path().join("keys")).unwrap(),
+            MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap(),
+            Some(kid.as_str()),
+            Box::new(backend),
+            read_test_ssh_public_key(temp_dir.path()),
+        );
+
+        let Err(error) = result else {
+            panic!("a mismatched signing key must be refused ({kind:?})");
+        };
+        assert_eq!(
+            error.rule(),
+            Some(PRIVATE_KEY_MISMATCH_RULE),
+            "{kind:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn test_load_verified_private_key_refuses_a_signing_key_that_differs_from_the_published_one() {
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+        let kid =
+            install_key_with_mismatched_signing_key(temp_dir.path(), ALICE_MEMBER_HANDLE, kind);
+        let backend =
+            Ed25519DirectBackend::new(&temp_dir.path().join(".ssh/test_ed25519")).unwrap();
+
+        let result = load_verified_private_key_from_keystore(
+            &KeystoreAccess::open(temp_dir.path().join("keys")).unwrap(),
+            &MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap(),
+            &Kid::try_from(kid.as_str()).unwrap(),
+            &backend,
+            &read_test_ssh_public_key(temp_dir.path()),
+        );
+
+        let Err(error) = result else {
+            panic!("a mismatched signing key must be refused ({kind:?})");
+        };
+        assert_eq!(
+            error.rule(),
+            Some(PRIVATE_KEY_MISMATCH_RULE),
+            "{kind:?}: {error}"
+        );
+    }
 }

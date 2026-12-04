@@ -3,6 +3,8 @@
 
 //! Unit tests for trust judgment logic
 
+use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::{SigKeyKind, SigPublicKey, MLDSA65_PUBLIC_KEY_SIZE};
 use crate::feature::trust::judgment::{
     enforce_signer_judgment, judge_recipients_trust, judge_signer_trust, ActiveMemberSnapshot,
     CurrentKeyMatch, CurrentMemberMatch, KidSetMatch, KnownKeyCache, SelfTrustSet,
@@ -14,13 +16,18 @@ use crate::model::public_key::PublicKey;
 use crate::model::trust_store::KnownKey;
 use crate::service_test_utils::build_known_key;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
+use crate::test_utils::keygen_helpers::install_active_key_of_kinds;
 use crate::test_utils::{setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE};
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 /// No key of this shape is ever listed in the set, so it is the keystore that
 /// has to answer for it.
-const NO_LISTED_KEYS: [[u8; 32]; 0] = [];
+const NO_LISTED_KEYS: [SigPublicKey; 0] = [];
+
+fn ed25519_key(byte: u8) -> SigPublicKey {
+    SigPublicKey::Ed25519([byte; 32])
+}
 
 const KID1: &str = "KAD1AAAA1111BBBB2222CCCC3333DDDD";
 const KID2: &str = "KBD2AAAA1111BBBB2222CCCC3333DDDD";
@@ -62,7 +69,7 @@ fn minimal_public_key_json(kid: &str, member_handle: &str) -> String {
             "kid": "{}",
             "keys": {{
                 "kem": {{ "kty": "OKP", "crv": "X25519", "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }},
-                "sig": {{ "kty": "OKP", "crv": "Ed25519", "x": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA" }}
+                "sig": {{ "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }}
             }},
             "attestation": {{
                 "method": "ssh",
@@ -82,7 +89,7 @@ fn test_judge_signer_trust_trusted() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "bob")]);
     let known = vec![build_known_key(kid, "bob", None)];
-    let signer = TrustIdentity::new("bob", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("bob", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -99,7 +106,7 @@ fn test_judge_signer_trust_needs_approval() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "bob")]);
     let known: Vec<KnownKey> = vec![];
-    let signer = TrustIdentity::new("bob", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("bob", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -122,7 +129,7 @@ fn test_judge_signer_trust_non_member() {
     let kid = KID1;
     let active: BTreeMap<String, PublicKey> = BTreeMap::new();
     let known = vec![build_known_key(kid, "bob", None)];
-    let signer = TrustIdentity::new("bob", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("bob", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -145,8 +152,8 @@ fn test_judge_signer_trust_self_exception_skips_known_keys() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "self")]);
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32]]);
-    let signer = TrustIdentity::new("self", kid, [42u8; 32]);
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42)]);
+    let signer = TrustIdentity::new("self", kid, ed25519_key(42));
 
     let result = judge_signer_trust(
         &signer,
@@ -163,8 +170,8 @@ fn test_judge_signer_trust_self_trust_set_skips_known_keys() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "self")]);
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32], [99u8; 32]]);
-    let signer = TrustIdentity::new("self", kid, [99u8; 32]);
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42), ed25519_key(99)]);
+    let signer = TrustIdentity::new("self", kid, ed25519_key(99));
 
     let result = judge_signer_trust(
         &signer,
@@ -181,8 +188,8 @@ fn test_judge_signer_trust_self_trust_set_not_matched() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "other")]);
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32]]);
-    let signer = TrustIdentity::new("other", kid, [99u8; 32]);
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42)]);
+    let signer = TrustIdentity::new("other", kid, ed25519_key(99));
 
     let result = judge_signer_trust(
         &signer,
@@ -205,8 +212,8 @@ fn test_judge_signer_trust_self_trust_set_accepts_historical_self_key() {
     let kid = KID1;
     let active: BTreeMap<String, PublicKey> = BTreeMap::new();
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32], [99u8; 32]]);
-    let signer = TrustIdentity::new("self", kid, [99u8; 32]);
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42), ed25519_key(99)]);
+    let signer = TrustIdentity::new("self", kid, ed25519_key(99));
 
     let result = judge_signer_trust(
         &signer,
@@ -226,7 +233,7 @@ fn test_judge_signer_trust_cached_kid_different_member_integrity_anomaly() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "bob")]);
     let known = vec![build_known_key(kid, "alice", None)];
-    let signer = TrustIdentity::new("bob", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("bob", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -250,7 +257,7 @@ fn test_judge_signer_trust_cached_kid_same_member_trusted() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "alice")]);
     let known = vec![build_known_key(kid, "alice", None)];
-    let signer = TrustIdentity::new("alice", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("alice", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -267,7 +274,7 @@ fn test_judge_signer_trust_member_handle_mismatch_is_not_current_member() {
     let kid = KID1;
     let active = build_active_members(&[(kid, "alice@example.com")]);
     let known = vec![build_known_key(kid, "bob@example.com", None)];
-    let signer = TrustIdentity::new("bob@example.com", kid, [0u8; 32]);
+    let signer = TrustIdentity::new("bob@example.com", kid, ed25519_key(0));
 
     let result = judge_signer_trust(
         &signer,
@@ -295,8 +302,8 @@ fn test_judge_recipients_trust_all_known() {
         build_known_key(KID2, "bob", None),
     ];
     let recipients = vec![
-        TrustIdentity::new("alice", KID1, [0u8; 32]),
-        TrustIdentity::new("bob", KID2, [1u8; 32]),
+        TrustIdentity::new("alice", KID1, ed25519_key(0)),
+        TrustIdentity::new("bob", KID2, ed25519_key(1)),
     ];
 
     let needs = judge_recipients_trust(
@@ -311,7 +318,7 @@ fn test_judge_recipients_trust_all_known() {
 #[test]
 fn test_judge_recipients_trust_unknown_kid() {
     let known: Vec<KnownKey> = vec![];
-    let recipients = vec![TrustIdentity::new("bob", KID1, [0u8; 32])];
+    let recipients = vec![TrustIdentity::new("bob", KID1, ed25519_key(0))];
 
     let needs = judge_recipients_trust(
         &recipients,
@@ -326,7 +333,7 @@ fn test_judge_recipients_trust_unknown_kid() {
 #[test]
 fn test_judge_recipients_trust_cached_kid_different_member() {
     let known = vec![build_known_key(KID1, "alice", None)];
-    let recipients = vec![TrustIdentity::new("bob", KID1, [0u8; 32])];
+    let recipients = vec![TrustIdentity::new("bob", KID1, ed25519_key(0))];
 
     let needs = judge_recipients_trust(
         &recipients,
@@ -341,8 +348,8 @@ fn test_judge_recipients_trust_cached_kid_different_member() {
 #[test]
 fn test_judge_recipients_trust_self_exception_skips() {
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32], [99u8; 32]]);
-    let recipients = vec![TrustIdentity::new("self", KID1, [99u8; 32])];
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42), ed25519_key(99)]);
+    let recipients = vec![TrustIdentity::new("self", KID1, ed25519_key(99))];
 
     let needs =
         judge_recipients_trust(&recipients, &KnownKeyCache::new(&known), &self_keys).unwrap();
@@ -352,10 +359,10 @@ fn test_judge_recipients_trust_self_exception_skips() {
 #[test]
 fn test_judge_recipients_trust_self_trust_set_skips_only_self_keys() {
     let known: Vec<KnownKey> = vec![];
-    let self_keys = SelfTrustSet::new("self", [[42u8; 32], [99u8; 32]]);
+    let self_keys = SelfTrustSet::new("self", [ed25519_key(42), ed25519_key(99)]);
     let recipients = vec![
-        TrustIdentity::new("self", KID1, [99u8; 32]),
-        TrustIdentity::new("other", KID2, [7u8; 32]),
+        TrustIdentity::new("self", KID1, ed25519_key(99)),
+        TrustIdentity::new("other", KID2, ed25519_key(7)),
     ];
 
     let needs =
@@ -374,8 +381,8 @@ fn test_enforce_recipient_integrity_accepts_matching_member_handle() {
         build_known_key(KID2, "bob", None),
     ];
     let recipients = vec![
-        TrustIdentity::new("alice", KID1, [0u8; 32]),
-        TrustIdentity::new("bob", KID2, [1u8; 32]),
+        TrustIdentity::new("alice", KID1, ed25519_key(0)),
+        TrustIdentity::new("bob", KID2, ed25519_key(1)),
     ];
 
     KnownKeyCache::new(&known)
@@ -386,7 +393,7 @@ fn test_enforce_recipient_integrity_accepts_matching_member_handle() {
 #[test]
 fn test_enforce_recipient_integrity_accepts_unknown_kid() {
     let known = vec![build_known_key(KID1, "alice", None)];
-    let recipients = vec![TrustIdentity::new("bob", KID2, [1u8; 32])];
+    let recipients = vec![TrustIdentity::new("bob", KID2, ed25519_key(1))];
 
     KnownKeyCache::new(&known)
         .enforce_recipient_integrity(&recipients)
@@ -396,7 +403,7 @@ fn test_enforce_recipient_integrity_accepts_unknown_kid() {
 #[test]
 fn test_enforce_recipient_integrity_conflicting_member_handle_error() {
     let known = vec![build_known_key(KID1, "alice", None)];
-    let recipients = vec![TrustIdentity::new("bob", KID1, [0u8; 32])];
+    let recipients = vec![TrustIdentity::new("bob", KID1, ed25519_key(0))];
 
     let error = KnownKeyCache::new(&known)
         .enforce_recipient_integrity(&recipients)
@@ -444,7 +451,7 @@ fn test_self_trust_set_recognises_a_key_held_in_the_local_keystore() {
 fn test_self_trust_set_leaves_a_key_the_keystore_does_not_hold_for_review() {
     let (_temp_dir, keystore, _identity) = local_self_key();
     let self_keys = self_trust_set_over(keystore);
-    let absent = TrustIdentity::new(ALICE_MEMBER_HANDLE, KID2, [7u8; 32]);
+    let absent = TrustIdentity::new(ALICE_MEMBER_HANDLE, KID2, ed25519_key(7));
 
     assert!(!self_keys.contains_identity(&absent).unwrap());
 }
@@ -649,4 +656,78 @@ fn test_enforce_signer_judgment_reports_a_kid_integrity_anomaly_error() {
         message.contains("Candidate subject: bob@example.com"),
         "{message}"
     );
+}
+
+/// Install an active composite-signed key for alice and read its identity.
+fn composite_self_key() -> (TempDir, KeystoreAccess, TrustIdentity) {
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    let kid = install_active_key_of_kinds(
+        temp_dir.path(),
+        ALICE_MEMBER_HANDLE,
+        KemKeyKind::X25519,
+        SigKeyKind::MlDsa65Ed25519,
+    );
+    let keystore_root = temp_dir.path().join("keys");
+    let public_key = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &kid).unwrap();
+    let identity = TrustIdentity::from_public_key(&public_key).unwrap();
+    let keystore = KeystoreAccess::open(keystore_root).unwrap();
+    (temp_dir, keystore, identity)
+}
+
+/// The normal read path: a signer whose composite key is an approved known key
+/// and the key of an active member is trusted without any self-trust exception.
+#[test]
+fn test_judge_signer_trust_trusted_for_a_composite_signer_that_is_an_approved_active_member() {
+    let (temp_dir, _keystore, identity) = composite_self_key();
+    let kid = identity.kid().to_string();
+    let public_key =
+        load_public_key(&temp_dir.path().join("keys"), ALICE_MEMBER_HANDLE, &kid).unwrap();
+    let active = BTreeMap::from([(kid.clone(), public_key)]);
+    let known = vec![build_known_key(&kid, ALICE_MEMBER_HANDLE, None)];
+
+    let result = judge_signer_trust(
+        &identity,
+        &ActiveMemberSnapshot::new(&active),
+        &KnownKeyCache::new(&known),
+        &SelfTrustSet::default(),
+    )
+    .unwrap();
+
+    assert_eq!(result, TrustJudgment::Trusted);
+}
+
+#[test]
+fn test_self_trust_set_accepts_a_listed_composite_key() {
+    let (_temp_dir, _keystore, identity) = composite_self_key();
+    let self_keys = SelfTrustSet::new(ALICE_MEMBER_HANDLE, [identity.sig_public_key().clone()]);
+
+    assert!(self_keys.contains_identity(&identity).unwrap());
+}
+
+#[test]
+fn test_self_trust_set_recognises_a_composite_key_held_in_the_local_keystore() {
+    let (_temp_dir, keystore, identity) = composite_self_key();
+    let self_keys = self_trust_set_over(keystore);
+
+    assert!(self_keys.contains_identity(&identity).unwrap());
+}
+
+/// The Ed25519 half of a composite key is not the composite key: an identity
+/// that is only that half is not recognised as the operator's own, listed or
+/// held in the keystore.
+#[test]
+fn test_self_trust_set_does_not_accept_an_ed25519_identity_equal_to_the_composite_ed25519_half() {
+    let (_temp_dir, keystore, identity) = composite_self_key();
+    let half = SigPublicKey::from_slice(
+        SigKeyKind::Ed25519,
+        &identity.sig_public_key().as_slice()[MLDSA65_PUBLIC_KEY_SIZE..],
+    )
+    .unwrap();
+    let half_identity = TrustIdentity::new(ALICE_MEMBER_HANDLE, identity.kid(), half);
+    let listed = SelfTrustSet::new(ALICE_MEMBER_HANDLE, [identity.sig_public_key().clone()]);
+
+    assert!(!listed.contains_identity(&half_identity).unwrap());
+    assert!(!self_trust_set_over(keystore)
+        .contains_identity(&half_identity)
+        .unwrap());
 }

@@ -11,6 +11,8 @@ mod context_trust;
 mod keystore_documents;
 #[path = "keystore_rotation.rs"]
 mod keystore_rotation;
+#[path = "signature_tampering.rs"]
+mod signature_tampering;
 
 pub(crate) use context_execution::{
     build_test_member_approval_session, build_test_trust_command_session,
@@ -30,3 +32,4 @@ pub(crate) use keystore_documents::{
     TEST_KEY_CREATED_AT, TEST_KEY_EXPIRES_AT, TEST_KEY_SIGNATURE,
 };
 pub(crate) use keystore_rotation::{add_generated_key, rotate_active_key};
+pub(crate) use signature_tampering::{flip_signature_byte, other_alg_with_signature_of_its_length};

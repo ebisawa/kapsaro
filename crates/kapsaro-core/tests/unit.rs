@@ -28,6 +28,8 @@ pub mod api_ssh_test;
 pub mod file_input_concurrency_test;
 #[path = "unit/external/format_token_encode_test.rs"]
 pub mod format_token_encode_test;
+#[path = "unit/external/golden_mldsa65_ed25519_compat_test.rs"]
+pub mod golden_mldsa65_ed25519_compat_test;
 #[path = "unit/external/golden_v0_99_compat_test.rs"]
 pub mod golden_v0_99_compat_test;
 #[path = "unit/external/golden_xwing_compat_test.rs"]

@@ -14,9 +14,10 @@
       "description": "Key possession proof: HMAC-SHA256 tag encoded as hmac-sha256:<base64url-no-pad 32-byte tag>"
     },
     "sig": {
-      "$ref": "kapsaro_common_schema.json#/$defs/b64url_64",
-      "description": "Ed25519 raw signature 64 bytes encoded as base64url (no padding, 86 characters)"
+      "type": "string",
+      "description": "Raw signature encoded as base64url (no padding); its length is fixed by alg"
     }
   },
-  "required": ["alg", "kid", "signer_pub", "mac", "sig"]
+  "required": ["alg", "kid", "signer_pub", "mac", "sig"],
+  "allOf": [{ "$ref": "kapsaro_common_schema.json#/$defs/sig_by_alg" }]
 }

@@ -3,11 +3,9 @@
 
 //! Crypto context data.
 
-use ed25519_dalek::SigningKey;
-use subtle::ConstantTimeEq;
-
+use crate::crypto::sign::{SigPublicKey, SigningKey};
 use crate::feature::context::expiry::LocalKeyPairExpiry;
-use crate::format::codec::base64_public::decode_base64url_nopad_array;
+use crate::format::sig_key::decode_sig_public_key;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::public_key_source::PublicKeySource;
 use crate::io::ssh::backend::SignatureBackend;
@@ -24,8 +22,7 @@ mod signing;
 pub use kem::decode_kem_secret_key;
 pub use loader::build_verified_private_key_from_password;
 pub(crate) use loader::{
-    build_signing_key, load_crypto_context_from_keystore,
-    load_crypto_context_from_keystore_with_selected_kid,
+    load_crypto_context_from_keystore, load_crypto_context_from_keystore_with_selected_kid,
 };
 pub use signing::{build_signing_context, SigningContext, VerifiedSigningContext};
 
@@ -52,7 +49,7 @@ pub struct CryptoContext {
 pub(crate) struct LocalKeyIdentity {
     member_handle: MemberHandle,
     kid: Kid,
-    sig_x: [u8; 32],
+    sig_public_key: SigPublicKey,
 }
 
 /// How a stored public key stands against the identity of a local key.
@@ -83,6 +80,8 @@ pub struct DecryptionResult<T> {
 
 pub(crate) struct PrivateKeyLoadResult {
     pub(crate) private_key: VerifiedPrivateKey,
+    /// Derived while the key material was verified, so it is never derived again.
+    pub(crate) signing_key: SigningKey,
     pub(crate) key_identity: LocalKeyIdentity,
     pub(crate) key_expiry: LocalKeyPairExpiry,
 }
@@ -113,17 +112,17 @@ impl LocalKeyAccess {
 }
 
 impl LocalKeyIdentity {
-    pub(crate) fn new(member_handle: MemberHandle, kid: Kid, sig_x: [u8; 32]) -> Self {
+    pub(crate) fn new(member_handle: MemberHandle, kid: Kid, sig_public_key: SigPublicKey) -> Self {
         Self {
             member_handle,
             kid,
-            sig_x,
+            sig_public_key,
         }
     }
 
     /// Compare a stored public key against this identity, naming what differs.
     ///
-    /// The Ed25519 public key is compared in constant time; the member handle
+    /// The signing public key is compared in constant time, scheme included; the member handle
     /// and key id are labels the document carries in the clear.
     pub(crate) fn check_public_key(&self, public_key: &PublicKey) -> Result<PublicKeyMatch> {
         if public_key.protected.subject_handle != self.member_handle.as_str() {
@@ -132,9 +131,8 @@ impl LocalKeyIdentity {
         if public_key.protected.kid != self.kid.as_str() {
             return Ok(PublicKeyMatch::KidMismatch);
         }
-        let public_sig_x: [u8; 32] =
-            decode_base64url_nopad_array(&public_key.protected.keys.sig.x, "Ed25519 public key")?;
-        if !bool::from(public_sig_x.as_slice().ct_eq(self.sig_x.as_slice())) {
+        let public_sig_key = decode_sig_public_key(&public_key.protected.keys.sig)?;
+        if !public_sig_key.ct_matches(&self.sig_public_key) {
             return Ok(PublicKeyMatch::SignaturePublicKeyMismatch);
         }
         Ok(PublicKeyMatch::Matches)
@@ -145,12 +143,10 @@ impl LocalKeyIdentity {
     }
 
     pub(crate) fn from_public_key(public_key: &PublicKey) -> Result<Self> {
-        let sig_x =
-            decode_base64url_nopad_array(&public_key.protected.keys.sig.x, "Ed25519 public key")?;
         Ok(Self::new(
             MemberHandle::try_from(public_key.protected.subject_handle.clone())?,
             Kid::from_canonical(public_key.protected.kid.clone())?,
-            sig_x,
+            decode_sig_public_key(&public_key.protected.keys.sig)?,
         ))
     }
 }
@@ -183,7 +179,7 @@ impl CryptoContext {
         let local_key_identity = LocalKeyIdentity::new(
             member_handle.clone(),
             kid.clone(),
-            derive_signing_public_key_x(&signing_key),
+            signing_key.public_key().clone(),
         );
         Self {
             member_handle,
@@ -237,8 +233,8 @@ impl CryptoContext {
         &self.kid
     }
 
-    pub(crate) fn self_signature_public_key_x(&self) -> [u8; 32] {
-        self.local_key_identity.sig_x
+    pub(crate) fn signing_public_key(&self) -> &SigPublicKey {
+        &self.local_key_identity.sig_public_key
     }
 
     pub(crate) fn local_key_identity(&self) -> &LocalKeyIdentity {
@@ -258,11 +254,6 @@ impl CryptoContext {
             .as_ref()
             .map(|access| &access.keystore_access)
     }
-}
-
-fn derive_signing_public_key_x(signing_key: &SigningKey) -> [u8; 32] {
-    let verifying_key: ed25519_dalek::VerifyingKey = signing_key.into();
-    verifying_key.to_bytes()
 }
 
 #[cfg(test)]

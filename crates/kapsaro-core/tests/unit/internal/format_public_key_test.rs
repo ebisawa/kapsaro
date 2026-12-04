@@ -6,7 +6,7 @@ use crate::feature::envelope::binding;
 use crate::feature::key::protection::binding as private_key_binding;
 use crate::format::kem_key::encode_kem_public_key;
 use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInput};
-use crate::model::public_key::{IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey};
+use crate::model::public_key::{IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, JwkSigPublicKey};
 use crate::model::wire::{algorithm, context as wire_context, format, jwk};
 use crate::test_utils::ALICE_MEMBER_HANDLE;
 use uuid::Uuid;
@@ -104,7 +104,7 @@ fn test_hpke_info_kv_file() {
 fn test_public_key_attestation_body_uses_context_golden_bytes() {
     let keys = IdentityKeys {
         kem: JwkKemPublicKey::Okp(jwk_public_key(jwk::CURVE_X25519, X25519_PUBLIC_KEY)),
-        sig: jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY),
+        sig: JwkSigPublicKey::Okp(jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY)),
     };
     let input = AttestationBodyInput {
         subject_handle: ALICE_MEMBER_HANDLE,
@@ -135,7 +135,7 @@ fn test_public_key_attestation_body_carries_the_akp_kem_key() {
     let (_, public) = generate_keypair(KemKeyKind::XWing).unwrap();
     let keys = IdentityKeys {
         kem: encode_kem_public_key(&public),
-        sig: jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY),
+        sig: JwkSigPublicKey::Okp(jwk_public_key(jwk::CURVE_ED25519, ED25519_PUBLIC_KEY)),
     };
     let input = AttestationBodyInput {
         subject_handle: ALICE_MEMBER_HANDLE,

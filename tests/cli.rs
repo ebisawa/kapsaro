@@ -14,6 +14,7 @@ mod env_key_mode;
 mod global_run_failure;
 mod global_selection;
 mod help;
+mod identity_key_kinds;
 mod init;
 mod inspect;
 mod join;

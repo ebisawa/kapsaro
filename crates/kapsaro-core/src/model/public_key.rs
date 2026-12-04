@@ -20,7 +20,7 @@ pub struct PublicKey {
     /// The protected content of the public key (signed payload)
     pub protected: PublicKeyProtected,
 
-    /// Ed25519 self-signature over the protected content
+    /// Self-signature over the protected content; its scheme follows `keys.sig`
     pub signature: String,
 }
 
@@ -73,7 +73,7 @@ pub struct PublicKeyParts {
 #[serde(deny_unknown_fields)]
 pub struct IdentityKeys {
     pub kem: JwkKemPublicKey,
-    pub sig: JwkOkpPublicKey,
+    pub sig: JwkSigPublicKey,
 }
 
 /// KEM public key in either supported JWK form.
@@ -99,6 +99,29 @@ impl JwkKemPublicKey {
     }
 }
 
+/// Signing public key in either supported JWK form.
+///
+/// The two forms have disjoint field sets and each rejects unknown fields, so
+/// an object that mixes fields of both forms matches neither variant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum JwkSigPublicKey {
+    /// Ed25519 key (`kty = "OKP"`, `crv = "Ed25519"`).
+    Okp(JwkOkpPublicKey),
+    /// Composite key (`kty = "AKP"`, `alg = "MLDSA65-Ed25519-SHA512"`).
+    Akp(JwkAkpPublicKey),
+}
+
+impl JwkSigPublicKey {
+    /// Name of the signature scheme: the curve of an OKP key or the algorithm of an AKP key.
+    pub fn scheme_name(&self) -> &str {
+        match self {
+            Self::Okp(okp) => &okp.crv,
+            Self::Akp(akp) => &akp.alg,
+        }
+    }
+}
+
 /// JWK/OKP public key (RFC 7517 / RFC 8037).
 ///
 /// Kapsaro v3 uses:
@@ -112,7 +135,7 @@ pub struct JwkOkpPublicKey {
     pub x: String,
 }
 
-/// JWK/AKP public key for the X-Wing hybrid KEM.
+/// JWK/AKP public key for the X-Wing hybrid KEM and the composite signature.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct JwkAkpPublicKey {

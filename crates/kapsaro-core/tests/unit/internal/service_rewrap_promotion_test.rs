@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::crypto::sign::SigPublicKey;
 use crate::feature::trust::judgment::{SelfTrustSet, TrustIdentity};
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::io::verify_online::VerifiedGithubIdentity;
 use crate::io::workspace::members::PromotionDestinationState;
 use crate::model::public_key::{
-    Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyParts,
+    Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyParts,
 };
 use crate::model::trust_store::{KnownKey, KnownKeyApprovalVia};
 use crate::service::rewrap::types::{
@@ -37,11 +38,11 @@ fn public_key_for(member_handle: &str) -> PublicKey {
                 crv: "X25519".to_string(),
                 x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
             }),
-            sig: JwkOkpPublicKey {
+            sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: "Ed25519".to_string(),
                 x: encode_base64url_nopad(&[1u8; 32]),
-            },
+            }),
         },
         binding_claims: None,
         attestation: Attestation {
@@ -160,7 +161,7 @@ fn known_key(member_handle: &str) -> KnownKey {
 fn self_trust() -> SelfTrustSet {
     let identity =
         TrustIdentity::from_public_key(&binding_configured_result("alice").public_key).unwrap();
-    SelfTrustSet::new("alice", [*identity.sig_x()])
+    SelfTrustSet::new("alice", [identity.sig_public_key().clone()])
 }
 
 #[test]
@@ -508,7 +509,7 @@ fn test_build_promotion_review_plan_auto_accepts_self_candidate_without_known_ke
 #[test]
 fn test_build_promotion_review_plan_rejects_self_candidate_when_identity_mismatches() {
     let report = build_report(vec![binding_configured_result("alice")], vec![], vec![]);
-    let mismatched_self_trust = SelfTrustSet::new("alice", [[7u8; 32]]);
+    let mismatched_self_trust = SelfTrustSet::new("alice", [SigPublicKey::Ed25519([7u8; 32])]);
 
     let result = build_promotion_review_plan(&report, &[], &mismatched_self_trust, true);
 

@@ -54,8 +54,8 @@ The architecture is built around six core principles:
 
 - **Pre-commit encryption**: Encrypt secrets before storing them in the repository, making it safe to commit sensitive values to shared Git repositories.
 - **Recipient-specific public-key encryption**: Use public-key cryptography to share decryption keys individually with each authorized recipient rather than using a single shared password.
-- **Proven cryptographic standards**: Rely on modern, standards-based cryptographic schemes, including HPKE (RFC 9180) with X25519 or a hybrid ML-KEM-768 + X25519 KEM (specified in an IETF draft), Ed25519 signatures, XChaCha20-Poly1305, and HKDF-SHA256.
-- **Hybrid post-quantum key encryption**: Protect each file's content key with MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519 that new keys use by default, to reduce the risk that ciphertext stored in Git today is decrypted later by a quantum computer ("harvest now, decrypt later"). The hybrid stays at least as strong as X25519 against classical attacks even if ML-KEM proves weak. A file gets this protection only when every recipient has a hybrid key; existing X25519 keys keep working, and `--no-pqc` creates one.
+- **Proven cryptographic standards**: Rely on modern, standards-based cryptographic schemes, including HPKE (RFC 9180) with X25519 or a hybrid ML-KEM-768 + X25519 KEM (specified in an IETF draft), Ed25519 signatures or the ML-DSA-65 + Ed25519 composite signature (RFC 10073), XChaCha20-Poly1305, and HKDF-SHA256.
+- **Hybrid post-quantum keys**: Protect each file's content key with MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519 that new keys use by default, to reduce the risk that ciphertext stored in Git today is decrypted later by a quantum computer ("harvest now, decrypt later"). New keys also sign with a composite of ML-DSA-65 and Ed25519, which is valid only when both signatures verify. Each hybrid stays at least as strong as its classical part against classical attacks even if the post-quantum part proves weak. A file gets the encryption protection only when every recipient has an X-Wing encryption key, and signatures resist forgery by a quantum computer only when every signing key a reader accepts is a composite signing key. Existing X25519 and Ed25519 keys keep working, and `--no-pqc` creates a classic key.
 - **Offline-first design**: Require no dedicated server or SaaS platform; encryption, decryption, verification, and recipient updates are all designed to work completely offline.
 - **Strict verification**: Verify cryptographic signatures and recipient information before decrypting or updating any encrypted artifact.
 
@@ -155,7 +155,7 @@ If you want the security model and design details:
 
 ## Status
 
-This project is currently in beta. During the beta phase, external specifications (such as file formats) remain frozen unless a critical issue requires changes. Ongoing work toward the stable release focuses on bug fixes and UI refinements.
+This project is currently in beta. This release adds hybrid post-quantum key and signature formats and makes them the default for new keys. Earlier versions cannot read keys and files made with them; for the steps to move a workspace, see [Migrating to Hybrid Keys](guides/user_guide_en.md#migrating-to-hybrid-keys). Other than this change, external specifications (such as file formats) remain frozen during the beta phase unless a critical issue requires changes. Ongoing work toward the stable release focuses on bug fixes and UI refinements.
 
 ## License
 

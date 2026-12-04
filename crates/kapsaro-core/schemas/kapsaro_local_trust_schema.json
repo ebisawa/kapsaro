@@ -75,12 +75,13 @@
         "alg": { "$ref": "kapsaro_common_schema.json#/$defs/sig_alg" },
         "kid": { "$ref": "kapsaro_common_schema.json#/$defs/kid" },
         "sig": {
-          "$ref": "kapsaro_common_schema.json#/$defs/b64url_64",
-          "description": "Ed25519 raw signature 64 bytes encoded as base64url (no padding, 86 characters)"
+          "type": "string",
+          "description": "Raw signature encoded as base64url (no padding); its length is fixed by alg"
         }
       },
       "additionalProperties": false,
-      "required": ["alg", "kid", "sig"]
+      "required": ["alg", "kid", "sig"],
+      "allOf": [{ "$ref": "kapsaro_common_schema.json#/$defs/sig_by_alg" }]
     }
   },
   "required": ["protected", "signature"],

@@ -22,6 +22,11 @@ mod test_support_surface {
         pub mod kem {
             pub use kapsaro_core::test_support::primitives::kem::{generate_keypair, KemKeyKind};
         }
+        pub mod sign {
+            pub use kapsaro_core::test_support::primitives::sign::{
+                derive_signing_key, SigKeyKind, SigningKey, SigningKeySeed,
+            };
+        }
     }
 
     pub mod operations {
@@ -130,7 +135,7 @@ mod test_support_surface {
         };
         pub use kapsaro_core::test_support::domain::public_key::{
             build_unverified_recipient_key, Attestation, IdentityKeys, JwkKemPublicKey,
-            JwkOkpPublicKey, PublicKey, PublicKeyProtected, VerifiedRecipientKey,
+            JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected, VerifiedRecipientKey,
         };
         pub use kapsaro_core::test_support::domain::signature::KeyPossessionProof;
         pub use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
@@ -158,7 +163,6 @@ mod test_support_surface {
             pub use kapsaro_core::test_support::helpers::codec::base64_public::{
                 decode_base64url_nopad_array, encode_base64url_nopad,
             };
-            pub use kapsaro_core::test_support::helpers::codec::base64_secret::encode_base64url_nopad_secret_32;
         }
         pub mod fs {
             pub use kapsaro_core::test_support::helpers::fs::atomic::save_json;

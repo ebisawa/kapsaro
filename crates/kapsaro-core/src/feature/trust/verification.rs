@@ -3,24 +3,23 @@
 
 //! Trust Store document verification.
 
-use crate::crypto::sign::verify_detached_bytes;
+use crate::crypto::sign::{verify_detached_signature, SigPublicKey};
 use crate::error::TRUST_SIGNER_KEY_MISSING_RECOVERY;
 use crate::feature::trust::recipient_sets::validate_recipient_set_record;
 use crate::feature::trust::signer_keys::{build_signer_key_recovery_hint, SignerKeySnapshot};
 use crate::feature::verify::public_key::{
-    verify_public_key_for_verification_context, TRUST_STORE_KEYSTORE_PUBLIC_KEY_CONTEXT,
+    decode_verified_sig_public_key, verify_public_key_for_verification_context,
+    TRUST_STORE_KEYSTORE_PUBLIC_KEY_CONTEXT,
 };
 use crate::format::schema::validator::load_embedded_trust_validator;
-use crate::format::signature::{decode_ed25519_signature, validate_signature_algorithm};
+use crate::format::signature::{enforce_signature_alg_for_signer, SigAlg};
 use crate::format::trust_store::build_trust_store_signature_bytes;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::{PublicKey, VerifiedSigningPublicKey};
 use crate::model::trust_store::{TrustStoreDocument, TrustStoreSignature};
 use crate::model::trust_store_verified::{TrustStoreVerificationProof, VerifiedTrustStore};
-use crate::model::wire::algorithm::SIGNATURE_ED25519;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::{Error, Result};
-use ed25519_dalek::VerifyingKey;
 use std::collections::HashSet;
 use std::path::Path;
 use time::format_description::well_known::Rfc3339;
@@ -48,8 +47,12 @@ pub(crate) fn verify_trust_store(
     validate_schema(doc)?;
     validate_format(doc)?;
     let signer_public_key = resolve_signer_public_key(doc, signer_keys)?;
+    // Outside the wraps below so the rule reaches the caller, and before any
+    // signature is verified.
+    enforce_signature_alg_for_signer(&doc.signature.alg, &signer_public_key)?;
     let verified_signer_public_key = verify_signer_public_key(&signer_public_key)?;
-    verify_trust_store_signature(doc, verified_signer_public_key.verifying_key())?;
+    let sig_public_key = decode_verified_sig_public_key(&verified_signer_public_key)?;
+    verify_trust_store_signature(doc, &sig_public_key)?;
     validate_kid_match(doc, &signer_public_key)?;
     validate_owner_match(doc, &signer_public_key)?;
     validate_signer_independent_content(doc)?;
@@ -159,12 +162,9 @@ fn verify_signer_public_key(signer_public_key: &PublicKey) -> Result<VerifiedSig
     .map(|verified| verified.verified_public_key)
 }
 
-fn verify_trust_store_signature(
-    doc: &TrustStoreDocument,
-    verifying_key: &VerifyingKey,
-) -> Result<()> {
+fn verify_trust_store_signature(doc: &TrustStoreDocument, public_key: &SigPublicKey) -> Result<()> {
     let canonical = build_trust_store_signature_bytes(&doc.protected)?;
-    verify_trust_store_bytes(&canonical, verifying_key, &doc.signature).map_err(|e| {
+    verify_trust_store_bytes(&canonical, public_key, &doc.signature).map_err(|e| {
         Error::build_crypto_error_with_source("Trust store signature verification failed", e)
     })
 }
@@ -172,12 +172,12 @@ fn verify_trust_store_signature(
 /// Verify trust-store bytes against the wire signature DTO.
 pub fn verify_trust_store_bytes(
     canonical_bytes: &[u8],
-    verifying_key: &VerifyingKey,
+    public_key: &SigPublicKey,
     signature: &TrustStoreSignature,
 ) -> Result<()> {
-    validate_signature_algorithm(&signature.alg, SIGNATURE_ED25519)?;
-    let signature_bytes = decode_ed25519_signature(&signature.sig)?;
-    verify_detached_bytes(canonical_bytes, verifying_key, &signature_bytes)
+    let alg = SigAlg::parse(&signature.alg)?.enforce_key_kind(public_key.kind(), &signature.kid)?;
+    let signature_bytes = alg.decode_sig(&signature.sig)?;
+    verify_detached_signature(canonical_bytes, public_key, &signature_bytes)
 }
 
 fn validate_kid_match(doc: &TrustStoreDocument, signer_public_key: &PublicKey) -> Result<()> {
@@ -263,3 +263,7 @@ fn validate_utc_timestamp(ts: &str, field: &str) -> Result<()> {
     })?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/feature_trust_verification_test.rs"]
+mod feature_trust_verification_test;

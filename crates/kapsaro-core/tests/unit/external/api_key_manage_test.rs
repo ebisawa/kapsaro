@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use crate::test_utils::keygen_helpers::install_key_with_mismatched_signing_key;
 use crate::test_utils::{
     build_test_private_key, keygen_test, local_state_temp_dir, setup_test_keystore_from_fixtures,
     ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
@@ -21,6 +22,7 @@ use kapsaro_core::api::secret::SecretString;
 use kapsaro_core::api::ssh::{SshSigningContextResolution, SshSigningInputs, SshSigningMethod};
 use kapsaro_core::api::trust::TrustCommandSession;
 use kapsaro_core::test_support::helpers::kid::format_kid_display;
+use kapsaro_core::test_support::primitives::sign::SigKeyKind;
 use kapsaro_core::test_support::storage::keystore::active::load_active_kid;
 use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
 
@@ -236,6 +238,34 @@ fn test_export_private_key_command_refuses_a_kem_key_that_does_not_match_the_pub
     .unwrap();
 
     assert_eq!(error.rule(), Some("E_PRIVATE_KEY_MISMATCH"), "{error}");
+}
+
+/// A private key file whose signing key differs from the one the public document
+/// beside it publishes is refused before anything is exported, for either kind.
+#[test]
+fn test_export_private_key_command_refuses_a_signing_key_that_does_not_match_the_public_key() {
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+        let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+        let kid =
+            install_key_with_mismatched_signing_key(temp_dir.path(), ALICE_MEMBER_HANDLE, kind);
+
+        let error = export_private_key_command(
+            temp_dir.path(),
+            ALICE_MEMBER_HANDLE.to_string(),
+            Some(kid),
+            &SecretString::new("correct horse battery staple".to_string()),
+            false,
+            build_test_ssh_context(temp_dir.path()),
+        )
+        .err()
+        .unwrap();
+
+        assert_eq!(
+            error.rule(),
+            Some("E_PRIVATE_KEY_MISMATCH"),
+            "{kind:?}: {error}"
+        );
+    }
 }
 
 #[test]

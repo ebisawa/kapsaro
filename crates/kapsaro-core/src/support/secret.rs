@@ -13,11 +13,6 @@ use zeroize::{Zeroize, Zeroizing};
 pub struct SecretArray<const N: usize>(Zeroizing<[u8; N]>);
 
 impl<const N: usize> SecretArray<N> {
-    /// Wrap fixed-size secret bytes.
-    pub fn new(bytes: [u8; N]) -> Self {
-        Self(Zeroizing::new(bytes))
-    }
-
     /// Take ownership of a zeroizing fixed-size secret buffer without cloning.
     pub fn from_zeroizing(bytes: Zeroizing<[u8; N]>) -> Self {
         Self(bytes)
@@ -42,10 +37,6 @@ impl<const N: usize> SecretArray<N> {
     #[cfg_attr(not(feature = "cli-test-support"), allow(dead_code))]
     pub fn is_empty(&self) -> bool {
         N == 0
-    }
-
-    pub(crate) fn as_array(&self) -> &[u8; N] {
-        &self.0
     }
 
     pub(crate) fn into_zeroizing(self) -> Zeroizing<[u8; N]> {

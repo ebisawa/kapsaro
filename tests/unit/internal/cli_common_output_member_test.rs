@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::cli::common::output::member::view::{
-    build_member_approval_results_view, build_member_list_view,
+    build_member_approval_results_view, build_member_list_view, build_member_show_view,
 };
 use kapsaro_core::api::member::approval::MemberApprovalResult;
-use kapsaro_core::api::member::types::{MemberListEntry, MemberListResult};
+use kapsaro_core::api::member::types::{
+    MemberDocumentStatus, MemberDocumentView, MemberListEntry, MemberListResult, MemberShowResult,
+    MembershipStatus,
+};
 
 #[test]
 fn test_build_member_list_view_preserves_kid() {
@@ -99,4 +102,42 @@ fn test_build_member_approval_results_view_skips_already_known_results() {
         .results
         .iter()
         .all(|result| result.member_handle != "alice@example.com"));
+}
+
+fn member_show_result(kem_algorithm: &str, sig_algorithm: &str) -> MemberShowResult {
+    MemberShowResult {
+        member: MemberDocumentView {
+            member_handle: "alice@example.com".to_string(),
+            kid: "KAD1AAAA1111BBBB2222CCCC3333DDDD".to_string(),
+            expires_at: "2027-01-14T00:00:00Z".to_string(),
+            created_at: None,
+            kem_algorithm: kem_algorithm.to_string(),
+            sig_algorithm: sig_algorithm.to_string(),
+            ssh_attestation_fingerprint: "SHA256:test".to_string(),
+            github_claim: None,
+            verification_status: MemberDocumentStatus::Valid,
+            verification_warnings: Vec::new(),
+            document: serde_json::json!({}),
+        },
+        status: MembershipStatus::Active,
+    }
+}
+
+#[test]
+fn test_build_member_show_view_joins_the_kem_and_signing_algorithms() {
+    let cases = [
+        ("MLKEM768-X25519", "MLDSA65-Ed25519-SHA512"),
+        ("MLKEM768-X25519", "Ed25519"),
+        ("X25519", "MLDSA65-Ed25519-SHA512"),
+        ("X25519", "Ed25519"),
+    ];
+
+    for (kem, sig) in cases {
+        let result = member_show_result(kem, sig);
+
+        assert_eq!(
+            build_member_show_view(&result).algorithm,
+            format!("{kem} + {sig}")
+        );
+    }
 }

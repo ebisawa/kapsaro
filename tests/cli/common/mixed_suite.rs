@@ -1,13 +1,14 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-// Fixtures for workspaces that mix X-Wing and X25519 members in CLI integration tests.
-// Adds a member, approves the rewrap and the member key through the interactive prompts.
+// Shared CLI test fixture for workspaces of any key kind, including mixed X-Wing and X25519 members.
+// Builds workspaces (`Fixture::with_init_args`), adds and approves members, runs doctor and finds a doctor check.
 
 use super::execution::{cmd, kapsaro_std_cmd, run_command_with_pty, run_command_with_pty_script};
 use super::review::set_value_with_member_set_review;
-use super::workspace::setup_workspace;
+use super::workspace::setup_workspace_with_init_args;
 use kapsaro_test_support::constants::{BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use tempfile::TempDir;
@@ -24,15 +25,20 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    /// Builds a workspace whose kv file was written by the X-Wing owner member.
-    pub fn with_hybrid_kv_file() -> Self {
-        let (workspace, home, ssh, ssh_priv) = setup_workspace();
-        let fixture = Self {
+    /// Builds a workspace initialized with `init_args` for the owner member.
+    pub fn with_init_args(init_args: &[&str]) -> Self {
+        let (workspace, home, ssh, ssh_priv) = setup_workspace_with_init_args(init_args);
+        Self {
             workspace,
             home,
             _ssh: ssh,
             ssh_priv,
-        };
+        }
+    }
+
+    /// Builds a workspace whose kv file was written by the X-Wing owner member.
+    pub fn with_hybrid_kv_file() -> Self {
+        let fixture = Self::with_init_args(&[]);
         fixture.set_value("SERVICE_TOKEN", SERVICE_TOKEN_VALUE);
         fixture
     }
@@ -62,6 +68,14 @@ impl Fixture {
         command
     }
 
+    /// Runs `kapsaro doctor --json` for the owner member and returns the parsed report.
+    pub fn doctor_report(&self) -> Value {
+        let mut command = kapsaro_std_cmd();
+        command.args(["doctor", "--json"]);
+        let output = self.with_context(&mut command).output().unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
     /// Adds the workspace, owner member handle and home/identity environment to a command.
     pub fn with_context<'a>(&self, command: &'a mut StdCommand) -> &'a mut StdCommand {
         apply_owner_context(
@@ -71,6 +85,23 @@ impl Fixture {
             &self.ssh_priv,
         )
     }
+}
+
+/// Finds the doctor check with `id`, narrowed to subjects containing `subject_suffix` when given.
+pub fn find_doctor_check<'a>(
+    report: &'a Value,
+    id: &str,
+    subject_suffix: Option<&str>,
+) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| {
+            check["id"] == id
+                && subject_suffix.is_none_or(|suffix| check["subject"].to_string().contains(suffix))
+        })
+        .unwrap_or_else(|| panic!("doctor reported no {id} check: {report}"))
 }
 
 /// A workspace whose kv file was written by an X-Wing member, then joined by an

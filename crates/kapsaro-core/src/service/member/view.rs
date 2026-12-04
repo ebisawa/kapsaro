@@ -35,7 +35,7 @@ pub fn build_member_document_view(
         expires_at: public_key.protected.expires_at.clone(),
         created_at: public_key.protected.created_at.clone(),
         kem_algorithm: public_key.protected.keys.kem.suite_name().to_string(),
-        sig_curve: public_key.protected.keys.sig.crv.clone(),
+        sig_algorithm: public_key.protected.keys.sig.scheme_name().to_string(),
         ssh_attestation_fingerprint,
         github_claim: build_member_github_claim(&public_key),
         verification_status: build_member_document_status(&verification_warnings),

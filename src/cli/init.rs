@@ -41,7 +41,7 @@ pub(crate) fn run(args: InitArgs) -> Result<(), Error> {
         false,
         args.github_user,
         args.member.member_handle,
-        args.no_pqc.kem_kind(),
+        args.no_pqc.key_kind(),
         RegistrationMode::Init,
     )
 }

@@ -36,7 +36,7 @@ fn test_secret_string_into_os_string() {
 
 #[test]
 fn test_secret_array_debug_is_redacted() {
-    let secret = SecretArray::new([7u8; 32]);
+    let secret = SecretArray::from_zeroizing(Zeroizing::new([7u8; 32]));
 
     let debug = format!("{secret:?}");
 

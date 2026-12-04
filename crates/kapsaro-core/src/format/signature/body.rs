@@ -3,7 +3,7 @@
 
 //! Artifact body byte construction.
 //!
-//! Provides the typed body bytes shared by MAC and Ed25519 signature inputs.
+//! Provides the typed body bytes shared by MAC and signature inputs.
 
 use crate::format::file::build_file_signature_bytes;
 use crate::format::kv::enc::canonical::build_canonical_bytes;

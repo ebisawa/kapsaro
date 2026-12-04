@@ -42,8 +42,11 @@ fn test_build_verifying_key_from_signature_with_signer_pub() {
     assert_eq!(loaded.member_handle, ALICE_MEMBER_HANDLE);
     assert_eq!(loaded.source, VerifyingKeySource::SignerPubEmbedded);
     // Verify the key is not zero (sanity check)
-    let key_bytes: [u8; 32] = loaded.verifying_key.to_bytes();
-    assert_ne!(key_bytes, [0u8; 32]);
+    assert!(loaded
+        .sig_public_key
+        .as_slice()
+        .iter()
+        .any(|byte| *byte != 0));
     // Verify public_key is populated
     assert_eq!(
         loaded.public_key.protected.subject_handle,

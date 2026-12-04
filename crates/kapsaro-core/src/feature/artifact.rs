@@ -10,6 +10,7 @@ use crate::feature::trust::recipient_sets::{
 use crate::feature::verify::file::{verify_file_content, verify_file_content_for_operation};
 use crate::feature::verify::kv::signature::{verify_kv_content, verify_kv_content_for_operation};
 use crate::format::content::EncContent;
+use crate::format::signature::SigAlg;
 use crate::model::verification::SignatureVerificationProof;
 use crate::Result;
 
@@ -43,6 +44,14 @@ pub(crate) fn verify_artifact_signature_for_operation(
                 verify_kv_content_for_operation(kv_content, allow_expired_key)?.into_inner();
             Ok(proof)
         }
+    }
+}
+
+/// The signature algorithm an artifact declares in `signature.alg`.
+pub(crate) fn artifact_signature_alg(content: &EncContent) -> Result<SigAlg> {
+    match content {
+        EncContent::FileEnc(file) => SigAlg::parse(&file.parse()?.signature.alg),
+        EncContent::KvEnc(kv) => SigAlg::parse(&kv.parse()?.signature().alg),
     }
 }
 

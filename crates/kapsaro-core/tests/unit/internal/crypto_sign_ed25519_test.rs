@@ -3,17 +3,19 @@
 
 //! Tests for Ed25519 signature primitives
 
-use crate::crypto::sign::{sign_detached_bytes, verify_detached_bytes};
+use crate::crypto::sign::ed25519::{sign_ed25519_bytes, verify_ed25519_bytes};
+use crate::crypto::sign::{ED25519_PUBLIC_KEY_SIZE, ED25519_SIGNATURE_SIZE};
 use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
 use crate::model::trust_store::TrustStoreSignature;
 use crate::model::wire::algorithm::SIGNATURE_ED25519;
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
 #[test]
 fn test_sign_trust_store_bytes_returns_valid_structure() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -28,8 +30,8 @@ fn test_sign_trust_store_bytes_returns_valid_structure() {
 #[test]
 fn test_verify_trust_store_bytes_accepts_valid_signature() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -41,8 +43,8 @@ fn test_verify_trust_store_bytes_accepts_valid_signature() {
 #[test]
 fn test_verify_trust_store_bytes_rejects_wrong_algorithm() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let canonical_bytes = b"test canonical bytes";
 
@@ -63,8 +65,8 @@ fn test_verify_trust_store_bytes_rejects_wrong_algorithm() {
 #[test]
 fn test_verify_trust_store_bytes_rejects_tampered_bytes() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let original = b"test canonical bytes";
     let tampered = b"tampered canonical bytes";
@@ -82,7 +84,7 @@ fn test_verify_trust_store_bytes_rejects_tampered_bytes() {
 #[test]
 fn test_sign_trust_store_bytes_deterministic() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
+    let sk = build_ed25519_signing_key(seed);
 
     let canonical_bytes = b"deterministic test bytes";
 
@@ -98,8 +100,8 @@ fn test_sign_trust_store_bytes_deterministic() {
 #[test]
 fn test_verify_trust_store_bytes_invalid_base64_error_message_sanitized() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let bad_sig = TrustStoreSignature {
         alg: SIGNATURE_ED25519.to_string(),
@@ -112,15 +114,15 @@ fn test_verify_trust_store_bytes_invalid_base64_error_message_sanitized() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().to_string(),
-        "Cryptographic error: Invalid signature Base64"
+        "Parse error: signature contains invalid characters (only A-Za-z0-9_- allowed in base64url)"
     );
 }
 
 #[test]
 fn test_kv_lf_normalization_matters() {
     let seed = [42u8; 32];
-    let sk = SigningKey::from_bytes(&seed);
-    let vk = sk.verifying_key();
+    let sk = build_ed25519_signing_key(seed);
+    let vk = sk.public_key().clone();
 
     let lf_version = b":KAPSARO_KV 1\nKEY {...}\n";
     let crlf_version = b":KAPSARO_KV 1\r\nKEY {...}\r\n";
@@ -134,24 +136,24 @@ fn test_kv_lf_normalization_matters() {
 }
 
 #[test]
-fn test_sign_detached_bytes_returns_raw_ed25519_signature_bytes() {
+fn test_sign_ed25519_bytes_returns_raw_ed25519_signature_bytes() {
     let seed = [42u8; 32];
     let sk = SigningKey::from_bytes(&seed);
 
-    let signature = sign_detached_bytes(b"raw signature input", &sk).unwrap();
+    let signature = sign_ed25519_bytes(b"raw signature input", &sk).unwrap();
 
-    assert_eq!(signature.len(), 64);
+    assert_eq!(signature.len(), ED25519_SIGNATURE_SIZE);
 }
 
 #[test]
-fn test_verify_detached_bytes_accepts_raw_ed25519_signature_bytes() {
+fn test_verify_ed25519_bytes_accepts_raw_ed25519_signature_bytes() {
     let seed = [42u8; 32];
     let sk = SigningKey::from_bytes(&seed);
     let vk = sk.verifying_key();
     let message = b"raw signature input";
-    let signature = sign_detached_bytes(message, &sk).unwrap();
+    let signature = sign_ed25519_bytes(message, &sk).unwrap();
 
-    verify_detached_bytes(message, &vk, &signature).unwrap();
+    verify_ed25519_bytes(message, &vk, &signature).unwrap();
 }
 
 /// RFC 8032 section 7.1 test vectors: (secret seed, public key, message, signature).
@@ -188,26 +190,26 @@ const RFC8032_VECTORS: &[(&str, &str, &str, &str)] = &[
 /// Ties the signature bytes to the published vectors, so a change in framing or
 /// encoding is caught rather than left to a round trip that agrees with itself.
 #[test]
-fn test_sign_detached_bytes_matches_the_rfc8032_vectors() {
+fn test_sign_ed25519_bytes_matches_the_rfc8032_vectors() {
     for (seed, public, message, signature) in RFC8032_VECTORS {
         let sk = SigningKey::from_bytes(&hex_array(seed));
         let message = hex::decode(message).unwrap();
 
         assert_eq!(hex::encode(sk.verifying_key().to_bytes()), *public);
         assert_eq!(
-            hex::encode(sign_detached_bytes(&message, &sk).unwrap()),
+            hex::encode(sign_ed25519_bytes(&message, &sk).unwrap()),
             *signature,
         );
     }
 }
 
 #[test]
-fn test_verify_detached_bytes_accepts_the_rfc8032_vectors() {
+fn test_verify_ed25519_bytes_accepts_the_rfc8032_vectors() {
     for (_seed, public, message, signature) in RFC8032_VECTORS {
         let vk = VerifyingKey::from_bytes(&hex_array(public)).unwrap();
         let message = hex::decode(message).unwrap();
 
-        verify_detached_bytes(&message, &vk, &hex::decode(signature).unwrap()).unwrap();
+        verify_ed25519_bytes(&message, &vk, &hex::decode(signature).unwrap()).unwrap();
     }
 }
 
@@ -216,8 +218,8 @@ fn hex_array(value: &str) -> [u8; 32] {
 }
 
 /// Compressed encoding of the Ed25519 identity point, which has order 1.
-const SMALL_ORDER_POINT: [u8; 32] = {
-    let mut bytes = [0u8; 32];
+const SMALL_ORDER_POINT: [u8; ED25519_PUBLIC_KEY_SIZE] = {
+    let mut bytes = [0u8; ED25519_PUBLIC_KEY_SIZE];
     bytes[0] = 1;
     bytes
 };
@@ -226,24 +228,24 @@ const SMALL_ORDER_POINT: [u8; 32] = {
 /// the verification equation collapses to `[S]B = R` and stops depending on the
 /// message at all. Strict verification rejects the key instead.
 #[test]
-fn test_verify_detached_bytes_rejects_small_order_verifying_key() {
+fn test_verify_ed25519_bytes_rejects_small_order_verifying_key() {
     let vk = VerifyingKey::from_bytes(&SMALL_ORDER_POINT).unwrap();
-    let mut signature = [0u8; 64];
-    signature[..32].copy_from_slice(&SMALL_ORDER_POINT);
+    let mut signature = [0u8; ED25519_SIGNATURE_SIZE];
+    signature[..ED25519_PUBLIC_KEY_SIZE].copy_from_slice(&SMALL_ORDER_POINT);
 
     for message in [b"first artifact".as_slice(), b"second artifact".as_slice()] {
-        assert!(verify_detached_bytes(message, &vk, &signature).is_err());
+        assert!(verify_ed25519_bytes(message, &vk, &signature).is_err());
     }
 }
 
 /// A small-order `R` point lets a signature carry over between messages even
 /// when the verifying key itself is well formed.
 #[test]
-fn test_verify_detached_bytes_rejects_small_order_signature_point() {
+fn test_verify_ed25519_bytes_rejects_small_order_signature_point() {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let vk = sk.verifying_key();
-    let mut signature = [0u8; 64];
-    signature[..32].copy_from_slice(&SMALL_ORDER_POINT);
+    let mut signature = [0u8; ED25519_SIGNATURE_SIZE];
+    signature[..ED25519_PUBLIC_KEY_SIZE].copy_from_slice(&SMALL_ORDER_POINT);
 
-    assert!(verify_detached_bytes(b"raw signature input", &vk, &signature).is_err());
+    assert!(verify_ed25519_bytes(b"raw signature input", &vk, &signature).is_err());
 }

@@ -3,7 +3,9 @@
 
 //! Cryptographic primitives for kapsaro v3
 //!
-//! Implements HPKE (RFC9180), XChaCha20-Poly1305, Ed25519, HKDF-SHA256, and HMAC-SHA256
+//! Implements HPKE (RFC9180) with DHKEM(X25519) or the X-Wing hybrid KEM,
+//! XChaCha20-Poly1305, signatures (Ed25519, or the ML-DSA-65 + Ed25519 composite),
+//! HKDF-SHA256, and HMAC-SHA256
 
 pub(crate) mod error;
 

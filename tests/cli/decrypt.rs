@@ -8,10 +8,9 @@
 use crate::cli::common::{
     cmd, encrypt_file_with_member_set_review, kapsaro_std_cmd,
     run_command_with_optional_prompt_pty, run_command_with_pty, setup_unapproved_file_read_fixture,
-    setup_workspace, TEST_MEMBER_HANDLE,
+    setup_workspace, zeroed_signature_for_alg, TEST_MEMBER_HANDLE,
 };
 use crate::test_utils::{build_expiring_soon_timestamp, update_active_private_key_expires_at};
-use kapsaro_core::test_support::helpers::codec::base64_public::encode_base64url_nopad;
 use kapsaro_core::test_support::helpers::kid::format_kid_display;
 use kapsaro_core::test_support::storage::keystore::member::find_active_key_document;
 use predicates::prelude::*;
@@ -406,7 +405,8 @@ fn test_decrypt_rejects_tampered_file_enc_signature() {
 
     let content = fs::read_to_string(&encrypted_file).unwrap();
     let mut document: serde_json::Value = serde_json::from_str(&content).unwrap();
-    document["signature"]["sig"] = serde_json::Value::String(encode_base64url_nopad(&[0u8; 64]));
+    let alg = document["signature"]["alg"].as_str().unwrap().to_string();
+    document["signature"]["sig"] = serde_json::Value::String(zeroed_signature_for_alg(&alg));
     fs::write(
         &encrypted_file,
         serde_json::to_string_pretty(&document).unwrap(),

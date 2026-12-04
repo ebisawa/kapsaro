@@ -3,7 +3,10 @@
 
 //! Integration tests for `key new` command
 
-use crate::cli::common::{cmd, generate_temp_ssh_keypair, setup_secret_home, TEST_MEMBER_HANDLE};
+use crate::cli::common::{
+    cmd, generate_temp_ssh_keypair, setup_secret_home, CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY,
+    TEST_MEMBER_HANDLE,
+};
 #[cfg(unix)]
 use crate::cli::common::{kapsaro_std_cmd, run_command_with_pty_script};
 use crate::cli::key::find_kid_in_member_dir;
@@ -489,14 +492,14 @@ fn load_generated_kem_key(home: &Path) -> Value {
 }
 
 #[test]
-fn test_key_new_generates_xwing_kem_key_by_default() {
+fn test_key_new_generates_hybrid_keys_by_default() {
     let temp_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
 
     build_auto_key_new_command(temp_dir.path(), temp_dir.path(), &ssh_priv)
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+        .stderr(predicate::str::contains(HYBRID_KEY_SUMMARY));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -504,7 +507,7 @@ fn test_key_new_generates_xwing_kem_key_by_default() {
 }
 
 #[test]
-fn test_key_new_no_pqc_generates_x25519_kem_key() {
+fn test_key_new_no_pqc_generates_classical_keys() {
     let temp_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
 
@@ -512,7 +515,7 @@ fn test_key_new_no_pqc_generates_x25519_kem_key() {
         .arg("--no-pqc")
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: X25519"));
+        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "OKP");

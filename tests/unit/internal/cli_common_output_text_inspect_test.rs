@@ -1,12 +1,12 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_utils::StdoutColorGuard;
+use crate::test_utils::{build_signature_metadata, StdoutColorGuard};
 use serial_test::serial;
 
 use super::{
-    colorize_inspect_line, format_inspect_banner_lines, format_inspect_output, InspectOutput,
-    InspectSection,
+    build_signature_lines, colorize_inspect_line, format_inspect_banner_lines,
+    format_inspect_output, InspectOutput, InspectSection,
 };
 
 #[test]
@@ -89,4 +89,25 @@ fn test_format_inspect_output_keeps_long_title_and_section_title_inline() {
     assert!(rendered.contains("Signature Verification"));
     assert!(rendered.contains("release engineering"));
     assert!(rendered.contains("long section title"));
+}
+
+#[test]
+fn test_signature_lines_show_post_quantum_line_right_after_the_algorithm() {
+    for (hybrid_signed, algorithm_line, post_quantum_line) in [
+        (
+            true,
+            "  Algorithm:   mldsa65-ed25519-sha512",
+            "  Post-quantum: yes",
+        ),
+        (
+            false,
+            "  Algorithm:   eddsa-ed25519",
+            "  Post-quantum: no (Ed25519 signature)",
+        ),
+    ] {
+        let lines = build_signature_lines(&build_signature_metadata(hybrid_signed));
+
+        assert_eq!(lines[0], algorithm_line);
+        assert_eq!(lines[1], post_quantum_line);
+    }
 }

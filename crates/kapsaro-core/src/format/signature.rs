@@ -10,12 +10,12 @@ mod body;
 mod codec;
 mod input;
 
-pub(crate) use algorithm::validate_signature_algorithm;
+pub(crate) use algorithm::{enforce_signature_alg_for_signer, SigAlg};
 pub(crate) use body::{
     build_file_artifact_body_bytes, build_kv_artifact_body_bytes,
     build_kv_artifact_body_bytes_from_unsigned, ArtifactBodyBytes,
 };
-pub(crate) use codec::{decode_ed25519_signature, encode_ed25519_signature};
+pub(crate) use codec::encode_signature;
 pub(crate) use input::{build_artifact_signature_input, build_key_possession_mac_message};
 
 #[cfg(test)]

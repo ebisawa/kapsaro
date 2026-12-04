@@ -4,7 +4,8 @@
 //! The identity a trust judgment is made about.
 //! Pairs a member handle with the key statement that handle names.
 
-use crate::format::codec::base64_public::decode_base64url_nopad_array;
+use crate::crypto::sign::SigPublicKey;
+use crate::format::sig_key::decode_sig_public_key;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::PublicKey;
 use crate::Result;
@@ -13,7 +14,7 @@ use crate::Result;
 pub struct TrustIdentity {
     member_handle: MemberHandle,
     kid: Kid,
-    sig_x: [u8; 32],
+    sig_public_key: SigPublicKey,
 }
 
 impl TrustIdentity {
@@ -23,15 +24,16 @@ impl TrustIdentity {
     /// its inputs come off the wire; the panicking form keeps the tests that
     /// spell a literal handle and kid readable.
     #[cfg(test)]
-    pub fn new<M, K>(member_handle: M, kid: K, sig_x: [u8; 32]) -> Self
+    pub fn new<M, K>(member_handle: M, kid: K, sig_public_key: SigPublicKey) -> Self
     where
         M: IntoMemberHandle,
         K: IntoKid,
     {
-        Self::try_new(member_handle, kid, sig_x).expect("trust identity inputs must be valid")
+        Self::try_new(member_handle, kid, sig_public_key)
+            .expect("trust identity inputs must be valid")
     }
 
-    pub fn try_new<M, K>(member_handle: M, kid: K, sig_x: [u8; 32]) -> Result<Self>
+    pub fn try_new<M, K>(member_handle: M, kid: K, sig_public_key: SigPublicKey) -> Result<Self>
     where
         M: IntoMemberHandle,
         K: IntoKid,
@@ -39,7 +41,7 @@ impl TrustIdentity {
         Ok(Self {
             member_handle: member_handle.into_member_handle()?,
             kid: kid.into_kid()?,
-            sig_x,
+            sig_public_key,
         })
     }
 
@@ -53,10 +55,7 @@ impl TrustIdentity {
         Self::try_new(
             public_key.protected.subject_handle.clone(),
             Kid::from_canonical(public_key.protected.kid.clone())?,
-            decode_base64url_nopad_array(
-                &public_key.protected.keys.sig.x,
-                "signer Ed25519 public key",
-            )?,
+            decode_sig_public_key(&public_key.protected.keys.sig)?,
         )
     }
 
@@ -76,8 +75,8 @@ impl TrustIdentity {
         &self.kid
     }
 
-    pub fn sig_x(&self) -> &[u8; 32] {
-        &self.sig_x
+    pub fn sig_public_key(&self) -> &SigPublicKey {
+        &self.sig_public_key
     }
 }
 

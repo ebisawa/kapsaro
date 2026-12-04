@@ -5,10 +5,11 @@
 //! Keeps the command's wire-facing JSON shape in the CLI presentation layer.
 
 use kapsaro_core::api::inspect::{
-    ArtifactSignatureMetadata, BindingClaimsMetadata, FileEncInspectMetadata, FilePayloadMetadata,
-    IdentityKeysMetadata, InspectMetadata, KemPublicKeyMetadata, KvEncInspectMetadata,
-    KvEntryMetadata, OnlineVerificationMetadata, SignatureVerificationMetadata,
-    SignerPublicKeyMetadata, SignerPublicKeyProtectedMetadata, WrapDataMetadata,
+    AkpPublicKeyMetadata, ArtifactSignatureMetadata, BindingClaimsMetadata, FileEncInspectMetadata,
+    FilePayloadMetadata, IdentityKeysMetadata, InspectMetadata, JwkPublicKeyMetadata,
+    KemPublicKeyMetadata, KvEncInspectMetadata, KvEntryMetadata, OnlineVerificationMetadata,
+    SigPublicKeyMetadata, SignatureVerificationMetadata, SignerPublicKeyMetadata,
+    SignerPublicKeyProtectedMetadata, WrapDataMetadata,
 };
 use serde_json::{json, Value};
 
@@ -102,6 +103,7 @@ fn build_wrap_data_view(wrap: &WrapDataMetadata) -> Value {
 fn build_signature_view(signature: &ArtifactSignatureMetadata) -> Value {
     json!({
         "alg": signature.alg,
+        "hybrid_signed": signature.hybrid_signed,
         "kid": signature.kid,
         "mac": signature.mac,
         "signer_pub": build_signer_public_key_view(&signature.signer_public_key),
@@ -147,27 +149,38 @@ fn build_signer_protected_view(protected: &SignerPublicKeyProtectedMetadata) -> 
 fn build_identity_keys_view(keys: &IdentityKeysMetadata) -> Value {
     json!({
         "kem": build_kem_key_view(&keys.kem),
-        "sig": {
-            "kty": keys.sig.kty,
-            "crv": keys.sig.crv,
-            "x": keys.sig.x,
-        },
+        "sig": build_sig_key_view(&keys.sig),
     })
 }
 
 fn build_kem_key_view(kem: &KemPublicKeyMetadata) -> Value {
     match kem {
-        KemPublicKeyMetadata::Okp(okp) => json!({
-            "kty": okp.kty,
-            "crv": okp.crv,
-            "x": okp.x,
-        }),
-        KemPublicKeyMetadata::Akp(akp) => json!({
-            "kty": akp.kty,
-            "alg": akp.alg,
-            "pub": akp.public_key,
-        }),
+        KemPublicKeyMetadata::Okp(okp) => build_okp_key_view(okp),
+        KemPublicKeyMetadata::Akp(akp) => build_akp_key_view(akp),
     }
+}
+
+fn build_sig_key_view(sig: &SigPublicKeyMetadata) -> Value {
+    match sig {
+        SigPublicKeyMetadata::Okp(okp) => build_okp_key_view(okp),
+        SigPublicKeyMetadata::Akp(akp) => build_akp_key_view(akp),
+    }
+}
+
+fn build_okp_key_view(okp: &JwkPublicKeyMetadata) -> Value {
+    json!({
+        "kty": okp.kty,
+        "crv": okp.crv,
+        "x": okp.x,
+    })
+}
+
+fn build_akp_key_view(akp: &AkpPublicKeyMetadata) -> Value {
+    json!({
+        "kty": akp.kty,
+        "alg": akp.alg,
+        "pub": akp.public_key,
+    })
 }
 
 fn build_binding_claims_view(claims: &BindingClaimsMetadata) -> Value {

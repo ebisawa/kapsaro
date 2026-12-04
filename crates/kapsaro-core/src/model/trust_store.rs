@@ -24,7 +24,7 @@ pub struct TrustStoreDocument {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TrustStoreSignature {
-    /// Signature algorithm: "eddsa-ed25519"
+    /// Signature algorithm: "eddsa-ed25519" or "mldsa65-ed25519-sha512"
     pub alg: String,
 
     /// Signer key statement ID in canonical Crockford Base32 form

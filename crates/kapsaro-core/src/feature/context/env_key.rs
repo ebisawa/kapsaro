@@ -4,6 +4,7 @@
 //! Password-protected key loading for caller-supplied CI credentials.
 //! Decodes and validates explicit secret values without reading process state.
 
+use crate::crypto::sign::SigningKey;
 use crate::feature::context::crypto::build_verified_private_key_from_password;
 use crate::feature::context::expiry::VerifiedExpiresAt;
 use crate::feature::key::protection::password_encryption::decrypt_private_key_with_password;
@@ -24,6 +25,8 @@ const PRIVATE_KEY_SOURCE: &str = "provided private key";
 #[derive(Debug)]
 pub struct EnvKeyParseResult {
     pub verified_key: VerifiedPrivateKey,
+    /// Derived while the key material was verified.
+    pub signing_key: SigningKey,
     pub member_handle: MemberHandle,
     pub expires_at: VerifiedExpiresAt,
 }
@@ -66,7 +69,8 @@ fn build_env_key_parse_result(
     let member_handle = private_key.protected.subject_handle.clone();
     let kid = private_key.protected.kid.clone();
     let plaintext = decrypt_private_key_with_password(private_key, password)?;
-    let verified_key = build_verified_private_key_from_password(plaintext, &member_handle, &kid)?;
+    let (verified_key, signing_key) =
+        build_verified_private_key_from_password(plaintext, &member_handle, &kid)?;
     debug!(
         "[ENV_KEY] load private key: complete member_handle={}, kid={}",
         member_handle,
@@ -75,6 +79,7 @@ fn build_env_key_parse_result(
 
     Ok(EnvKeyParseResult {
         verified_key,
+        signing_key,
         member_handle: MemberHandle::try_from(member_handle)?,
         expires_at: VerifiedExpiresAt::from_verified_private_key_metadata(
             private_key.protected.expires_at.clone(),

@@ -9,8 +9,8 @@ use crate::io::verify_online::github::{
 };
 use crate::io::verify_online::{VerificationStatus, VerifiedGithubIdentity};
 use crate::model::public_key::{
-    Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey, PublicKey,
-    PublicKeyProtected,
+    Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey,
+    PublicKey, PublicKeyProtected,
 };
 use kapsaro_core::{Error, ErrorKind, Result};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -149,11 +149,11 @@ fn sample_public_key() -> PublicKey {
                     crv: "X25519".to_string(),
                     x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
                     x: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".to_string(),
-                },
+                }),
             },
             attestation: Attestation {
                 method: "ssh".to_string(),

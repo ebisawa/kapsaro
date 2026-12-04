@@ -65,6 +65,7 @@ pub fn update_active_private_key_expires_at(home: &Path, member_handle: &str, ex
     };
     use kapsaro_core::test_support::operations::key::ssh_binding::SshBindingContext;
     use kapsaro_core::test_support::primitives::kem::KemKeyKind;
+    use kapsaro_core::test_support::primitives::sign::SigKeyKind;
     use kapsaro_core::test_support::storage::ssh::backend::ssh_keygen::SshKeygenBackend;
     use kapsaro_core::test_support::storage::ssh::backend::SignatureBackend;
     use kapsaro_core::test_support::storage::ssh::external::keygen::DefaultSshKeygen;
@@ -96,6 +97,7 @@ pub fn update_active_private_key_expires_at(home: &Path, member_handle: &str, ex
         expires_at: expires_at.to_string(),
         github_account: None,
         kem_kind: KemKeyKind::XWing,
+        sig_kind: SigKeyKind::Ed25519,
         ssh_binding,
     })
     .map(|result| {

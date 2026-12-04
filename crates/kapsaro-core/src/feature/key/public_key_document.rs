@@ -3,21 +3,21 @@
 
 //! Public key document builders used during key generation.
 
-use crate::crypto::sign::sign_detached_bytes;
+use crate::crypto::sign::{sign_detached_bytes, SigningKey};
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::jcs;
 use crate::format::kid::derive_public_key_kid;
 use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInput};
-use crate::format::signature::encode_ed25519_signature;
+use crate::format::signature::encode_signature;
 use crate::io::ssh::protocol::constants as ssh;
 use crate::io::ssh::SshError;
 use crate::model::public_key::{
     Attestation, BindingClaims, GithubAccount, IdentityKeys, PublicKey, PublicKeyParts,
+    PublicKeyProtected,
 };
 use crate::support::kid::format_kid_display;
 use crate::Result;
-use ed25519_dalek::SigningKey;
 use serde::Serialize;
 use tracing::debug;
 
@@ -68,7 +68,7 @@ pub fn build_public_key(params: &PublicKeyDocumentParams<'_>) -> Result<PublicKe
     )?;
     let protected = PublicKey::new(PublicKeyParts {
         subject_handle: params.member_handle.to_string(),
-        kid: derived_kid.clone(),
+        kid: derived_kid,
         keys: params.keys.clone(),
         binding_claims: params.binding_claims.clone(),
         attestation: params.attestation.clone(),
@@ -78,20 +78,33 @@ pub fn build_public_key(params: &PublicKeyDocumentParams<'_>) -> Result<PublicKe
     })
     .protected;
 
-    let protected_jcs = jcs::normalize(&protected)?;
-    if tracing::enabled!(tracing::Level::DEBUG) {
-        let kid_display = format_kid_display(&derived_kid).unwrap_or_else(|_| derived_kid.clone());
-        debug!(
-            "[CRYPTO] Ed25519: sign_detached_bytes (kid: {})",
-            kid_display
-        );
-    }
-    let signature = encode_ed25519_signature(&sign_detached_bytes(&protected_jcs, params.sig_sk)?);
+    let signature = sign_protected_self_signature(&protected, params.sig_sk)?;
 
     Ok(PublicKey {
         protected,
         signature,
     })
+}
+
+/// Sign the canonical protected part with the key the document publishes.
+fn sign_protected_self_signature(
+    protected: &PublicKeyProtected,
+    sig_sk: &SigningKey,
+) -> Result<String> {
+    let protected_jcs = jcs::normalize(protected)?;
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        let kid_display =
+            format_kid_display(&protected.kid).unwrap_or_else(|_| protected.kid.clone());
+        debug!(
+            "[CRYPTO] {}: sign_detached_bytes (kid: {})",
+            sig_sk.kind().wire_name(),
+            kid_display
+        );
+    }
+    Ok(encode_signature(&sign_detached_bytes(
+        &protected_jcs,
+        sig_sk,
+    )?))
 }
 
 /// Build attestation for identity keys.

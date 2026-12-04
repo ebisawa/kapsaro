@@ -5,7 +5,6 @@
 
 use super::public_key::{IdentityKeys, PublicKey};
 use super::verification::{ExpiryProof, SelfSignatureProof};
-use ed25519_dalek::VerifyingKey;
 
 /// Proof of SSH attestation verification.
 ///
@@ -88,19 +87,15 @@ impl VerifiedPublicKeyAttested {
 #[derive(Debug, Clone)]
 pub struct VerifiedSigningPublicKey {
     attested: VerifiedPublicKeyAttested,
-    verifying_key: VerifyingKey,
 }
 
 impl VerifiedSigningPublicKey {
-    /// Construct from an attested key and its verified Ed25519 key material.
+    /// Construct from an attested key.
     ///
-    /// Kept out of the crate's external surface: the key material is the one
-    /// the self-signature check verified with.
-    pub(crate) fn new(attested: VerifiedPublicKeyAttested, verifying_key: VerifyingKey) -> Self {
-        Self {
-            attested,
-            verifying_key,
-        }
+    /// Kept out of the crate's external surface: the key is the one the
+    /// self-signature check verified.
+    pub(crate) fn new(attested: VerifiedPublicKeyAttested) -> Self {
+        Self { attested }
     }
 
     /// Get a reference to the verified document.
@@ -111,11 +106,6 @@ impl VerifiedSigningPublicKey {
     /// Get a reference to the attested key wrapper.
     pub fn attested(&self) -> &VerifiedPublicKeyAttested {
         &self.attested
-    }
-
-    /// Get the verified Ed25519 key material for signature verification.
-    pub fn verifying_key(&self) -> &VerifyingKey {
-        &self.verifying_key
     }
 }
 

@@ -73,7 +73,25 @@
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$",
       "minLength": 86,
       "maxLength": 86,
-      "description": "Base64url (no padding) encoding of Ed25519 raw signature 64 bytes (86 characters)"
+      "description": "Base64url (no padding) encoding of 64 bytes (86 characters)"
+    },
+    "b64url_1984": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{2645}[AQgw]$",
+      "minLength": 2646,
+      "maxLength": 2646,
+      "description": "Base64url (no padding) encoding of 1984 bytes (2646 characters)"
+    },
+    "b64url_3373": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{4497}[AQgw]$",
+      "minLength": 4498,
+      "maxLength": 4498,
+      "description": "Base64url (no padding) encoding of 3373 bytes (4498 characters)"
+    },
+    "ssh_attestation_sig": {
+      "$ref": "#/$defs/b64url_64",
+      "description": "Base64url (no padding) encoding of an SSH key signature of 64 bytes (86 characters)"
     },
     "payload_aead": {
       "type": "string",
@@ -81,7 +99,7 @@
     },
     "sig_alg": {
       "type": "string",
-      "enum": ["eddsa-ed25519"]
+      "enum": ["eddsa-ed25519", "mldsa65-ed25519-sha512"]
     },
     "jwk_okp_public_x25519": {
       "type": "object",
@@ -112,6 +130,29 @@
         "x": { "$ref": "#/$defs/b64url_32" }
       },
       "required": ["kty", "crv", "x"]
+    },
+    "jwk_akp_public_mldsa65_ed25519": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kty": { "const": "AKP" },
+        "alg": { "const": "MLDSA65-Ed25519-SHA512" },
+        "pub": { "$ref": "#/$defs/b64url_1984" }
+      },
+      "required": ["kty", "alg", "pub"]
+    },
+    "sig_by_alg": {
+      "description": "The length of the raw signature in sig is fixed by alg",
+      "if": {
+        "properties": { "alg": { "const": "mldsa65-ed25519-sha512" } },
+        "required": ["alg"]
+      },
+      "then": {
+        "properties": { "sig": { "$ref": "#/$defs/b64url_3373" } }
+      },
+      "else": {
+        "properties": { "sig": { "$ref": "#/$defs/b64url_64" } }
+      }
     },
     "wrap_item": {
       "type": "object",
@@ -205,7 +246,12 @@
             { "$ref": "#/$defs/jwk_akp_public_mlkem768_x25519" }
           ]
         },
-        "sig": { "$ref": "#/$defs/jwk_okp_public_ed25519" }
+        "sig": {
+          "oneOf": [
+            { "$ref": "#/$defs/jwk_okp_public_ed25519" },
+            { "$ref": "#/$defs/jwk_akp_public_mldsa65_ed25519" }
+          ]
+        }
       },
       "required": ["kem", "sig"]
     },
@@ -225,7 +271,7 @@
           "description": "SSH public key in OpenSSH format; a single line with no CR or LF"
         },
         "sig": {
-          "$ref": "#/$defs/b64url_64",
+          "$ref": "#/$defs/ssh_attestation_sig",
           "description": "Attestation signature 64 bytes encoded as base64url (no padding, 86 characters)"
         }
       },

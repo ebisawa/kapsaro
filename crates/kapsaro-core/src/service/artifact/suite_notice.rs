@@ -68,7 +68,7 @@ impl SuiteNotice {
         self.rotation_advised.then(|| {
             let shown = format_finding_path(path);
             let lead = format!(
-                "Note: All recipients of {shown} now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, "
+                "Note: All recipients of {shown} now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, "
             );
             format_rotation_advice(&lead, path)
         })

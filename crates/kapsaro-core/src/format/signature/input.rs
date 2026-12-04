@@ -3,7 +3,7 @@
 
 //! Domain-framed artifact signature inputs.
 //!
-//! Frames the key-possession MAC message and the Ed25519 signature input.
+//! Frames the key-possession MAC message and the artifact signature input.
 //! Every field is length-prefixed after a domain string so concatenations stay unambiguous.
 
 use serde::Serialize;

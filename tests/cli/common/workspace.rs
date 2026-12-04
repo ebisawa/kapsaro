@@ -64,6 +64,11 @@ pub fn append_common_command_args(command: &mut StdCommand, common_opts: &Common
 ///
 /// Returns (workspace_dir, home_dir, ssh_temp_dir, ssh_priv_path).
 pub fn setup_workspace() -> (TempDir, TempDir, TempDir, PathBuf) {
+    setup_workspace_with_init_args(&[])
+}
+
+/// Like `setup_workspace`, passing `init_args` to `kapsaro init`.
+pub fn setup_workspace_with_init_args(init_args: &[&str]) -> (TempDir, TempDir, TempDir, PathBuf) {
     let workspace_dir = TempDir::new().unwrap();
     let home_dir = setup_secret_home();
     let (ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
@@ -73,6 +78,7 @@ pub fn setup_workspace() -> (TempDir, TempDir, TempDir, PathBuf) {
 
     let output = cmd()
         .arg("init")
+        .args(init_args)
         .arg("--workspace")
         .arg(workspace_dir.path())
         .arg("--member-handle")

@@ -4,6 +4,7 @@
 //! Unit tests for feature/encrypt/kv entry operations (set/unset) via KvDocumentBuilder
 
 use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::{sign_detached_bytes, SigKeyKind, SigningKey};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::key::material::generate_keypairs;
@@ -11,17 +12,18 @@ use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::kv::sign::sign_unsigned_kv_document;
 use crate::format::kv::document::parse_kv_document;
 use crate::format::kv::document::KvDocumentBuilder;
+use crate::format::signature::encode_signature;
 use crate::format::token::TokenCodec;
 use crate::model::kv_enc::document::KvEncDocument;
 use crate::model::kv_enc::header::KvHeader;
 use crate::model::public_key::VerifiedRecipientKey;
-use ed25519_dalek::SigningKey;
+use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 fn generate_signing_ctx_for_test() -> (SigningKey, String) {
     (
-        SigningKey::from_bytes(&[7u8; 32]),
+        build_ed25519_signing_key([7u8; 32]),
         "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
     )
 }
@@ -32,12 +34,12 @@ fn build_dummy_signer_pub(
 ) -> crate::model::public_key::PublicKey {
     use crate::format::codec::base64_public::encode_base64url_nopad;
     use crate::model::public_key::{
-        Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
+        Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
     };
 
-    let vk = signing_key.verifying_key();
+    let vk = signing_key.public_key();
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
 
     PublicKey {
@@ -51,11 +53,11 @@ fn build_dummy_signer_pub(
                     crv: "X25519".to_string(),
                     x: b64url(kem_pk.as_slice()),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
-                    x: b64url(vk.as_bytes()),
-                },
+                    x: b64url(vk.as_slice()),
+                }),
             },
             binding_claims: None,
             attestation: Attestation {
@@ -76,15 +78,14 @@ fn build_verified_recipient_key_for_test(
 ) -> VerifiedRecipientKey {
     use crate::format::codec::base64_public::encode_base64url_nopad;
     use crate::model::public_key::{
-        Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
+        Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
     };
     use crate::test_support::domain::public_key::build_unverified_recipient_key;
-    use ed25519_dalek::Signer;
 
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs = generate_keypairs(KemKeyKind::X25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
-    let vk = signing_key.verifying_key();
+    let vk = signing_key.public_key();
 
     let test_pk = PublicKey {
         protected: PublicKeyProtected {
@@ -97,11 +98,11 @@ fn build_verified_recipient_key_for_test(
                     crv: "X25519".to_string(),
                     x: b64url(kem_pk.as_slice()),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
-                    x: b64url(vk.as_bytes()),
-                },
+                    x: b64url(vk.as_slice()),
+                }),
             },
             binding_claims: None,
             attestation: Attestation {
@@ -112,7 +113,7 @@ fn build_verified_recipient_key_for_test(
             expires_at: "2099-01-01T00:00:00Z".to_string(),
             created_at: Some("2026-01-01T00:00:00Z".to_string()),
         },
-        signature: b64url(signing_key.sign(b"test").to_bytes().as_ref()),
+        signature: encode_signature(&sign_detached_bytes(b"test", signing_key).unwrap()),
     };
 
     build_unverified_recipient_key(test_pk)

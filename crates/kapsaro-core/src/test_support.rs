@@ -16,6 +16,9 @@ pub mod primitives {
     pub mod kem {
         pub use crate::crypto::kem::{generate_keypair, KemKeyKind};
     }
+    pub mod sign {
+        pub use crate::crypto::sign::{derive_signing_key, SigKeyKind, SigningKey, SigningKeySeed};
+    }
 }
 pub mod operations {
     pub mod context {
@@ -429,8 +432,8 @@ pub mod domain {
     }
     pub mod public_key {
         pub use crate::model::public_key::{
-            Attestation, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, PublicKey,
-            PublicKeyProtected, VerifiedRecipientKey,
+            Attestation, IdentityKeys, JwkKemPublicKey, JwkOkpPublicKey, JwkSigPublicKey,
+            PublicKey, PublicKeyProtected, VerifiedRecipientKey,
         };
 
         use crate::model::public_key::{
@@ -530,9 +533,6 @@ pub mod helpers {
             pub use crate::format::codec::base64_public::{
                 decode_base64url_nopad_array, encode_base64url_nopad,
             };
-        }
-        pub mod base64_secret {
-            pub use crate::format::codec::base64_secret::encode_base64url_nopad_secret_32;
         }
     }
     pub mod fs {

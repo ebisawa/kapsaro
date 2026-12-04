@@ -15,7 +15,9 @@ use crate::io::ssh::protocol::wire::encode_ssh_string;
 use crate::io::ssh::verify::{
     build_attestation_signed_data, verify_attestation, verify_sshsig_raw_signature,
 };
-use crate::model::public_key::{BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey};
+use crate::model::public_key::{
+    BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey,
+};
 use ed25519_dalek::{Signer, SigningKey};
 
 const ATTESTATION_SUBJECT_HANDLE: &str = "alice@example.com";
@@ -29,11 +31,11 @@ fn test_identity_keys() -> IdentityKeys {
             crv: "X25519".to_string(),
             x: encode_base64url_nopad(&[1u8; 32]),
         }),
-        sig: JwkOkpPublicKey {
+        sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
             kty: "OKP".to_string(),
             crv: "Ed25519".to_string(),
             x: encode_base64url_nopad(&[2u8; 32]),
-        },
+        }),
     }
 }
 
@@ -116,7 +118,11 @@ fn test_verify_attestation_rejects_tampered_identity_keys() {
     let ssh_pubkey = ssh_public_key_text(&signing_key);
     let sig = sign_attestation(&input, &signing_key);
     let mut tampered = identity_keys.clone();
-    tampered.sig.x = encode_base64url_nopad(&[3u8; 32]);
+    tampered.sig = JwkSigPublicKey::Okp(JwkOkpPublicKey {
+        kty: "OKP".to_string(),
+        crv: "Ed25519".to_string(),
+        x: encode_base64url_nopad(&[3u8; 32]),
+    });
     let tampered_input = test_attestation_input(&tampered);
 
     let error = verify_attestation(

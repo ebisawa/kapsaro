@@ -3,7 +3,7 @@
 
 use crate::model::public_key::{
     Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkAkpPublicKey, JwkKemPublicKey,
-    JwkOkpPublicKey, PublicKey, PublicKeyParts, PublicKeyProtected,
+    JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyParts, PublicKeyProtected,
 };
 use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE};
 use serde_json::json;
@@ -66,11 +66,11 @@ fn test_public_key_serialization() {
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: "dGVzdGtleQ".to_string(),
                 }),
-                sig: JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: "dGVzdGtleQ".to_string(),
-                },
+                }),
             },
             binding_claims: None,
             attestation: Attestation {
@@ -113,11 +113,11 @@ fn test_public_key_new_preserves_binding_claims() {
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: "a2VtcHVi".to_string(),
             }),
-            sig: JwkOkpPublicKey {
+            sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "c2lncHVi".to_string(),
-            },
+            }),
         },
         binding_claims: Some(BindingClaims {
             github_account: Some(github_account.clone()),
@@ -233,4 +233,54 @@ fn test_public_key_round_trips_with_akp_kem_key() {
 
     assert!(matches!(key.protected.keys.kem, JwkKemPublicKey::Akp(_)));
     assert_eq!(serde_json::to_value(&key).unwrap(), value);
+}
+
+fn okp_sig_json() -> serde_json::Value {
+    json!({"kty": "OKP", "crv": "Ed25519", "x": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU"})
+}
+
+fn akp_sig_json() -> serde_json::Value {
+    json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "cHVibGlj"})
+}
+
+#[test]
+fn test_sig_public_key_okp_with_exact_wire_shape_roundtrip() {
+    let key: JwkSigPublicKey = serde_json::from_value(okp_sig_json()).unwrap();
+
+    assert!(matches!(key, JwkSigPublicKey::Okp(_)));
+    assert_eq!(key.scheme_name(), "Ed25519");
+    assert_eq!(serde_json::to_value(&key).unwrap(), okp_sig_json());
+}
+
+#[test]
+fn test_sig_public_key_akp_with_exact_wire_shape_roundtrip() {
+    let key: JwkSigPublicKey = serde_json::from_value(akp_sig_json()).unwrap();
+
+    assert_eq!(
+        key,
+        JwkSigPublicKey::Akp(JwkAkpPublicKey {
+            kty: "AKP".to_string(),
+            alg: "MLDSA65-Ed25519-SHA512".to_string(),
+            pub_: "cHVibGlj".to_string(),
+        })
+    );
+    assert_eq!(key.scheme_name(), "MLDSA65-Ed25519-SHA512");
+    assert_eq!(serde_json::to_value(&key).unwrap(), akp_sig_json());
+}
+
+#[test]
+fn test_sig_public_key_rejects_mixed_unknown_and_missing_fields() {
+    for value in [
+        json!({"kty": "OKP", "crv": "Ed25519", "x": "AAAA", "pub": "AAAA"}),
+        json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "AAAA", "x": "AAAA"}),
+        json!({"kty": "OKP", "crv": "Ed25519", "x": "AAAA", "extra": 1}),
+        json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512", "pub": "AAAA", "extra": 1}),
+        json!({"kty": "OKP", "crv": "Ed25519"}),
+        json!({"kty": "AKP", "alg": "MLDSA65-Ed25519-SHA512"}),
+    ] {
+        assert!(
+            serde_json::from_value::<JwkSigPublicKey>(value.clone()).is_err(),
+            "accepted: {value}"
+        );
+    }
 }

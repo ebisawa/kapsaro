@@ -83,7 +83,7 @@ fn test_rotation_note_names_the_absolute_path_in_a_quoted_target() {
     let note = notice(None, true).rotation_note(Path::new(PATH)).unwrap();
     assert_eq!(
         note,
-        "Note: All recipients of /nonexistent/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/nonexistent/app.kvenc'"
+        "Note: All recipients of /nonexistent/app.kvenc now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/nonexistent/app.kvenc'"
     );
     assert_eq!(notice(None, false).rotation_note(Path::new(PATH)), None);
 }

@@ -5,7 +5,8 @@
 //! Normal signature status is covered alongside the inspect metadata fields.
 
 use crate::cli::common::{
-    cmd, encrypt_file_with_member_set_review, setup_workspace, TEST_MEMBER_HANDLE,
+    cmd, encrypt_file_with_member_set_review, setup_workspace, zeroed_signature_for_alg,
+    TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use std::fs;
@@ -33,17 +34,10 @@ fn test_verify_file_enc_tampered_fails() {
     let content = fs::read_to_string(&encrypted_file).unwrap();
     let mut doc: serde_json::Value = serde_json::from_str(&content).unwrap();
 
-    // Tamper with the signature field (use a valid base64url-encoded 64-byte value
-    // so it passes schema validation but fails signature verification)
-    if let Some(sig_obj) = doc.get_mut("signature") {
-        if let Some(sig_field) = sig_obj.get_mut("sig") {
-            // 86-char base64url string representing 64 zero bytes
-            *sig_field = serde_json::Value::String(
-                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-                    .to_string(),
-            );
-        }
-    }
+    // Replace the signature with zero bytes of the length its algorithm
+    // produces, so it passes schema validation but fails signature verification.
+    let alg = doc["signature"]["alg"].as_str().unwrap().to_string();
+    doc["signature"]["sig"] = serde_json::Value::String(zeroed_signature_for_alg(&alg));
 
     let tampered_content = serde_json::to_string_pretty(&doc).unwrap();
     fs::write(&encrypted_file, tampered_content).unwrap();

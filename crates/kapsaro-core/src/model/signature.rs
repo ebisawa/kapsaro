@@ -192,11 +192,11 @@ impl<'de> Deserialize<'de> for KeyPossessionProof {
 ///
 /// # Format
 ///
-/// - `alg`: Signature algorithm, always "eddsa-ed25519"
+/// - `alg`: Signature algorithm, "eddsa-ed25519" or "mldsa65-ed25519-sha512"
 /// - `kid`: signer key statement ID in canonical Crockford Base32 form
 /// - `signer_pub`: Required PublicKey document for self-contained verification
 /// - `mac`: Key-possession proof over the artifact body bytes
-/// - `sig`: Ed25519 signature in base64url encoding (no padding)
+/// - `sig`: Signature in base64url encoding (no padding); its length follows `alg`
 ///
 /// # Example JSON
 ///
@@ -212,7 +212,7 @@ impl<'de> Deserialize<'de> for KeyPossessionProof {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactSignature {
-    /// Signature algorithm: "eddsa-ed25519"
+    /// Signature algorithm: "eddsa-ed25519" or "mldsa65-ed25519-sha512"
     pub alg: String,
 
     /// Signer key statement ID in canonical Crockford Base32 form

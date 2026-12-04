@@ -13,12 +13,13 @@ use super::{
 };
 
 pub fn encode_base64url_nopad_secret_bytes(data: &SecretBytes) -> SecretString {
-    SecretString::try_from(encode_secret(data.as_bytes(), URL_SAFE_ALPHABET))
-        .expect("base64 output must be valid UTF-8")
+    encode_base64url_nopad_secret_slice(data.as_bytes())
 }
 
-pub fn encode_base64url_nopad_secret_32(data: &SecretArray<32>) -> SecretString {
-    encode_secret_array(data)
+/// Encode borrowed secret bytes without making a second copy of them.
+pub fn encode_base64url_nopad_secret_slice(data: &[u8]) -> SecretString {
+    SecretString::try_from(encode_secret(data, URL_SAFE_ALPHABET))
+        .expect("base64 output must be valid UTF-8")
 }
 
 pub fn decode_base64url_nopad_secret_bytes(data: &str, field_name: &str) -> Result<SecretBytes> {
@@ -47,9 +48,8 @@ pub fn decode_base64url_nopad_secret_32(data: &str, field_name: &str) -> Result<
     decode_secret_array(data, field_name)
 }
 
-fn encode_secret_array<const N: usize>(data: &SecretArray<N>) -> SecretString {
-    SecretString::try_from(encode_secret(data.as_array(), URL_SAFE_ALPHABET))
-        .expect("base64 output must be valid UTF-8")
+pub fn decode_base64url_nopad_secret_64(data: &str, field_name: &str) -> Result<SecretArray<64>> {
+    decode_secret_array(data, field_name)
 }
 
 fn decode_secret_array<const N: usize>(data: &str, field_name: &str) -> Result<SecretArray<N>> {

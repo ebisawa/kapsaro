@@ -1143,58 +1143,16 @@ fn test_rewrap_suite_assessment_warns_when_a_hybrid_artifact_moves_to_x25519_onl
         .wrap_items()
         .to_vec();
 
-    let assessment = super::assess_rewrap_suites(
-        EncArtifactKind::File,
-        &wrap_items,
-        &x25519,
-        RewrapOptions::new(),
-    )
-    .unwrap();
+    for (scene, kind) in [
+        ("file-enc", EncArtifactKind::File),
+        ("kv-enc", EncArtifactKind::Kv),
+    ] {
+        let assessment =
+            super::assess_rewrap_suites(kind, &wrap_items, &x25519, RewrapOptions::new()).unwrap();
 
-    assert_eq!(assessment.mixed, None);
-    assert!(assessment.history_exposure);
-}
-
-fn kv_wrap_items_for(
-    recipients: &RecipientKeys,
-    key_ctx: &KeyContext,
-) -> Vec<crate::model::common::WrapItem> {
-    use crate::service::artifact::verified::VerifiedEncArtifact;
-
-    KvEncArtifact::encrypt_entries(
-        vec![KvInputEntry::new(
-            "SECRET",
-            SecretString::new("value".to_string()),
-        )],
-        recipients,
-        key_ctx,
-    )
-    .unwrap()
-    .0
-    .verify(OperationOptions::default())
-    .unwrap()
-    .wrap_items()
-    .to_vec()
-}
-
-#[test]
-fn test_rewrap_suite_assessment_keeps_history_exposure_for_a_kv_key_replacement() {
-    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
-    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
-    let store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
-    let x25519 = replace_keys_with_x_wing(temp.path(), &store, &[]);
-    let hybrid = replace_keys_with_x_wing(temp.path(), &store, &[ALICE, BOB]);
-    let wrap_items = kv_wrap_items_for(&hybrid, &key_ctx);
-
-    let assessment = super::assess_rewrap_suites(
-        EncArtifactKind::Kv,
-        &wrap_items,
-        &x25519,
-        RewrapOptions::new(),
-    )
-    .unwrap();
-
-    assert!(assessment.history_exposure);
+        assert_eq!(assessment.mixed, None, "{scene}");
+        assert!(assessment.history_exposure, "{scene}");
+    }
 }
 
 #[test]

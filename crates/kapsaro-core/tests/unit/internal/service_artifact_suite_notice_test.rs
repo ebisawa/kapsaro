@@ -55,7 +55,7 @@ fn test_history_exposure_adds_the_second_sentence() {
     assert_eq!(warnings.len(), 2);
     assert_eq!(
         warnings[1],
-        "X25519 wraps were added to /nonexistent/app.kvenc under its current content key, so earlier versions of it become decryptable through the new X25519 wraps."
+        "Adding X25519 wraps to /nonexistent/app.kvenc keeps its current content key, so earlier versions of it become decryptable through the new X25519 wraps."
     );
 }
 
@@ -64,7 +64,7 @@ fn test_history_exposure_without_a_mixed_warning_produces_only_the_history_line(
     let warnings = exposed_notice(None).warnings(Path::new(PATH));
     assert_eq!(
         warnings,
-        vec!["X25519 wraps were added to /nonexistent/app.kvenc under its current content key, so earlier versions of it become decryptable through the new X25519 wraps."]
+        vec!["Adding X25519 wraps to /nonexistent/app.kvenc keeps its current content key, so earlier versions of it become decryptable through the new X25519 wraps."]
     );
 }
 

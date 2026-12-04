@@ -803,7 +803,7 @@ fn encrypt_kv_for_alice_with_flags(
 }
 
 /// A document in which bob was removed once and both members are active again.
-fn setup_removed_then_readdable() -> (TempDir, String, String, CryptoContext, String) {
+fn setup_removed_then_readdable() -> (TempDir, CryptoContext, String) {
     let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
     let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
     let both = encrypt_kv_for_alice_and_bob(&temp_dir, &alice_kid, &bob_kid, &key_ctx);
@@ -811,7 +811,7 @@ fn setup_removed_then_readdable() -> (TempDir, String, String, CryptoContext, St
     let request = single_rewrap_request(&key_ctx, Some(temp_dir.path()), false, false);
     let removed = rewrap_kv_content(&KvEncContent::new_unchecked(both), &request).unwrap();
     setup_workspace_members(&temp_dir, BOB_MEMBER_HANDLE, &bob_kid);
-    (temp_dir, alice_kid, bob_kid, key_ctx, removed)
+    (temp_dir, key_ctx, removed)
 }
 
 #[test]
@@ -865,7 +865,7 @@ fn test_rewrap_kv_add_recipient_rewrites_wraps_under_the_current_kids() {
 
 #[test]
 fn test_rewrap_kv_keeps_removed_recipients() {
-    let (temp_dir, _alice_kid, _bob_kid, key_ctx, removed) = setup_removed_then_readdable();
+    let (temp_dir, key_ctx, removed) = setup_removed_then_readdable();
 
     let scenes = [
         ("add recipient", false, true),

@@ -103,7 +103,7 @@ pub struct MixedSuiteWarning {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuiteNotice {
     pub mixed: Option<MixedSuiteWarning>,
-    /// X25519 wraps were added to a fully hybrid artifact under the same master key.
+    /// X25519 wraps are added to a fully hybrid artifact under the same master key.
     pub history_exposure: bool,
     /// The artifact became fully hybrid but earlier versions still hold the master key under X25519.
     pub rotation_advised: bool,

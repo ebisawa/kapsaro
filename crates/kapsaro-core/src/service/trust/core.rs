@@ -1389,13 +1389,16 @@ impl TrustPolicyEvaluator {
         if let Some(kid) = stale_kids.first() {
             return Err(build_inactive_recipient_error(kid));
         }
-        match missing_active_kids
+        let missing_member = missing_active_kids
             .first()
-            .and_then(|kid| self.members.members_by_kid.get(kid))
-        {
-            Some(member) => Err(build_active_member_not_recipient_error(member)),
-            None => Ok(()),
-        }
+            .and_then(|kid| self.members.members_by_kid.get(kid));
+        Err(match missing_member {
+            Some(member) => build_active_member_not_recipient_error(member),
+            None => Error::build_verification_error(
+                "E_ACTIVE_MEMBER_NOT_RECIPIENT".to_string(),
+                "Artifact recipients differ from the current active members".to_string(),
+            ),
+        })
     }
 
     fn enforce_output_recipient_current(&self, recipient: &PublicKey) -> Result<()> {

@@ -166,28 +166,32 @@ fn test_rewrite_regenerates_the_key_before_adding_and_skips_stale_rewrites() {
 fn test_plan_replaced_key_handles_exist_only_while_the_master_key_is_kept() {
     let alice = vec!["alice".to_string()];
     let both = vec!["alice".to_string(), "bob".to_string()];
-    let handles = |current: &[String], target: &[String], rotate| {
-        build_rewrap_operation_plan(current, target, &alice, KEEPS, &options(rotate, false))
-            .replaced_key_handles()
-            .to_vec()
-    };
+    // (scene, current members, target members, rotate, addition, expected handles)
+    let scenes = [
+        ("kid-only change", &both, &both, false, KEEPS, alice.clone()),
+        ("explicit rotation", &both, &both, true, KEEPS, vec![]),
+        ("recipient removed", &both, &alice, false, KEEPS, vec![]),
+        (
+            "addition keeps the key",
+            &alice,
+            &both,
+            false,
+            KEEPS,
+            alice.clone(),
+        ),
+        (
+            "addition regenerates the key",
+            &alice,
+            &both,
+            false,
+            REGENERATES,
+            vec![],
+        ),
+    ];
+    for (scene, current, target, rotate, addition, expected) in scenes {
+        let plan =
+            build_rewrap_operation_plan(current, target, &alice, addition, &options(rotate, false));
 
-    assert_eq!(handles(&both, &both, false), alice, "kid-only change");
-    assert!(handles(&both, &both, true).is_empty(), "explicit rotation");
-    assert!(
-        handles(&both, &alice, false).is_empty(),
-        "recipient removed"
-    );
-}
-
-#[test]
-fn test_plan_replaced_key_handles_vanish_when_an_addition_regenerates_the_key() {
-    let alice = vec!["alice".to_string()];
-    let both = vec!["alice".to_string(), "bob".to_string()];
-    let plan = |addition| {
-        build_rewrap_operation_plan(&alice, &both, &alice, addition, &options(false, false))
-    };
-
-    assert_eq!(plan(KEEPS).replaced_key_handles(), alice);
-    assert!(plan(REGENERATES).replaced_key_handles().is_empty());
+        assert_eq!(plan.replaced_key_handles(), expected, "{scene}");
+    }
 }

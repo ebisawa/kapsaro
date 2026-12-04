@@ -90,23 +90,11 @@ fn build_recipient_snapshot(
     })
 }
 
-fn set_kv_entry(
-    existing_content: Option<&KvEncContent>,
-    entries: &[(String, String)],
-    workspace_root: &std::path::Path,
-    ctx: &KvWriteContext<'_>,
-) -> kapsaro_core::Result<KvEncContent> {
-    let entries = entries
+fn input_entries(entries: &[(&str, &str)]) -> Vec<KvInputEntry> {
+    entries
         .iter()
-        .map(|(key, value)| KvInputEntry::new(key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    match existing_content {
-        None => {
-            let recipients = build_recipient_snapshot(workspace_root)?;
-            set_new_kv_entries(&entries, &recipients, ctx)
-        }
-        Some(content) => set_existing_kv_entries(content, &entries, ctx),
-    }
+        .map(|(key, value)| KvInputEntry::new(*key, *value))
+        .collect()
 }
 
 #[test]
@@ -188,68 +176,81 @@ fn test_decrypt_kv_value_not_found() {
 }
 
 #[test]
-fn test_set_kv_entry_new_file() {
+fn test_set_new_kv_entries_writes_every_entry_for_the_workspace_recipients() {
     let (temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
     let keystore_root = temp_dir.path().join("keys");
     let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
     let kid = kids.first().unwrap();
     let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Set context
     let mut ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     ctx.token_codec = Some(TokenCodec::JsonJcs);
+    let recipients = build_recipient_snapshot(&workspace_dir).unwrap();
 
-    // Set new key-value pair (new file)
-    let entries = vec![(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    )];
-    let result = set_kv_entry(
-        None, // No existing content
-        &entries,
-        &workspace_dir,
-        &ctx,
-    )
-    .unwrap();
+    let scenes: [(&str, &[(&str, &str)]); 2] = [
+        ("one entry", &[("DATABASE_URL", "postgres://localhost")]),
+        (
+            "several entries",
+            &[
+                ("DATABASE_URL", "postgres://localhost"),
+                ("API_KEY", "secret123"),
+                ("APP_SECRET", "my_secret"),
+            ],
+        ),
+    ];
+    for (scene, entries) in scenes {
+        let result = set_new_kv_entries(&input_entries(entries), &recipients, &ctx).unwrap();
 
-    // Verify result
-    assert!(result.as_str().contains("DATABASE_URL"));
-    let wrap = parse_kv_document(result.as_str()).unwrap().wrap;
-    assert_eq!(
-        extract_recipients_from_wrap(&wrap),
-        vec![ALICE_MEMBER_HANDLE.to_string()]
-    );
+        for (key, _) in entries {
+            assert!(result.as_str().contains(key), "{scene}: {key}");
+        }
+        let wrap = parse_kv_document(result.as_str()).unwrap().wrap;
+        assert_eq!(
+            extract_recipients_from_wrap(&wrap),
+            vec![ALICE_MEMBER_HANDLE.to_string()],
+            "{scene}"
+        );
+    }
 }
 
 #[test]
-fn test_set_kv_entry_existing_file() {
-    // Create existing encrypted content
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert("API_KEY".to_string(), "secret123".to_string());
+fn test_set_existing_kv_entries_keeps_the_existing_keys_and_adds_the_new_ones() {
+    let scenes = [
+        (
+            "one entry",
+            ("API_KEY", "secret123"),
+            &[("DATABASE_URL", "postgres://localhost")][..],
+        ),
+        (
+            "several entries",
+            ("EXISTING_KEY", "existing_value"),
+            &[("NEW_KEY_1", "value1"), ("NEW_KEY_2", "value2")][..],
+        ),
+    ];
+    for (scene, (existing_key, existing_value), added) in scenes {
+        let kv_map = std::collections::HashMap::from([(
+            existing_key.to_string(),
+            existing_value.to_string(),
+        )]);
+        let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+        let existing_content =
+            KvEncContent::new_unchecked(build_test_kv_enc_content(&temp_dir, &kv_map));
+        let keystore_root = temp_dir.path().join("keys");
+        let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
+        let key_ctx = setup_member_key_context(
+            &temp_dir,
+            ALICE_MEMBER_HANDLE,
+            kids.first().map(String::as_str),
+        );
+        let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let existing_content = build_test_kv_enc_content(&temp_dir, &kv_map);
+        let result =
+            set_existing_kv_entries(&existing_content, &input_entries(added), &ctx).unwrap();
 
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Set context
-    let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
-
-    // Set new key-value pair (existing file - workspace_root not used for recipient lookup)
-    let entries = vec![(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    )];
-    let existing_content = KvEncContent::new_unchecked(existing_content);
-    let workspace_dir = temp_dir.path().join("workspace");
-    let result = set_kv_entry(Some(&existing_content), &entries, &workspace_dir, &ctx).unwrap();
-
-    // Verify result contains both keys
-    assert!(result.as_str().contains("DATABASE_URL"));
-    assert!(result.as_str().contains("API_KEY"));
+        assert!(result.as_str().contains(existing_key), "{scene}");
+        for (key, _) in added {
+            assert!(result.as_str().contains(key), "{scene}: {key}");
+        }
+    }
 }
 
 #[test]
@@ -310,67 +311,6 @@ fn test_unset_kv_entry_not_found() {
     assert!(result.unwrap_err().to_string().contains("not found"));
 }
 
-#[test]
-fn test_set_kv_entry_multiple_entries_new_file() {
-    let (temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    let mut ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
-    ctx.token_codec = Some(TokenCodec::JsonJcs);
-
-    let entries = vec![
-        (
-            "DATABASE_URL".to_string(),
-            "postgres://localhost".to_string(),
-        ),
-        ("API_KEY".to_string(), "secret123".to_string()),
-        ("APP_SECRET".to_string(), "my_secret".to_string()),
-    ];
-    let result = set_kv_entry(None, &entries, &workspace_dir, &ctx).unwrap();
-
-    assert!(result.as_str().contains("DATABASE_URL"));
-    assert!(result.as_str().contains("API_KEY"));
-    assert!(result.as_str().contains("APP_SECRET"));
-    let wrap = parse_kv_document(result.as_str()).unwrap().wrap;
-    assert_eq!(
-        extract_recipients_from_wrap(&wrap),
-        vec![ALICE_MEMBER_HANDLE.to_string()]
-    );
-}
-
-#[test]
-fn test_set_kv_entry_multiple_entries_existing_file() {
-    // Create existing encrypted content with one key
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert("EXISTING_KEY".to_string(), "existing_value".to_string());
-
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let existing_content = build_test_kv_enc_content(&temp_dir, &kv_map);
-
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
-
-    let new_entries = vec![
-        ("NEW_KEY_1".to_string(), "value1".to_string()),
-        ("NEW_KEY_2".to_string(), "value2".to_string()),
-    ];
-    let existing_content = KvEncContent::new_unchecked(existing_content);
-    let workspace_dir = temp_dir.path().join("workspace");
-    let result = set_kv_entry(Some(&existing_content), &new_entries, &workspace_dir, &ctx).unwrap();
-
-    // Verify result contains both existing and new keys
-    assert!(result.as_str().contains("EXISTING_KEY"));
-    assert!(result.as_str().contains("NEW_KEY_1"));
-    assert!(result.as_str().contains("NEW_KEY_2"));
-}
-
 /// The raw WRAP line of a kv-enc document, as written.
 fn wrap_line(document: &str) -> &str {
     document
@@ -379,14 +319,13 @@ fn wrap_line(document: &str) -> &str {
         .expect("document has a WRAP line")
 }
 
-/// An alice-only document inside a workspace that has since gained bob.
-fn build_alice_only_document_in_two_member_workspace() -> (
+/// An alice-only document with its API_KEY entry and alice's crypto context.
+fn build_alice_only_document() -> (
     TempDir,
     KvEncContent,
     crate::feature::context::crypto::CryptoContext,
 ) {
-    let (temp_dir, _workspace_dir) =
-        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, "bob@example.com"]);
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
     let keystore_root = temp_dir.path().join("keys");
     let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
         .unwrap()
@@ -403,7 +342,7 @@ fn build_alice_only_document_in_two_member_workspace() -> (
 
 #[test]
 fn test_set_existing_kv_entries_keeps_the_wrap_line_and_stays_readable() {
-    let (_temp_dir, existing, key_ctx) = build_alice_only_document_in_two_member_workspace();
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document();
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
     let result = set_existing_kv_entries(
@@ -428,7 +367,7 @@ fn test_set_existing_kv_entries_keeps_the_wrap_line_and_stays_readable() {
 
 #[test]
 fn test_unset_kv_entry_keeps_the_wrap_line_and_stays_readable() {
-    let (_temp_dir, existing, key_ctx) = build_alice_only_document_in_two_member_workspace();
+    let (_temp_dir, existing, key_ctx) = build_alice_only_document();
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
     let with_second = set_existing_kv_entries(
         &existing,

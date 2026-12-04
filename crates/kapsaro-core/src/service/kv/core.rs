@@ -320,9 +320,10 @@ impl<'a> AuthorizedKvMutation<'a> {
         })
     }
 
-    /// Add or replace entries using the bound artifact, recipients, and signing key.
+    /// Add or replace entries in the bound artifact, keeping its existing WRAP line.
     ///
-    /// The notice tells which suites the rewritten artifact leaves its recipients on.
+    /// The entries are signed with the bound signing key. The bound recipients only
+    /// feed the notice, which tells which suites the rewritten artifact leaves them on.
     pub fn set_entries(&self, entries: Vec<KvInputEntry>) -> Result<(KvEncArtifact, SuiteNotice)> {
         let entries = into_internal_entries(entries);
         self.set_internal_entries(&entries)
@@ -339,9 +340,10 @@ impl<'a> AuthorizedKvMutation<'a> {
         Ok((KvEncArtifact::from_written(encrypted.as_str())?, notice))
     }
 
-    /// Remove an entry using the bound artifact, recipients, and signing key.
+    /// Remove an entry from the bound artifact, keeping its existing WRAP line.
     ///
-    /// The notice tells which suites the rewritten artifact leaves its recipients on.
+    /// The result is signed with the bound signing key. The bound recipients only
+    /// feed the notice, which tells which suites the rewritten artifact leaves them on.
     pub fn unset_entry(&self, key: &str) -> Result<(KvEncArtifact, SuiteNotice)> {
         self.enforce_operation(
             "unset",

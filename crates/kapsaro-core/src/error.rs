@@ -40,8 +40,14 @@ pub(crate) const KID_INVALID_RULE: &str = "E_KID_INVALID";
 // Verification rule codes carried on `Error::build_verification_error`.
 pub(crate) const SCHEMA_INVALID_RULE: &str = "E_SCHEMA_INVALID";
 pub(crate) const PRIVATE_KEY_MISMATCH_RULE: &str = "E_PRIVATE_KEY_MISMATCH";
+
+// Verification rule codes raised only by the GitHub online verification, which
+// is compiled in with the `online` feature.
+#[cfg(feature = "online")]
 pub(crate) const ONLINE_KEY_MISMATCH_RULE: &str = "E_ONLINE_KEY_MISMATCH";
+#[cfg(feature = "online")]
 pub(crate) const ONLINE_USER_NOT_FOUND_RULE: &str = "E_ONLINE_USER_NOT_FOUND";
+#[cfg(feature = "online")]
 pub(crate) const ONLINE_API_ERROR_RULE: &str = "E_ONLINE_API_ERROR";
 
 // Diagnostic codes. Reported on a check the diagnostic command emits, never on

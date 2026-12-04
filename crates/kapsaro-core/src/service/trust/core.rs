@@ -1389,18 +1389,13 @@ impl TrustPolicyEvaluator {
         if let Some(kid) = stale_kids.first() {
             return Err(build_inactive_recipient_error(kid));
         }
-        let missing_member = missing_active_kids
+        let Some(member) = missing_active_kids
             .first()
-            .and_then(|kid| self.members.members_by_kid.get(kid));
-        Err(match missing_member {
-            Some(member) => build_active_member_not_recipient_error(member),
-            // Unreachable: the difference is derived from this same member table.
-            // Reject anyway so the check can never fail open.
-            None => Error::build_verification_error(
-                "E_ACTIVE_MEMBER_NOT_RECIPIENT".to_string(),
-                "Artifact recipients differ from the current active members".to_string(),
-            ),
-        })
+            .and_then(|kid| self.members.members_by_kid.get(kid))
+        else {
+            unreachable!("a differing kid set without stale kids names a missing active member");
+        };
+        Err(build_active_member_not_recipient_error(member))
     }
 
     fn enforce_output_recipient_current(&self, recipient: &PublicKey) -> Result<()> {

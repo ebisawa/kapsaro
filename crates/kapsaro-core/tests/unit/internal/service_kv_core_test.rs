@@ -148,13 +148,12 @@ fn test_evaluate_kv_mutation_requires_output_recipient_reviews() {
             member_handle(ALICE_MEMBER_HANDLE),
         ])
         .unwrap();
-    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -257,13 +256,12 @@ fn test_evaluate_kv_mutation_accepts_approved_output_recipient_set_and_persists_
             member_handle(ALICE_MEMBER_HANDLE),
         ])
         .unwrap();
-    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -342,13 +340,12 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
             member_handle(BOB_MEMBER_HANDLE),
         ])
         .unwrap();
-    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        input_recipients,
+        &output_recipients,
         &key_ctx,
     )
     .unwrap()

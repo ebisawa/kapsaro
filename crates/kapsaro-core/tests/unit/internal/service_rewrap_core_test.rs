@@ -22,6 +22,7 @@ use crate::api::trust::{
     TrustDecision, TrustPolicyEvaluator,
 };
 use crate::feature::envelope::suite::SuiteNotice;
+use crate::service::artifact::key_replacement_notice::KeyReplacementNotice;
 use crate::service::artifact::verified::EncArtifactKind;
 use crate::support::fs::relative::set_pre_publish_hook;
 use crate::test_utils::{setup_member_key_context, setup_test_workspace_from_fixtures};
@@ -1220,9 +1221,7 @@ fn key_replacement_of(
     kind: EncArtifactKind,
     replaced: &[&str],
     options: RewrapOptions,
-) -> Option<crate::service::artifact::key_replacement_notice::KeyReplacementNotice> {
-    use crate::service::artifact::key_replacement_notice::KeyReplacementNotice;
-
+) -> Option<KeyReplacementNotice> {
     let (wrap_items, _, after) = encrypt_then_replace_keys_with_x_wing(replaced);
     let suite = super::assess_rewrap_suites(kind, &wrap_items, &after, options).unwrap();
     KeyReplacementNotice::assess(kind, &wrap_items, after.keys(), options.rotate_key, &suite)

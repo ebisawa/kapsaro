@@ -17,6 +17,9 @@ const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attack
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
 const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
+const KEY_REPLACEMENT_NOTE_HEAD: &str =
+    "keeps its content key (MK) although the keys of these recipients were replaced";
+const KEY_REPLACEMENT_NOTE_TAIL: &str = "replaced: bob@example.com.";
 
 fn replace_bob_key(fixture: &Fixture, key_new_args: &[&str]) {
     cmd()
@@ -401,10 +404,6 @@ fn test_json_import_keeps_stdout_a_single_json_document_e2e() {
     assert!(stderr.contains(MIXED_WARNING_TAIL), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("quantum"));
 }
-
-const KEY_REPLACEMENT_NOTE_HEAD: &str =
-    "keeps its content key (MK) although the keys of these recipients were replaced";
-const KEY_REPLACEMENT_NOTE_TAIL: &str = "replaced: bob@example.com.";
 
 #[test]
 fn test_rewrap_after_an_x25519_key_is_replaced_by_x25519_prints_the_key_replacement_note_e2e() {

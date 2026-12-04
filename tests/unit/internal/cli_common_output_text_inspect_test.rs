@@ -4,8 +4,10 @@
 use crate::test_utils::{build_signature_metadata, StdoutColorGuard};
 use serial_test::serial;
 
+use kapsaro_core::api::inspect::{WrapDataMetadata, WrapItemMetadata};
+
 use super::{
-    build_signature_lines, colorize_inspect_line, format_inspect_banner_lines,
+    build_signature_lines, build_wrap_lines, colorize_inspect_line, format_inspect_banner_lines,
     format_inspect_output, InspectOutput, InspectSection,
 };
 
@@ -92,22 +94,66 @@ fn test_format_inspect_output_keeps_long_title_and_section_title_inline() {
 }
 
 #[test]
-fn test_signature_lines_show_post_quantum_line_right_after_the_algorithm() {
-    for (hybrid_signed, algorithm_line, post_quantum_line) in [
-        (
-            true,
-            "  Algorithm:   mldsa65-ed25519-sha512",
-            "  Post-quantum: yes",
-        ),
-        (
-            false,
-            "  Algorithm:   eddsa-ed25519",
-            "  Post-quantum: no (Ed25519 signature)",
-        ),
+fn test_signature_lines_end_with_post_quantum_line() {
+    for (hybrid_signed, post_quantum_line) in [
+        (true, "  Post-quantum: yes"),
+        (false, "  Post-quantum: no (Ed25519 signature)"),
     ] {
         let lines = build_signature_lines(&build_signature_metadata(hybrid_signed));
 
-        assert_eq!(lines[0], algorithm_line);
-        assert_eq!(lines[1], post_quantum_line);
+        assert_eq!(lines.last().map(String::as_str), Some(post_quantum_line));
     }
+}
+
+fn value_columns(lines: &[String]) -> Vec<usize> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let colon = line.find(':')?;
+            let rest = &line[colon + 1..];
+            Some(colon + 1 + rest.len() - rest.trim_start().len())
+        })
+        .collect()
+}
+
+fn assert_single_value_column(lines: &[String]) {
+    let columns = value_columns(lines);
+    assert!(
+        columns.windows(2).all(|pair| pair[0] == pair[1]),
+        "values start at different columns {columns:?} in {lines:#?}"
+    );
+}
+
+#[test]
+fn test_signature_lines_start_every_value_at_the_same_column() {
+    for hybrid_signed in [true, false] {
+        assert_single_value_column(&build_signature_lines(&build_signature_metadata(
+            hybrid_signed,
+        )));
+    }
+}
+
+#[test]
+fn test_wrap_lines_start_every_value_at_the_same_column() {
+    let item = WrapItemMetadata {
+        recipient_handle: "alice@example.com".to_string(),
+        kid: "KAD1AAAA1111BBBB2222CCCC3333DDDD".to_string(),
+        alg: "hpke-25722-1-3".to_string(),
+        enc: "AAAA".to_string(),
+        ct: "BBBB".to_string(),
+    };
+    let wrap = WrapDataMetadata {
+        recipients: vec!["alice@example.com".to_string()],
+        wrap_items: vec![item; 11],
+        hybrid_protected: true,
+        x25519_recipients: Vec::new(),
+        removed_recipients: Vec::new(),
+    };
+
+    let lines: Vec<String> = build_wrap_lines(&wrap)
+        .into_iter()
+        .filter(|line| !line.trim_end().ends_with(':'))
+        .collect();
+
+    assert_single_value_column(&lines);
 }

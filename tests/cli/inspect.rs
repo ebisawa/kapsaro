@@ -307,12 +307,12 @@ fn test_inspect_colors_public_key_expiry_warning_when_forced() {
 
     let stdout = String::from_utf8_lossy(&assert.get_output().stdout);
     assert!(
-        stdout.contains("\u{1b}[33m  Warning:     \u{26a0} PublicKey for '"),
+        stdout.contains("\u{1b}[33m  Warning:      \u{26a0} PublicKey for '"),
         "expected ANSI-colored inspect warning in stdout, got: {}",
         stdout
     );
     assert!(
-        strip_ansi_codes(&stdout).contains("Warning:     \u{26a0} PublicKey for '"),
+        strip_ansi_codes(&stdout).contains("Warning:      \u{26a0} PublicKey for '"),
         "expected inspect warning text after stripping ANSI, got: {}",
         stdout
     );

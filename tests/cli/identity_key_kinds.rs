@@ -195,6 +195,15 @@ fn inspect_json(path: &Path) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+fn signature_section_lines(inspect_text: &str) -> Vec<&str> {
+    inspect_text
+        .lines()
+        .skip_while(|line| *line != "Signature")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect()
+}
+
 #[test]
 fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
     let fixture = Fixture::with_init_args(DEFAULT_KEYS);
@@ -205,10 +214,19 @@ fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
         member_encrypts_into_the_workspace(&fixture, BOB_MEMBER_HANDLE, "bob.txt.encrypted");
 
     let composite_text = inspect_text(&composite_signed);
-    assert!(composite_text.contains("  Algorithm:   mldsa65-ed25519-sha512\n  Post-quantum: yes\n"));
+    let composite_signature = signature_section_lines(&composite_text);
+    assert_eq!(
+        composite_signature[0],
+        "  Algorithm:    mldsa65-ed25519-sha512"
+    );
+    assert_eq!(composite_signature.last(), Some(&"  Post-quantum: yes"));
     let ed25519_text = inspect_text(&ed25519_signed);
-    assert!(ed25519_text
-        .contains("  Algorithm:   eddsa-ed25519\n  Post-quantum: no (Ed25519 signature)\n"));
+    let ed25519_signature = signature_section_lines(&ed25519_text);
+    assert_eq!(ed25519_signature[0], "  Algorithm:    eddsa-ed25519");
+    assert_eq!(
+        ed25519_signature.last(),
+        Some(&"  Post-quantum: no (Ed25519 signature)")
+    );
     let composite_json = inspect_json(&composite_signed);
     assert_eq!(composite_json["signature"]["hybrid_signed"], true);
     assert_eq!(

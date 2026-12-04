@@ -19,6 +19,9 @@ const WRAP_TOKEN_DISPLAY_LEN: usize = 32;
 const ATTEST_KEY_DISPLAY_LEN: usize = 60;
 const SIGNATURE_DISPLAY_LEN: usize = 40;
 const ENTRY_CT_DISPLAY_LEN: usize = 40;
+/// Column where every field value starts; fits the widest label, "Post-quantum:".
+const VALUE_COLUMN: usize = 16;
+const POST_QUANTUM_LABEL: &str = "  Post-quantum:";
 
 pub(crate) struct InspectOutput {
     pub(crate) title: String,
@@ -42,9 +45,9 @@ fn build_file_output(file: &FileEncInspectMetadata) -> InspectOutput {
         section(
             "Header",
             vec![
-                field_line("  SID:         ", &file.header.sid),
-                field_line("  Created:     ", &file.header.created_at),
-                field_line("  Updated:     ", &file.header.updated_at),
+                field_line("  SID:", &file.header.sid),
+                field_line("  Created:", &file.header.created_at),
+                field_line("  Updated:", &file.header.updated_at),
             ],
         ),
         section("Wrap Data", build_wrap_lines(&file.wrap_data)),
@@ -52,15 +55,15 @@ fn build_file_output(file: &FileEncInspectMetadata) -> InspectOutput {
             "Payload",
             vec![
                 "  Protected:".to_string(),
-                field_line("    Format:    ", &file.payload.protected.format),
-                field_line("    SID:       ", &file.payload.protected.sid),
-                field_line("    AEAD:      ", &file.payload.protected.alg.aead),
+                field_line("    Format:", &file.payload.protected.format),
+                field_line("    SID:", &file.payload.protected.sid),
+                field_line("    AEAD:", &file.payload.protected.alg.aead),
                 "  Encrypted:".to_string(),
-                field_line("    Nonce:     ", &file.payload.encrypted.nonce),
-                format!(
-                    "    CT:        {} bytes ({})",
-                    file.payload.encrypted.ct.len(),
-                    display_field(&file.payload.encrypted.ct, PAYLOAD_CT_DISPLAY_LEN)
+                field_line("    Nonce:", &file.payload.encrypted.nonce),
+                ct_line(
+                    "    CT:",
+                    &file.payload.encrypted.ct,
+                    PAYLOAD_CT_DISPLAY_LEN,
                 ),
             ],
         ),
@@ -81,10 +84,10 @@ fn build_kv_output(kv: &KvEncInspectMetadata) -> InspectOutput {
         section(
             "Header",
             vec![
-                field_line("  SID:         ", &kv.header.sid),
-                field_line("  AEAD:        ", &kv.header.alg.aead),
-                field_line("  Created:     ", &kv.header.created_at),
-                field_line("  Updated:     ", &kv.header.updated_at),
+                field_line("  SID:", &kv.header.sid),
+                field_line("  AEAD:", &kv.header.alg.aead),
+                field_line("  Created:", &kv.header.created_at),
+                field_line("  Updated:", &kv.header.updated_at),
             ],
         ),
         section("Wrap Data", build_wrap_lines(&kv.wrap_data)),
@@ -95,7 +98,10 @@ fn build_kv_output(kv: &KvEncInspectMetadata) -> InspectOutput {
         section("Signature", build_signature_lines(&kv.signature)),
         section(
             "Summary",
-            vec![format!("  Total Entries: {}", kv.summary.total_entries)],
+            vec![field_line(
+                "  Total Entries:",
+                kv.summary.total_entries.to_string(),
+            )],
         ),
         build_signature_verification_section(&kv.signature_verification),
     ];
@@ -125,13 +131,9 @@ fn build_entry_lines(entries: &[KvEntryMetadata]) -> Vec<String> {
 
 fn build_single_entry_lines(index: usize, entry: &KvEntryMetadata) -> Vec<String> {
     let mut lines = vec![
-        field_line(&format!("  [{index}] Key: "), &entry.key),
-        field_line("      Nonce:   ", &entry.nonce),
-        format!(
-            "      CT:      {} bytes ({})",
-            entry.ct.len(),
-            display_field(&entry.ct, ENTRY_CT_DISPLAY_LEN)
-        ),
+        field_line(&format!("  [{index}] Key:"), &entry.key),
+        field_line("      Nonce:", &entry.nonce),
+        ct_line("      CT:", &entry.ct, ENTRY_CT_DISPLAY_LEN),
     ];
     if entry.disclosed {
         lines.push("      ⚠ DISCLOSED — Secret may need rotation".to_string());
@@ -157,26 +159,29 @@ fn build_wrap_lines(wrap: &WrapDataMetadata) -> Vec<String> {
 
 fn build_post_quantum_line(wrap: &WrapDataMetadata) -> String {
     if wrap.hybrid_protected {
-        return "  Post-quantum: yes".to_string();
+        return field_line(POST_QUANTUM_LABEL, "yes");
     }
-    format!(
-        "  Post-quantum: no (X25519 recipients: {})",
-        escape_field(&wrap.x25519_recipients.join(", "))
+    field_line(
+        POST_QUANTUM_LABEL,
+        format!(
+            "no (X25519 recipients: {})",
+            wrap.x25519_recipients.join(", ")
+        ),
     )
 }
 
 fn build_wrap_item_lines(index: usize, item: &WrapItemMetadata) -> Vec<String> {
     vec![
-        field_line(&format!("    [{index}] RH:    "), &item.recipient_handle),
-        format!("        Kid:   {}", format_kid_display_lossy(&item.kid)),
-        field_line("        Alg:   ", &item.alg),
-        format!(
-            "        Enc:   {}",
-            display_field(&item.enc, WRAP_TOKEN_DISPLAY_LEN)
+        field_line(&format!("    [{index}] RH:"), &item.recipient_handle),
+        field_line("        Kid:", format_kid_display_lossy(&item.kid)),
+        field_line("        Alg:", &item.alg),
+        field_line(
+            "        Enc:",
+            display_field(&item.enc, WRAP_TOKEN_DISPLAY_LEN),
         ),
-        format!(
-            "        CT:    {}",
-            display_field(&item.ct, WRAP_TOKEN_DISPLAY_LEN)
+        field_line(
+            "        CT:",
+            display_field(&item.ct, WRAP_TOKEN_DISPLAY_LEN),
         ),
     ]
 }
@@ -202,73 +207,67 @@ fn build_removed_recipient_lines(removed_recipients: &[RemovedRecipientMetadata]
 
 fn build_signature_post_quantum_line(signature: &ArtifactSignatureMetadata) -> String {
     if signature.hybrid_signed {
-        "  Post-quantum: yes".to_string()
+        field_line(POST_QUANTUM_LABEL, "yes")
     } else {
-        "  Post-quantum: no (Ed25519 signature)".to_string()
+        field_line(POST_QUANTUM_LABEL, "no (Ed25519 signature)")
     }
 }
 
 fn build_signature_lines(signature: &ArtifactSignatureMetadata) -> Vec<String> {
     vec![
-        field_line("  Algorithm:   ", &signature.alg),
-        build_signature_post_quantum_line(signature),
-        format!(
-            "  Kid:         {}",
-            format_kid_display_lossy(&signature.kid)
-        ),
+        field_line("  Algorithm:", &signature.alg),
+        field_line("  Kid:", format_kid_display_lossy(&signature.kid)),
         field_line(
-            "  Key Proof:   ",
+            "  Key Proof:",
             format!("{} (present)", signature.mac_algorithm),
         ),
         field_line(
-            "  Signer:      ",
+            "  Signer:",
             format!("{} (claimed)", signature.signer_handle),
         ),
-        field_line("  Attestation: ", &signature.attestation_method),
+        field_line("  Attestation:", &signature.attestation_method),
         field_line(
-            "  Attest Key:  ",
+            "  Attest Key:",
             if signature.attestation_public_key.is_empty() {
                 "(empty)".to_string()
             } else {
                 display_field(&signature.attestation_public_key, ATTEST_KEY_DISPLAY_LEN)
             },
         ),
-        format!(
-            "  Sig:         {}",
-            display_field(&signature.sig, SIGNATURE_DISPLAY_LEN)
+        field_line(
+            "  Sig:",
+            display_field(&signature.sig, SIGNATURE_DISPLAY_LEN),
         ),
+        build_signature_post_quantum_line(signature),
     ]
 }
 
 fn build_signature_verification_section(
     verification: &SignatureVerificationMetadata,
 ) -> InspectSection {
-    let mut lines = vec![format!(
-        "  Status:      {}",
+    let mut lines = vec![field_line(
+        "  Status:",
         if verification.verified {
             "✔ OK"
         } else {
             "✘ FAILED"
-        }
+        },
     )];
     if verification.verified {
         if let Some(handle) = &verification.signer_handle {
-            lines.push(field_line(
-                "  Signer:      ",
-                format!("{handle} (verified)"),
-            ));
+            lines.push(field_line("  Signer:", format!("{handle} (verified)")));
         }
         if verification.source.is_some() {
-            lines.push("  Source:      signer_pub embedded".to_string());
+            lines.push(field_line("  Source:", "signer_pub embedded"));
         }
         lines.extend(
             verification
                 .warnings
                 .iter()
-                .map(|warning| field_line("  Warning:     ⚠ ", warning)),
+                .map(|warning| field_line("  Warning:", format!("⚠ {warning}"))),
         );
     } else {
-        lines.push(field_line("  Reason:      ", &verification.message));
+        lines.push(field_line("  Reason:", &verification.message));
     }
     section("Signature Verification", lines)
 }
@@ -277,36 +276,49 @@ fn build_online_verification_section(online: &OnlineVerificationMetadata) -> Ins
     if online.provider.is_none() {
         return section(
             "Online Verification",
-            vec!["  Status:      Not available (no supported binding configured)".to_string()],
+            vec![field_line(
+                "  Status:",
+                "Not available (no supported binding configured)",
+            )],
         );
     }
     let mut lines = if online.status == "verified" {
-        vec!["  Status:      ✔ OK".to_string()]
+        vec![field_line("  Status:", "✔ OK")]
     } else {
         vec![
-            "  Status:      ✘ FAILED".to_string(),
-            field_line("  Reason:      ", &online.message),
+            field_line("  Status:", "✘ FAILED"),
+            field_line("  Reason:", &online.message),
         ]
     };
     if online.status == "verified" {
         if let Some(account) = &online.account {
             lines.push(field_line(
-                "  Account:     ",
+                "  Account:",
                 format!("{} (id: {})", account.login, account.id),
             ));
         }
         if let Some(fingerprint) = &online.fingerprint {
-            lines.push(field_line("  SSH key:     ", fingerprint));
+            lines.push(field_line("  SSH key:", fingerprint));
         }
         if let Some(key_id) = online.matched_key_id {
-            lines.push(format!("  Matched ID:  {key_id}"));
+            lines.push(field_line("  Matched ID:", key_id.to_string()));
         }
     }
     section("Online Verification (GitHub)", lines)
 }
 
-fn field_line(prefix: &str, value: impl AsRef<str>) -> String {
-    format!("{prefix}{}", escape_field(value.as_ref()))
+/// Renders `label` padded so that every value starts at the same column,
+/// keeping at least one space when the label is wider than the column.
+fn field_line(label: &str, value: impl AsRef<str>) -> String {
+    let width = VALUE_COLUMN - 1;
+    format!("{label:<width$} {}", escape_field(value.as_ref()))
+}
+
+fn ct_line(label: &str, ct: &str, max_len: usize) -> String {
+    field_line(
+        label,
+        format!("{} bytes ({})", ct.len(), display_field(ct, max_len)),
+    )
 }
 
 fn display_field(value: &str, max_len: usize) -> String {

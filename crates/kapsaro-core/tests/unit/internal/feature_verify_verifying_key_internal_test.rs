@@ -12,8 +12,9 @@ use crate::feature::key::public_key_document::{
 };
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::feature::verify::public_key::{
-    build_public_key_expiry_warning, verify_public_key_for_verification_context,
-    verify_public_key_with_attestation_context, verify_recipient_public_keys,
+    build_public_key_expiry_warning, decode_verified_sig_public_key,
+    verify_public_key_for_verification_context, verify_public_key_with_attestation_context,
+    verify_recipient_public_keys,
 };
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::public_key::AttestationBodyInput;
@@ -168,7 +169,10 @@ fn test_verify_public_key_for_verification_exposes_signing_key_material() {
     let verified = verify_public_key_for_verification_context(&public_key, "test").unwrap();
 
     let expected_key = decode_sig_public_key(&public_key.protected.keys.sig).unwrap();
-    assert_eq!(verified.verified_public_key.sig_public_key(), &expected_key);
+    assert_eq!(
+        decode_verified_sig_public_key(&verified.verified_public_key).unwrap(),
+        expected_key
+    );
     assert_eq!(
         verified.verified_public_key.document().protected.kid,
         public_key.protected.kid

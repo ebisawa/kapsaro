@@ -138,7 +138,7 @@ GitHub を使ったオンライン検証では、証明情報内の SSH 公開�
 - `key new`、`init`、`join` は既定でハイブリッドの鍵を作ります。暗号化用の鍵と署名用の鍵が、どちらも新しい方式になります。`--no-pqc` を付けると、暗号化に X25519、署名に Ed25519 を使う従来の鍵を作ります。どちらか一方だけを変えることはできません。
 - ほかのコマンドは、各メンバーがすでに持っている鍵の種類に従います。鍵の種類を切り替える設定値や環境変数はありません。
 - 既存の X25519 と Ed25519 の鍵、およびその鍵で暗号化・署名したファイルは、そのまま使えます。
-- ファイルや KV ストアがこの保護を得るのは、全受信者がハイブリッドの鍵を持つときだけです。書き込みの結果、ハイブリッドの鍵と X25519 の鍵を持つ受信者が混在するファイルになると、警告が表示されます。全受信者が X25519 の鍵を持つファイルには警告が出ないため、保護の状態は `kapsaro inspect` で確認してください。
+- ファイルや KV ストアがこの保護を得るのは、全受信者の暗号化用の鍵がハイブリッド（X-Wing）の鍵であるときだけです。書き込みの結果、ハイブリッドの鍵と X25519 の鍵を持つ受信者が混在するファイルになると、警告が表示されます。全受信者が X25519 の鍵を持つファイルには警告が出ないため、保護の状態は `kapsaro inspect` で確認してください。
 - 署名方式は署名者の鍵で決まります。ハイブリッドの鍵は複合署名、従来の鍵は Ed25519 で署名します。複合署名は ML-DSA-65 の部分と Ed25519 の部分の両方の検証に成功したときだけ有効です。ML-DSA だけに弱点が見つかっても、Ed25519 を下回る強度にはなりません。
 - 署名が量子計算機に耐えるのは、読み手が受け付ける署名者の鍵がすべてハイブリッドの鍵であるときだけです。`members/active/` に Ed25519 の鍵を持つメンバーが残っていると、量子計算機を持つ攻撃者はそのメンバーの署名を偽造できます。自分のローカルキーストアに残した Ed25519 の旧鍵も同様です。書き込み時に署名鍵の種類についての警告は出ないため、`kapsaro inspect`、`kapsaro member show`、`kapsaro doctor --json` で確認してください。
 - 弱点は残ります。SSH 鍵による裏付け、SSH 署名による秘密鍵の保護、160 bit の鍵 ID（`kid`）は従来の方式のままです。新しい鍵を承認するときは、鍵 ID を本人とリポジトリ以外の経路で照合してください。
@@ -276,10 +276,10 @@ Creating workspace .kapsaro/
 Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
 SSH signature determinism: OK
 Generated and activated key for 'alice@example.com':
-  Key ID:     7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
-  KEM:        MLKEM768-X25519
-  Signature:  MLDSA65-Ed25519-SHA512
-  Expires:    2027-03-19T00:00:00Z
+  Key ID: 7M2Q-9D4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD
+  KEM: MLKEM768-X25519
+  Signature: MLDSA65-Ed25519-SHA512
+  Expires: 2027-03-19T00:00:00Z
 Added 'alice@example.com' to members/active/
 ```
 
@@ -350,10 +350,10 @@ kapsaro join --member-handle bob@example.com
 ```
 Using SSH key: SHA256:xxxxx... (from ~/.ssh/id_ed25519)
 Generated and activated key for 'bob@example.com':
-  Key ID:     9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
-  KEM:        MLKEM768-X25519
-  Signature:  MLDSA65-Ed25519-SHA512
-  Expires:    2027-03-19T00:00:00Z
+  Key ID: 9N4R-1H8V-W6PK-T3XN-C5JY-2F9A-R8GD-7M2Q
+  KEM: MLKEM768-X25519
+  Signature: MLDSA65-Ed25519-SHA512
+  Expires: 2027-03-19T00:00:00Z
 Added 'bob@example.com' to members/incoming/
 
 Ready! Create a PR to share your public key with the team.
@@ -683,7 +683,7 @@ kapsaro member show bob@example.com
 kapsaro member verify --approve
 ```
 
-`member show` は Algorithm の行に、暗号化用の鍵に続けて署名用の鍵の種類を表示します。たとえば `Algorithm: MLKEM768-X25519 + MLDSA65-Ed25519-SHA512` です。従来の鍵では `X25519 + Ed25519` と表示されます。
+`member show` は Algorithm の行に、暗号化用の鍵に続けて署名用の鍵の種類を表示します。たとえば `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512` です。従来の鍵では `X25519 + Ed25519` と表示されます。
 
 ### ローカル信頼ストアの管理
 
@@ -815,7 +815,7 @@ wrap がすべてハイブリッドだったファイルに、コンテンツ鍵
 `rewrap` の結果、コンテンツ鍵を維持したままファイルから X25519 の wrap がなくなると、次の案内が表示されます。
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
+Note: All recipients of secrets/app.kvenc now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
 ```
 
 これらのメッセージは標準エラー出力に書き出され、`--quiet` を指定しても抑制されません。`rewrap` は案内をファイルの保存直後に表示するため、同じ一括処理が途中で中断しても案内は失われません。案内のコマンドはファイルを絶対パスで指定し、シェルの 1 語になるよう引用しています。`rewrap` が使うワークスペースは `--target` ではなく、実行した場所か `--workspace`、`--global` で決まります。このため、元の `rewrap` と同じワークスペースで実行してください。同じディレクトリで実行するか、同じ `--workspace` または `--global` を付けます。パスを安全に表示できない場合、案内はコマンドを示さず、`--target` で対象のファイルを指定するよう求めます。
@@ -1081,7 +1081,7 @@ SSH エージェントは SSH 秘密鍵ファイルを Kapsaro に渡さずに�
 
 #### Q: 将来の量子攻撃に対して保護されていないという警告が出るのはなぜですか？
 
-ファイルに、X25519 の鍵を持つ受信者向けの wrap が残っているためです。X25519 の wrap が 1 つあれば、将来の量子計算機を持つ攻撃者がコンテンツ鍵を取り出せます。このため、全受信者がハイブリッドの鍵を持って初めてファイルが保護されます。警告には該当する受信者が表示されます。その受信者に鍵の交換を依頼してください。[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。
+ファイルに、X25519 の鍵を持つ受信者向けの wrap が残っているためです。X25519 の wrap が 1 つあれば、将来の量子計算機を持つ攻撃者がコンテンツ鍵を取り出せます。このため、全受信者の暗号化用の鍵がハイブリッド（X-Wing）の鍵になって初めてファイルが保護されます。警告には該当する受信者が表示されます。その受信者に鍵の交換を依頼してください。[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。
 
 #### Q: 古い Kapsaro でファイルや鍵を読めないのはなぜですか？
 

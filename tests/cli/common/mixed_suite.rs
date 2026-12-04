@@ -6,7 +6,7 @@
 
 use super::execution::{cmd, kapsaro_std_cmd, run_command_with_pty, run_command_with_pty_script};
 use super::review::set_value_with_member_set_review;
-use super::workspace::setup_workspace;
+use super::workspace::setup_workspace_with_init_args;
 use kapsaro_test_support::constants::{BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE};
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -24,15 +24,20 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    /// Builds a workspace whose kv file was written by the X-Wing owner member.
-    pub fn with_hybrid_kv_file() -> Self {
-        let (workspace, home, ssh, ssh_priv) = setup_workspace();
-        let fixture = Self {
+    /// Builds a workspace initialized with `init_args` for the owner member.
+    pub fn with_init_args(init_args: &[&str]) -> Self {
+        let (workspace, home, ssh, ssh_priv) = setup_workspace_with_init_args(init_args);
+        Self {
             workspace,
             home,
             _ssh: ssh,
             ssh_priv,
-        };
+        }
+    }
+
+    /// Builds a workspace whose kv file was written by the X-Wing owner member.
+    pub fn with_hybrid_kv_file() -> Self {
+        let fixture = Self::with_init_args(&[]);
         fixture.set_value("SERVICE_TOKEN", SERVICE_TOKEN_VALUE);
         fixture
     }

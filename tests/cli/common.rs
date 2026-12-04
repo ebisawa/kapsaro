@@ -45,5 +45,5 @@ pub use review::{
 pub use workspace::{append_common_command_args, setup_workspace_with_kv_entries};
 pub use workspace::{
     copy_dir_all, default_common_options, generate_temp_ssh_keypair, set_ssh_key_from_temp_dir,
-    setup_secret_home, setup_workspace, setup_workspace_with_init_args, CommonOptions,
+    setup_secret_home, setup_workspace, CommonOptions,
 };

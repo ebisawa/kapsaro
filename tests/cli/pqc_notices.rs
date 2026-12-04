@@ -15,7 +15,7 @@ use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
-const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
+const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
 const KEY_REPLACEMENT_NOTE_HEAD: &str =
     "keeps its content key (MK) although the keys of these recipients were replaced";
@@ -200,7 +200,7 @@ fn test_inspect_and_doctor_report_the_suite_state_e2e() {
         serde_json::json!([BOB_MEMBER_HANDLE])
     );
     let inspect_text = cmd().arg("inspect").arg(&kv_file).output().unwrap();
-    assert!(String::from_utf8_lossy(&inspect_text.stdout)
+    assert!(wrap_data_section(&inspect_text.stdout)
         .contains("Post-quantum: no (X25519 recipients: bob@example.com)"));
 
     let checks = doctor_checks(&fixture);
@@ -232,7 +232,9 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
         serde_json::json!([])
     );
     let inspect_text = cmd().arg("inspect").arg(&kv_file).output().unwrap();
-    assert!(String::from_utf8_lossy(&inspect_text.stdout).contains("Post-quantum: yes"));
+    assert!(wrap_data_section(&inspect_text.stdout)
+        .lines()
+        .any(|line| line == "  Post-quantum: yes"));
 
     let checks = doctor_checks(&fixture);
     for id in ["members.active.kem", "artifact.hpke_suite"] {
@@ -240,6 +242,15 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
         assert_eq!(check["status"], "ok");
         assert!(check["message"].as_str().unwrap().contains("hybrid"));
     }
+}
+
+/// The Wrap Data section of the text inspect output, up to the next blank line.
+fn wrap_data_section(stdout: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stdout).into_owned();
+    let start = text
+        .find("Wrap Data\n")
+        .expect("inspect prints a Wrap Data section");
+    text[start..].split("\n\n").next().unwrap().to_string()
 }
 
 fn doctor_checks(fixture: &Fixture) -> Vec<Value> {

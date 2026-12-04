@@ -5,7 +5,6 @@
 
 use super::public_key::{IdentityKeys, PublicKey};
 use super::verification::{ExpiryProof, SelfSignatureProof};
-use crate::crypto::sign::SigPublicKey;
 
 /// Proof of SSH attestation verification.
 ///
@@ -88,19 +87,15 @@ impl VerifiedPublicKeyAttested {
 #[derive(Debug, Clone)]
 pub struct VerifiedSigningPublicKey {
     attested: VerifiedPublicKeyAttested,
-    sig_public_key: SigPublicKey,
 }
 
 impl VerifiedSigningPublicKey {
-    /// Construct from an attested key and its verified signing public key.
+    /// Construct from an attested key.
     ///
-    /// Kept out of the crate's external surface: the key material is the one
-    /// the self-signature check verified with.
-    pub(crate) fn new(attested: VerifiedPublicKeyAttested, sig_public_key: SigPublicKey) -> Self {
-        Self {
-            attested,
-            sig_public_key,
-        }
+    /// Kept out of the crate's external surface: the key is the one the
+    /// self-signature check verified.
+    pub(crate) fn new(attested: VerifiedPublicKeyAttested) -> Self {
+        Self { attested }
     }
 
     /// Get a reference to the verified document.
@@ -111,11 +106,6 @@ impl VerifiedSigningPublicKey {
     /// Get a reference to the attested key wrapper.
     pub fn attested(&self) -> &VerifiedPublicKeyAttested {
         &self.attested
-    }
-
-    /// Get the verified signing public key for signature verification.
-    pub fn sig_public_key(&self) -> &SigPublicKey {
-        &self.sig_public_key
     }
 }
 

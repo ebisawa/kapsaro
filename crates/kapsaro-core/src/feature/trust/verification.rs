@@ -8,7 +8,8 @@ use crate::error::TRUST_SIGNER_KEY_MISSING_RECOVERY;
 use crate::feature::trust::recipient_sets::validate_recipient_set_record;
 use crate::feature::trust::signer_keys::{build_signer_key_recovery_hint, SignerKeySnapshot};
 use crate::feature::verify::public_key::{
-    verify_public_key_for_verification_context, TRUST_STORE_KEYSTORE_PUBLIC_KEY_CONTEXT,
+    decode_verified_sig_public_key, verify_public_key_for_verification_context,
+    TRUST_STORE_KEYSTORE_PUBLIC_KEY_CONTEXT,
 };
 use crate::format::schema::validator::load_embedded_trust_validator;
 use crate::format::signature::{enforce_signature_alg_for_signer, SigAlg};
@@ -50,7 +51,8 @@ pub(crate) fn verify_trust_store(
     // signature is verified.
     enforce_signature_alg_for_signer(&doc.signature.alg, &signer_public_key)?;
     let verified_signer_public_key = verify_signer_public_key(&signer_public_key)?;
-    verify_trust_store_signature(doc, verified_signer_public_key.sig_public_key())?;
+    let sig_public_key = decode_verified_sig_public_key(&verified_signer_public_key)?;
+    verify_trust_store_signature(doc, &sig_public_key)?;
     validate_kid_match(doc, &signer_public_key)?;
     validate_owner_match(doc, &signer_public_key)?;
     validate_signer_independent_content(doc)?;

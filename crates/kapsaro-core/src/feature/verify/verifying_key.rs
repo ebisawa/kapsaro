@@ -11,7 +11,10 @@ use crate::model::verification::VerifyingKeySource;
 use crate::support::kid::format_kid_display_lossy;
 use crate::{Error, Result};
 
-use super::public_key::{verify_public_key_for_verification_context, EMBEDDED_SIGNER_PUB_CONTEXT};
+use super::public_key::{
+    decode_verified_sig_public_key, verify_public_key_for_verification_context,
+    EMBEDDED_SIGNER_PUB_CONTEXT,
+};
 
 /// Result of building a verifying key from a signature
 #[derive(Debug)]
@@ -68,7 +71,7 @@ fn build_verifying_key(
     }
 
     Ok(SignatureVerificationKey {
-        sig_public_key: verified.verified_public_key.sig_public_key().clone(),
+        sig_public_key: decode_verified_sig_public_key(&verified.verified_public_key)?,
         member_handle: doc.protected.subject_handle.clone(),
         source,
         warnings: verified.warnings,

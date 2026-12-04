@@ -13,8 +13,9 @@ use crate::model::identity::Kid;
 use crate::service::trust::resign::resign_trust_store_command;
 use crate::service_test_utils::{
     build_test_command_options, build_test_trust_command_session, load_test_trust_store,
-    rotate_active_key, rotate_active_key_with_kinds, save_trust_store_signed_by_active_key,
+    rotate_active_key, save_trust_store_signed_by_active_key,
 };
+use crate::test_utils::keygen_helpers::install_active_key_of_kinds;
 use crate::test_utils::{member_handle, setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE};
 use crate::ErrorKind;
 use tempfile::TempDir;
@@ -72,7 +73,7 @@ fn test_resign_moves_the_signature_to_the_active_key() {
 fn test_resign_signs_with_the_composite_scheme_once_the_active_key_is_composite() {
     let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
     save_signed_trust_store(&home);
-    let composite_kid = rotate_active_key_with_kinds(
+    let composite_kid = install_active_key_of_kinds(
         home.path(),
         ALICE_MEMBER_HANDLE,
         KemKeyKind::XWing,

@@ -81,16 +81,7 @@
       },
       "additionalProperties": false,
       "required": ["alg", "kid", "sig"],
-      "if": {
-        "properties": { "alg": { "const": "mldsa65-ed25519-sha512" } },
-        "required": ["alg"]
-      },
-      "then": {
-        "properties": { "sig": { "$ref": "kapsaro_common_schema.json#/$defs/b64url_3373" } }
-      },
-      "else": {
-        "properties": { "sig": { "$ref": "kapsaro_common_schema.json#/$defs/b64url_64" } }
-      }
+      "allOf": [{ "$ref": "kapsaro_common_schema.json#/$defs/sig_by_alg" }]
     }
   },
   "required": ["protected", "signature"],

@@ -7,7 +7,7 @@
 use super::{enforce_signature_alg_for_signer, SigAlg};
 use crate::crypto::sign::SigKeyKind;
 use crate::format::codec::base64_public::encode_base64url_nopad;
-use crate::model::public_key::JwkSigPublicKey;
+use crate::model::public_key::{JwkSigPublicKey, PublicKey};
 use crate::model::wire::algorithm::{SIGNATURE_ED25519, SIGNATURE_MLDSA65_ED25519_SHA512};
 use crate::test_utils::keygen_helpers::build_dummy_public_key;
 
@@ -124,13 +124,19 @@ fn test_enforce_key_kind_mismatch_carries_the_rule_and_message() {
     ));
 }
 
-#[test]
-fn test_enforce_signature_alg_for_signer_with_unknown_alg_and_wrong_key_identifiers_reports_the_alg(
-) {
+/// A signer whose signing key names a curve that no signature algorithm uses.
+fn build_signer_with_wrong_curve() -> PublicKey {
     let mut signer = build_dummy_public_key(KID);
     if let JwkSigPublicKey::Okp(okp) = &mut signer.protected.keys.sig {
         okp.crv = "X25519".to_string();
     }
+    signer
+}
+
+#[test]
+fn test_enforce_signature_alg_for_signer_with_unknown_alg_and_wrong_key_identifiers_reports_the_alg(
+) {
+    let signer = build_signer_with_wrong_curve();
 
     let error = enforce_signature_alg_for_signer("rsa-2048", &signer).unwrap_err();
     assert!(
@@ -143,10 +149,7 @@ fn test_enforce_signature_alg_for_signer_with_unknown_alg_and_wrong_key_identifi
 
 #[test]
 fn test_enforce_signature_alg_for_signer_with_known_alg_and_wrong_key_identifiers_error() {
-    let mut signer = build_dummy_public_key(KID);
-    if let JwkSigPublicKey::Okp(okp) = &mut signer.protected.keys.sig {
-        okp.crv = "X25519".to_string();
-    }
+    let signer = build_signer_with_wrong_curve();
 
     let error = enforce_signature_alg_for_signer(SIGNATURE_ED25519, &signer).unwrap_err();
     assert!(

@@ -192,13 +192,12 @@ fn check_signature_alg(content: &EncContent, subject: &DoctorSubject) -> Option<
 }
 
 fn build_signature_alg_check(alg: SigAlg, subject: &DoctorSubject) -> DoctorCheck {
-    let message = if alg.is_hybrid() {
-        format!(
+    let message = match alg {
+        SigAlg::MlDsa65Ed25519 => format!(
             "Signed with the hybrid post-quantum signature ({})",
             alg.as_str()
-        )
-    } else {
-        format!("Signed with Ed25519 ({})", alg.as_str())
+        ),
+        SigAlg::Ed25519 => format!("Signed with Ed25519 ({})", alg.as_str()),
     };
     DoctorCheck::ok(
         "artifact.signature_alg",

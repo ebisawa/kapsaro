@@ -90,10 +90,7 @@
       "description": "Base64url (no padding) encoding of 3373 bytes (4498 characters)"
     },
     "ssh_attestation_sig": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$",
-      "minLength": 86,
-      "maxLength": 86,
+      "$ref": "#/$defs/b64url_64",
       "description": "Base64url (no padding) encoding of an SSH key signature of 64 bytes (86 characters)"
     },
     "payload_aead": {
@@ -143,6 +140,19 @@
         "pub": { "$ref": "#/$defs/b64url_1984" }
       },
       "required": ["kty", "alg", "pub"]
+    },
+    "sig_by_alg": {
+      "description": "The length of the raw signature in sig is fixed by alg",
+      "if": {
+        "properties": { "alg": { "const": "mldsa65-ed25519-sha512" } },
+        "required": ["alg"]
+      },
+      "then": {
+        "properties": { "sig": { "$ref": "#/$defs/b64url_3373" } }
+      },
+      "else": {
+        "properties": { "sig": { "$ref": "#/$defs/b64url_64" } }
+      }
     },
     "wrap_item": {
       "type": "object",

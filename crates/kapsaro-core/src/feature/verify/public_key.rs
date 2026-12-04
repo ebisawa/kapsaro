@@ -33,11 +33,6 @@ pub struct VerifiedPublicKeyForVerification {
     pub warnings: Vec<String>,
 }
 
-struct PublicKeySelfSignatureVerification {
-    proof: SelfSignatureProof,
-    sig_public_key: SigPublicKey,
-}
-
 pub(crate) const KEYSTORE_SIBLING_PUBLIC_KEY_CONTEXT: &str = "keystore sibling public.json";
 pub(crate) const EMBEDDED_SIGNER_PUB_CONTEXT: &str = "embedded signer_pub";
 pub(crate) const WORKSPACE_ACTIVE_MEMBER_RECIPIENT_CONTEXT: &str =
@@ -51,7 +46,7 @@ pub(crate) const TRUST_STORE_KEYSTORE_PUBLIC_KEY_CONTEXT: &str = "trust store ke
 fn verify_public_key_self_signature_context(
     public_key: &PublicKey,
     context: &str,
-) -> Result<PublicKeySelfSignatureVerification> {
+) -> Result<SelfSignatureProof> {
     verify_derived_kid(public_key)?;
     decode_kem_public_key(&public_key.protected.keys.kem)?;
     log_public_key_verification(public_key, context, "self-signature");
@@ -70,10 +65,7 @@ fn verify_public_key_self_signature_context(
         Error::build_crypto_error_with_source("PublicKey self-signature verification failed", e)
     })?;
 
-    Ok(PublicKeySelfSignatureVerification {
-        proof: SelfSignatureProof::new(),
-        sig_public_key,
-    })
+    Ok(SelfSignatureProof::new())
 }
 
 pub fn verify_public_key_with_attestation_context(
@@ -89,7 +81,7 @@ fn verify_signing_public_key_context(
     public_key: &PublicKey,
     context: &str,
 ) -> Result<VerifiedSigningPublicKey> {
-    let verified = verify_public_key_self_signature_context(public_key, context)?;
+    let self_signature_proof = verify_public_key_self_signature_context(public_key, context)?;
 
     // Verify attestation
     log_public_key_verification(public_key, context, "attestation");
@@ -109,13 +101,20 @@ fn verify_signing_public_key_context(
     let attested_statement =
         AttestedKeyStatement::new(public_key.protected.keys.clone(), AttestationProof::new());
 
-    let attested =
-        VerifiedPublicKeyAttested::new(public_key.clone(), verified.proof, attested_statement);
+    let attested = VerifiedPublicKeyAttested::new(
+        public_key.clone(),
+        self_signature_proof,
+        attested_statement,
+    );
 
-    Ok(VerifiedSigningPublicKey::new(
-        attested,
-        verified.sig_public_key,
-    ))
+    Ok(VerifiedSigningPublicKey::new(attested))
+}
+
+/// Decode the signing public key of a verified key for signature verification.
+pub(crate) fn decode_verified_sig_public_key(
+    verified: &VerifiedSigningPublicKey,
+) -> Result<SigPublicKey> {
+    decode_sig_public_key(&verified.document().protected.keys.sig)
 }
 
 pub fn verify_public_key_for_verification_context(

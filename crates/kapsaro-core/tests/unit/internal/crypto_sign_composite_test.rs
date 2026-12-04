@@ -103,17 +103,15 @@ fn test_sign_composite_with_failing_rng_reports_the_uniform_signing_error() {
 }
 
 #[test]
-fn test_verify_composite_with_flipped_mldsa_bit_fails() {
-    let (public_key, mut signature) = signed(1);
-    signature[100] ^= 0x01;
-    assert!(verify_composite(&public_key, &[], MESSAGE, &signature).is_err());
-}
-
-#[test]
-fn test_verify_composite_with_flipped_ed25519_bit_fails() {
-    let (public_key, mut signature) = signed(1);
-    signature[MLDSA65_SIGNATURE_SIZE + 5] ^= 0x01;
-    assert!(verify_composite(&public_key, &[], MESSAGE, &signature).is_err());
+fn test_verify_composite_with_a_flipped_bit_in_either_signature_part_fails() {
+    for (part, index) in [("ml-dsa", 100), ("ed25519", MLDSA65_SIGNATURE_SIZE + 5)] {
+        let (public_key, mut signature) = signed(1);
+        signature[index] ^= 0x01;
+        assert!(
+            verify_composite(&public_key, &[], MESSAGE, &signature).is_err(),
+            "flipped {part} bit must fail"
+        );
+    }
 }
 
 #[test]
@@ -135,19 +133,22 @@ fn test_verify_composite_with_overlong_context_fails() {
 }
 
 #[test]
-fn test_verify_composite_with_replaced_mldsa_key_half_fails() {
-    let (mut public_key, signature) = signed(1);
-    let (_, other) = new_key(2);
-    public_key[..MLDSA65_PUBLIC_KEY_SIZE].copy_from_slice(&other[..MLDSA65_PUBLIC_KEY_SIZE]);
-    assert!(verify_composite(&public_key, &[], MESSAGE, &signature).is_err());
-}
-
-#[test]
-fn test_verify_composite_with_replaced_ed25519_key_half_fails() {
-    let (mut public_key, signature) = signed(1);
-    let (_, other) = new_key(2);
-    public_key[MLDSA65_PUBLIC_KEY_SIZE..].copy_from_slice(&other[MLDSA65_PUBLIC_KEY_SIZE..]);
-    assert!(verify_composite(&public_key, &[], MESSAGE, &signature).is_err());
+fn test_verify_composite_with_either_key_half_replaced_fails() {
+    for (half, range) in [
+        ("ml-dsa", 0..MLDSA65_PUBLIC_KEY_SIZE),
+        (
+            "ed25519",
+            MLDSA65_PUBLIC_KEY_SIZE..COMPOSITE_PUBLIC_KEY_SIZE,
+        ),
+    ] {
+        let (mut public_key, signature) = signed(1);
+        let (_, other) = new_key(2);
+        public_key[range.clone()].copy_from_slice(&other[range]);
+        assert!(
+            verify_composite(&public_key, &[], MESSAGE, &signature).is_err(),
+            "replaced {half} key half must fail"
+        );
+    }
 }
 
 #[test]

@@ -61,20 +61,16 @@ fn test_verify_trust_store_signed_with_either_key_kind_verifies() {
     }
 }
 
-fn assert_composite_signature_with_byte_flipped_fails(index: usize) {
-    let mut store = build_signed_store(SigKeyKind::MlDsa65Ed25519);
-    store.doc.signature.sig = flip_signature_byte(&store.doc.signature.sig, index);
-    assert!(verify_trust_store(&store.doc, &store.signer_keys).is_err());
-}
-
 #[test]
-fn test_verify_trust_store_with_only_the_mldsa_part_tampered_fails() {
-    assert_composite_signature_with_byte_flipped_fails(0);
-}
-
-#[test]
-fn test_verify_trust_store_with_only_the_ed25519_part_tampered_fails() {
-    assert_composite_signature_with_byte_flipped_fails(MLDSA65_SIGNATURE_SIZE + 5);
+fn test_verify_trust_store_with_only_one_signature_part_tampered_fails() {
+    for (part, index) in [("ml-dsa", 0), ("ed25519", MLDSA65_SIGNATURE_SIZE + 5)] {
+        let mut store = build_signed_store(SigKeyKind::MlDsa65Ed25519);
+        store.doc.signature.sig = flip_signature_byte(&store.doc.signature.sig, index);
+        assert!(
+            verify_trust_store(&store.doc, &store.signer_keys).is_err(),
+            "tampered {part} part must fail"
+        );
+    }
 }
 
 #[test]

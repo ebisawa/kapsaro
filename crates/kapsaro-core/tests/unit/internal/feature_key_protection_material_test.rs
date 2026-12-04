@@ -5,6 +5,7 @@
 
 use super::serialize_private_key_plaintext;
 use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
 use crate::feature::key::material::{build_private_key_plaintext, generate_keypairs};
 use crate::feature::key::protection::material::FreshPrivateKeyProtectionMaterial;
 
@@ -31,7 +32,7 @@ fn test_generate_salt_randomness() {
 #[test]
 fn test_plaintext_serialization_matches_the_json_of_both_kinds() {
     for kind in [KemKeyKind::X25519, KemKeyKind::XWing] {
-        let keypairs = generate_keypairs(kind, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+        let keypairs = generate_keypairs(kind, SigKeyKind::Ed25519).unwrap();
         let plaintext =
             build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk)
                 .unwrap();

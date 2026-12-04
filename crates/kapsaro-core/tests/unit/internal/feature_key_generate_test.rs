@@ -167,8 +167,7 @@ fn build_protected_without_kid_value(
 }
 
 fn generate_test_key_statement() -> (IdentityKeys, Attestation, KeypairMaterial) {
-    let keypairs =
-        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
     let attestation = Attestation {
         method: ATTESTATION_METHOD_SSH_SIGN.to_string(),
@@ -490,8 +489,7 @@ fn test_save_and_activate_no_activate() {
 
 #[test]
 fn test_generate_keypairs() {
-    let keypairs =
-        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     assert_eq!(keypairs.kem_pk.kind(), KemKeyKind::X25519);
     assert_eq!(keypairs.kem_pk.as_slice().len(), 32);
     assert_eq!(keypairs.sig_pk.as_slice().len(), 32);
@@ -508,8 +506,7 @@ fn test_generate_keypairs_composite_signing_key() {
 
 #[test]
 fn test_generate_keypairs_xwing() {
-    let keypairs =
-        generate_keypairs(KemKeyKind::XWing, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::XWing, SigKeyKind::Ed25519).unwrap();
     assert_eq!(keypairs.kem_sk.kind(), KemKeyKind::XWing);
     assert_eq!(keypairs.kem_pk.kind(), KemKeyKind::XWing);
     assert_eq!(keypairs.kem_pk.as_slice().len(), 1216);
@@ -557,8 +554,7 @@ fn test_build_identity_keys_xwing() {
 
 #[test]
 fn test_build_private_key_plaintext_xwing_matches_public_key() {
-    let keypairs =
-        generate_keypairs(KemKeyKind::XWing, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::XWing, SigKeyKind::Ed25519).unwrap();
 
     let plaintext =
         build_private_key_plaintext(&keypairs.kem_sk, &keypairs.sig_seed, &keypairs.sig_pk)
@@ -576,8 +572,7 @@ fn test_build_private_key_plaintext_xwing_matches_public_key() {
 
 #[test]
 fn test_kid_derivation_follows_the_akp_kem_key() {
-    let keypairs =
-        generate_keypairs(KemKeyKind::XWing, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::XWing, SigKeyKind::Ed25519).unwrap();
     let attestation = Attestation {
         method: ATTESTATION_METHOD_SSH_SIGN.to_string(),
         pub_: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE".to_string(),
@@ -607,9 +602,7 @@ fn test_kid_derivation_follows_the_akp_kem_key() {
 fn test_build_public_key() {
     let (_temp_dir, keypairs) = {
         let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-        let keypairs =
-            generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519)
-                .unwrap();
+        let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
         (temp_dir, keypairs)
     };
     let keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();

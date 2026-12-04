@@ -127,27 +127,22 @@ fn test_a_public_key_with_another_signing_key_of_the_same_kind_error() {
 }
 
 #[test]
-fn test_a_composite_key_differing_in_the_mldsa_half_only_error() {
-    let (mut plaintext, public_key) = build_key_pair_of_kind(SigKeyKind::MlDsa65Ed25519);
-    let published = stored_seed_bytes(&plaintext);
-    let other = another_composite_seed_bytes();
-    let seed = composite_seed(&other[..MLDSA65_SEED_SIZE], &published[MLDSA65_SEED_SIZE..]);
-    store_sig_seed(&mut plaintext, &seed);
+fn test_a_composite_key_differing_in_one_half_only_error() {
+    for half in ["ml-dsa", "ed25519"] {
+        let (mut plaintext, public_key) = build_key_pair_of_kind(SigKeyKind::MlDsa65Ed25519);
+        let published = stored_seed_bytes(&plaintext);
+        let other = another_composite_seed_bytes();
+        let seed = if half == "ml-dsa" {
+            composite_seed(&other[..MLDSA65_SEED_SIZE], &published[MLDSA65_SEED_SIZE..])
+        } else {
+            composite_seed(&published[..MLDSA65_SEED_SIZE], &other[MLDSA65_SEED_SIZE..])
+        };
+        store_sig_seed(&mut plaintext, &seed);
 
-    let error = verify_private_sig_matches_public_key(&plaintext, &public_key).unwrap_err();
-    assert_private_key_mismatch(error);
-}
-
-#[test]
-fn test_a_composite_key_differing_in_the_ed25519_half_only_error() {
-    let (mut plaintext, public_key) = build_key_pair_of_kind(SigKeyKind::MlDsa65Ed25519);
-    let published = stored_seed_bytes(&plaintext);
-    let other = another_composite_seed_bytes();
-    let seed = composite_seed(&published[..MLDSA65_SEED_SIZE], &other[MLDSA65_SEED_SIZE..]);
-    store_sig_seed(&mut plaintext, &seed);
-
-    let error = verify_private_sig_matches_public_key(&plaintext, &public_key).unwrap_err();
-    assert_private_key_mismatch(error);
+        let error = verify_private_sig_matches_public_key(&plaintext, &public_key)
+            .expect_err(&format!("{half} half mismatch must be rejected"));
+        assert_private_key_mismatch(error);
+    }
 }
 
 #[test]

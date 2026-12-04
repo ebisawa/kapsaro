@@ -70,33 +70,28 @@ fn test_verify_sig_consistency_rejects_public_key_of_another_kind() {
 }
 
 #[test]
-fn test_verify_sig_consistency_rejects_a_mismatch_in_the_mldsa_half_only() {
-    let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
-    let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
-    // ML-DSA seed of the other key, Ed25519 seed of this key.
-    let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
-    mixed[..MLDSA65_SEED_SIZE].copy_from_slice(&other_seed.as_bytes()[..MLDSA65_SEED_SIZE]);
-    mixed[MLDSA65_SEED_SIZE..].copy_from_slice(&seed.as_bytes()[MLDSA65_SEED_SIZE..]);
-    let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
-    assert_error_contains(
-        verify_sig_consistency(&mixed, &public),
-        "key pair inconsistency",
-    );
-}
-
-#[test]
-fn test_verify_sig_consistency_rejects_a_mismatch_in_the_ed25519_half_only() {
-    let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
-    let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
-    // ML-DSA seed of this key, Ed25519 seed of the other key.
-    let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
-    mixed[..MLDSA65_SEED_SIZE].copy_from_slice(&seed.as_bytes()[..MLDSA65_SEED_SIZE]);
-    mixed[MLDSA65_SEED_SIZE..].copy_from_slice(&other_seed.as_bytes()[MLDSA65_SEED_SIZE..]);
-    let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
-    assert_error_contains(
-        verify_sig_consistency(&mixed, &public),
-        "key pair inconsistency",
-    );
+fn test_verify_sig_consistency_rejects_a_mismatch_in_one_half_only() {
+    // Each case names the half whose seed comes from the other key.
+    for (half, other_range) in [
+        ("ml-dsa", 0..MLDSA65_SEED_SIZE),
+        ("ed25519", MLDSA65_SEED_SIZE..COMPOSITE_SEED_SIZE),
+    ] {
+        let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+        let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
+        let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
+        mixed.copy_from_slice(seed.as_bytes());
+        mixed[other_range.clone()].copy_from_slice(&other_seed.as_bytes()[other_range]);
+        let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
+        let result = verify_sig_consistency(&mixed, &public);
+        let message = match result {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("{half} half mismatch must be rejected"),
+        };
+        assert!(
+            message.contains("key pair inconsistency"),
+            "{half}: got: {message}"
+        );
+    }
 }
 
 #[test]

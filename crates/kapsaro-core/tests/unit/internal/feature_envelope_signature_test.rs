@@ -226,19 +226,16 @@ fn test_kv_signature_for_both_kinds_roundtrip() {
 }
 
 #[test]
-fn test_composite_signature_with_only_the_mldsa_part_tampered_fails() {
-    let signing_key = generate_signing_key(SigKeyKind::MlDsa65Ed25519);
-    let (document, mut signature) = sign_kv_with(&signing_key);
-    tamper_signature_byte(&mut signature, 0);
-    assert!(verify_kv_signature(&document, signing_key.public_key(), &signature).is_err());
-}
-
-#[test]
-fn test_composite_signature_with_only_the_ed25519_part_tampered_fails() {
-    let signing_key = generate_signing_key(SigKeyKind::MlDsa65Ed25519);
-    let (document, mut signature) = sign_kv_with(&signing_key);
-    tamper_signature_byte(&mut signature, MLDSA65_SIGNATURE_SIZE + 5);
-    assert!(verify_kv_signature(&document, signing_key.public_key(), &signature).is_err());
+fn test_composite_signature_with_only_one_part_tampered_fails() {
+    for (part, index) in [("ml-dsa", 0), ("ed25519", MLDSA65_SIGNATURE_SIZE + 5)] {
+        let signing_key = generate_signing_key(SigKeyKind::MlDsa65Ed25519);
+        let (document, mut signature) = sign_kv_with(&signing_key);
+        tamper_signature_byte(&mut signature, index);
+        assert!(
+            verify_kv_signature(&document, signing_key.public_key(), &signature).is_err(),
+            "tampered {part} part must fail"
+        );
+    }
 }
 
 #[test]

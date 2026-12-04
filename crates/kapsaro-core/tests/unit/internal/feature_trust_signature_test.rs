@@ -30,8 +30,7 @@ fn build_self_signed_public_key(
     let sig_x = encode_base64url_nopad(signing_key.public_key().as_slice());
 
     // Generate X25519 KEM key pair
-    let keypairs =
-        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let kem_x = encode_base64url_nopad(keypairs.kem_pk.as_slice());
 
     let identity_keys = IdentityKeys {

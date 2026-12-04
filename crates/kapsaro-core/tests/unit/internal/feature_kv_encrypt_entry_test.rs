@@ -4,7 +4,7 @@
 //! Unit tests for feature/encrypt/kv entry operations (set/unset) via KvDocumentBuilder
 
 use crate::crypto::kem::KemKeyKind;
-use crate::crypto::sign::{sign_detached_bytes, SigningKey};
+use crate::crypto::sign::{sign_detached_bytes, SigKeyKind, SigningKey};
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::key::material::generate_keypairs;
@@ -39,8 +39,7 @@ fn build_dummy_signer_pub(
 
     let vk = signing_key.public_key();
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs =
-        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
 
     PublicKey {
@@ -84,8 +83,7 @@ fn build_verified_recipient_key_for_test(
     use crate::test_support::domain::public_key::build_unverified_recipient_key;
 
     let b64url = |b: &[u8]| encode_base64url_nopad(b);
-    let keypairs =
-        generate_keypairs(KemKeyKind::X25519, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(KemKeyKind::X25519, SigKeyKind::Ed25519).unwrap();
     let kem_pk = &keypairs.kem_pk;
     let vk = signing_key.public_key();
 

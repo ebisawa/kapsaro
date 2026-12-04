@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::SigKeyKind;
 use crate::feature::context::expiry::{
     build_recipient_key_expiry_warning, enforce_recipient_key_not_expired,
 };
@@ -75,7 +76,7 @@ fn build_test_public_key_with(
     let (ssh_temp, ssh_priv, ssh_pub_content) = generate_ssh_keypair();
     let ssh_context = build_test_ssh_context(&ssh_priv, &ssh_pub_content);
 
-    let keypairs = generate_keypairs(kem_kind, crate::crypto::sign::SigKeyKind::Ed25519).unwrap();
+    let keypairs = generate_keypairs(kem_kind, SigKeyKind::Ed25519).unwrap();
     let mut keys = build_identity_keys(&keypairs.kem_pk, &keypairs.sig_pk).unwrap();
     tweak_kem(&mut keys.kem);
     let attestation = build_attestation(

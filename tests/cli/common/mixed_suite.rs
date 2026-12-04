@@ -1,8 +1,8 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-// Fixtures for workspaces that mix X-Wing and X25519 members in CLI integration tests.
-// Adds a member, approves the rewrap and the member key through the interactive prompts.
+// Shared CLI test fixture for workspaces of any key kind, including mixed X-Wing and X25519 members.
+// Provides `Fixture::with_init_args`, runs doctor and finds a doctor check.
 
 use super::execution::{cmd, kapsaro_std_cmd, run_command_with_pty, run_command_with_pty_script};
 use super::review::set_value_with_member_set_review;

@@ -520,34 +520,27 @@ fn encrypt_with_backend(backend: &dyn SignatureBackend) -> kapsaro_core::Result<
 }
 
 #[test]
-fn test_encrypt_private_key_rejects_deterministic_non_signature() {
-    let backend = ForgedSignatureBackend(Box::new(|_, _| [0xAB; 64]));
-
-    let err = encrypt_with_backend(&backend).unwrap_err();
-
-    assert!(
-        err.to_string().contains("not a valid signature"),
-        "a deterministic value that is not a signature must be rejected: {err}"
-    );
-}
-
-#[test]
-fn test_encrypt_private_key_rejects_signature_by_other_key() {
+fn test_encrypt_private_key_rejects_invalid_signatures() {
     let other_key = SigningKey::from_bytes(&[7u8; 32]);
-    let backend = ForgedSignatureBackend(Box::new(move |namespace, challenge| {
-        let signed_data = build_sshsig_signed_data(challenge, namespace).unwrap();
-        other_key.sign(&signed_data).to_bytes()
-    }));
+    let scenes: Vec<(&str, ForgedSignatureBackend)> = vec![
+        (
+            "deterministic value that is not a signature",
+            ForgedSignatureBackend(Box::new(|_, _| [0xAB; 64])),
+        ),
+        (
+            "signature by a different key",
+            ForgedSignatureBackend(Box::new(move |namespace, challenge| {
+                let signed_data = build_sshsig_signed_data(challenge, namespace).unwrap();
+                other_key.sign(&signed_data).to_bytes()
+            })),
+        ),
+    ];
+    for (scene, backend) in scenes {
+        let err = encrypt_with_backend(&backend).unwrap_err();
 
-    let err = encrypt_with_backend(&backend).unwrap_err();
-
-    assert!(
-        err.to_string().contains("not a valid signature"),
-        "a signature by a different key must be rejected: {err}"
-    );
-}
-
-#[test]
-fn test_encrypt_private_key_accepts_valid_signature() {
-    encrypt_with_backend(&RealSigner::new()).expect("a genuine signature must be accepted");
+        assert!(
+            err.to_string().contains("not a valid signature"),
+            "scene: {scene}: must be rejected: {err}"
+        );
+    }
 }

@@ -290,8 +290,8 @@ fn apply_rewrap_operation_plan<E: RewrapExecutor>(
 
 /// Regenerate the master key when the plan calls for it, before any recipient is added.
 ///
-/// The regeneration wraps the new key for every target member under its
-/// current key, so rewriting stale wraps is needed only while the key is kept.
+/// The regeneration wraps the new key for every recipient that stays in the
+/// document under its current key, so rewriting stale wraps is needed only while the key is kept.
 fn apply_key_step<E: RewrapExecutor>(executor: &mut E, plan: &RewrapOperationPlan) -> Result<()> {
     match plan.master_key() {
         MasterKeyContinuity::Rotated => {

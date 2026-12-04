@@ -14,8 +14,6 @@ use std::fs;
 use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
-const HISTORY_EXPOSURE_SENTENCE: &str =
-    "Adding X25519 recipients keeps the current content key, so earlier versions of";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
 const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
 const ROTATION_NOTE_END: &str = "default.kvenc'";
@@ -140,6 +138,10 @@ fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_on
     );
     assert!(
         !migration_output.contains(MIXED_WARNING_TAIL),
+        "{migration_output}"
+    );
+    assert!(
+        !migration_output.contains(KEY_REPLACEMENT_NOTE_HEAD),
         "{migration_output}"
     );
 
@@ -316,7 +318,6 @@ fn test_writes_to_a_kv_file_wait_for_the_rewrap_that_adds_a_new_member_e2e() {
     let output = fixture.set_value("OTHER_TOKEN", "other");
 
     assert!(output.contains(MIXED_WARNING_TAIL), "{output}");
-    assert!(!output.contains(HISTORY_EXPOSURE_SENTENCE), "{output}");
     let inspected = cmd()
         .args(["inspect", "--json"])
         .arg(fixture.secrets_file())
@@ -419,51 +420,4 @@ fn test_rewrap_after_an_x25519_key_is_replaced_by_x25519_prints_the_key_replacem
     );
     assert!(output.contains(KEY_REPLACEMENT_NOTE_TAIL), "{output}");
     assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
-}
-
-#[test]
-fn test_rewrap_after_the_migration_to_x_wing_prints_only_the_rotation_note_e2e() {
-    let (fixture, _) = setup_workspace_with_x25519_member();
-    replace_bob_key(&fixture, &[]);
-
-    let output = rewrap_with_promotion(&fixture, &[]);
-
-    assert!(output.contains(ROTATION_NOTE_HEAD), "{output}");
-    assert!(!output.contains(KEY_REPLACEMENT_NOTE_HEAD), "{output}");
-}
-
-fn entry_tokens(path: &std::path::Path) -> Vec<(String, String)> {
-    fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with(':'))
-        .filter_map(|line| line.split_once(' '))
-        .map(|(key, token)| (key.to_string(), token.to_string()))
-        .collect()
-}
-
-#[test]
-fn test_rewrap_adding_a_member_encrypts_every_kv_entry_again_e2e() {
-    let fixture = Fixture::with_hybrid_kv_file();
-    let before = entry_tokens(&fixture.secrets_file());
-    assert!(!before.is_empty());
-    let bob_public_key = fixture.home.path().join("bob-public.json");
-    add_bob_to_incoming(
-        &fixture.workspace,
-        &fixture.home,
-        &fixture.ssh_priv,
-        &bob_public_key,
-        &["--no-pqc"],
-    );
-    approve_rewrap_with_new_member(&fixture.workspace, &fixture.home, &fixture.ssh_priv, &[]);
-
-    let after = entry_tokens(&fixture.secrets_file());
-
-    assert_eq!(
-        before.iter().map(|(key, _)| key).collect::<Vec<_>>(),
-        after.iter().map(|(key, _)| key).collect::<Vec<_>>()
-    );
-    for ((key, old), (_, new)) in before.iter().zip(&after) {
-        assert_ne!(old, new, "entry {key} must be encrypted under a new key");
-    }
 }

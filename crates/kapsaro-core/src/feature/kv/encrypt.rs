@@ -31,17 +31,11 @@ pub(crate) enum KvDocumentIdentity<'a> {
 }
 
 impl KvDocumentIdentity<'_> {
-    fn sid(&self) -> Uuid {
+    /// Decide the sid and creation time once, so a new sid is generated only one time.
+    fn build_sid_and_created_at(&self, now: &str) -> (Uuid, String) {
         match self {
-            Self::New => Uuid::new_v4(),
-            Self::Inherit(head) => head.sid,
-        }
-    }
-
-    fn created_at(&self, now: &str) -> String {
-        match self {
-            Self::New => now.to_string(),
-            Self::Inherit(head) => head.created_at.clone(),
+            Self::New => (Uuid::new_v4(), now.to_string()),
+            Self::Inherit(head) => (head.sid, head.created_at.clone()),
         }
     }
 }
@@ -52,7 +46,7 @@ pub(crate) fn build_kv_encryption(
     identity: KvDocumentIdentity<'_>,
     timestamp: &str,
 ) -> Result<(MasterKey, KvHeader, KvWrap)> {
-    let sid = identity.sid();
+    let (sid, created_at) = identity.build_sid_and_created_at(timestamp);
     // Generate master key
     let master_key_bytes = generate_secret_array::<32>()?;
     let master_key = MasterKey::from_zeroizing(master_key_bytes);
@@ -63,7 +57,7 @@ pub(crate) fn build_kv_encryption(
         alg: KvFileAlgorithm {
             aead: algorithm::AEAD_XCHACHA20_POLY1305.to_string(),
         },
-        created_at: identity.created_at(timestamp),
+        created_at,
         updated_at: timestamp.to_string(),
     };
 
@@ -87,6 +81,7 @@ pub(crate) enum EntryDisclosure<'a> {
     PerEntry(&'a HashMap<String, bool>),
 }
 
+#[cfg(test)]
 impl From<bool> for EntryDisclosure<'_> {
     fn from(disclosed: bool) -> Self {
         Self::Uniform(disclosed)

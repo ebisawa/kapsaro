@@ -10,8 +10,8 @@ pub use crate::feature::envelope::suite::{MixedSuiteWarning, SuiteNotice};
 
 use crate::feature::envelope::suite::{assess_wrap_suites, MasterKeyContinuity, WrapSuiteSet};
 use crate::model::public_key::VerifiedRecipientKey;
+use crate::service::artifact::rotation_advice::format_rotation_advice;
 use crate::support::path::format_finding_path;
-use crate::support::shell::format_option_command;
 use crate::Result;
 
 /// The notice for a document written for exactly these recipients.
@@ -70,12 +70,7 @@ impl SuiteNotice {
             let lead = format!(
                 "Note: All recipients of {shown} now use hybrid post-quantum keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, "
             );
-            match format_option_command("kapsaro rewrap --rotate-key", "--target", path) {
-                Some(command) => format!("{lead}run: {command}"),
-                None => format!(
-                    "{lead}run kapsaro rewrap --rotate-key with --target naming this file (no command is shown because the path holds bytes that are not valid UTF-8 or contains characters that cannot be displayed safely)"
-                ),
-            }
+            format_rotation_advice(&lead, path)
         })
     }
 }

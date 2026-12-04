@@ -276,51 +276,44 @@ fn test_verify_sshsig_raw_signature_accepts_genuine_signature() {
 }
 
 #[test]
-fn test_verify_sshsig_raw_signature_rejects_fixed_bytes() {
-    let ssh_pubkey = ssh_public_key_text(&test_signing_key());
-    let sig = Ed25519RawSignature::new([0xAB; 64]);
-
-    let error = verify_sshsig_raw_signature(
-        &ssh_pubkey,
-        SSHSIG_TEST_NAMESPACE,
-        SSHSIG_TEST_MESSAGE,
-        &sig,
-    )
-    .unwrap_err();
-
-    assert!(error.to_string().contains("signature verification failed"));
-}
-
-#[test]
-fn test_verify_sshsig_raw_signature_rejects_other_key() {
-    let ssh_pubkey = ssh_public_key_text(&test_signing_key());
-    let other_key = SigningKey::from_bytes(&[8u8; 32]);
-    let sig = sign_sshsig_raw(&other_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE);
-
-    assert!(verify_sshsig_raw_signature(
-        &ssh_pubkey,
-        SSHSIG_TEST_NAMESPACE,
-        SSHSIG_TEST_MESSAGE,
-        &sig
-    )
-    .is_err());
-}
-
-#[test]
-fn test_verify_sshsig_raw_signature_rejects_other_namespace_and_message() {
+fn test_verify_sshsig_raw_signature_rejects_mismatches() {
     let signing_key = test_signing_key();
     let ssh_pubkey = ssh_public_key_text(&signing_key);
-    let sig = sign_sshsig_raw(&signing_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE);
+    let other_key = SigningKey::from_bytes(&[8u8; 32]);
+    let genuine = sign_sshsig_raw(&signing_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE);
+    let scenes = [
+        (
+            "fixed bytes as signature",
+            Ed25519RawSignature::new([0xAB; 64]),
+            SSHSIG_TEST_NAMESPACE,
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "signature by another key",
+            sign_sshsig_raw(&other_key, SSHSIG_TEST_NAMESPACE, SSHSIG_TEST_MESSAGE),
+            SSHSIG_TEST_NAMESPACE,
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "another namespace",
+            genuine.clone(),
+            "other-namespace",
+            SSHSIG_TEST_MESSAGE,
+        ),
+        (
+            "another message",
+            genuine,
+            SSHSIG_TEST_NAMESPACE,
+            b"other message".as_slice(),
+        ),
+    ];
+    for (scene, sig, namespace, message) in scenes {
+        let error = verify_sshsig_raw_signature(&ssh_pubkey, namespace, message, &sig)
+            .expect_err("a mismatching signature must be rejected");
 
-    assert!(
-        verify_sshsig_raw_signature(&ssh_pubkey, "other-namespace", SSHSIG_TEST_MESSAGE, &sig)
-            .is_err()
-    );
-    assert!(verify_sshsig_raw_signature(
-        &ssh_pubkey,
-        SSHSIG_TEST_NAMESPACE,
-        b"other message",
-        &sig
-    )
-    .is_err());
+        assert!(
+            error.to_string().contains("signature verification failed"),
+            "scene: {scene}: must fail signature verification: {error}"
+        );
+    }
 }

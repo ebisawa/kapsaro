@@ -744,24 +744,24 @@ fn test_parse_kv_tokens_accept_canonical_json() {
     }
 }
 
-#[test]
-fn test_parse_kv_tokens_reject_whitespace_in_json() {
-    let values = canonical_kv_token_values();
-    for ((name, parse), value) in kv_token_parsers().into_iter().zip(values.iter()) {
-        let token = encode_reserialized(value, insert_space_after_first_brace);
-        let error = parse(&token).unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::Schema, "{name}");
-        assert!(error.format_user_message().contains("canonical"), "{name}");
-    }
-}
+type Reserializer = fn(&str) -> String;
 
 #[test]
-fn test_parse_kv_tokens_reject_reordered_members() {
+fn test_parse_kv_tokens_reject_non_canonical_json() {
+    let reserializers: [(&str, Reserializer); 2] = [
+        ("whitespace", insert_space_after_first_brace),
+        ("reordered members", reverse_members),
+    ];
     let values = canonical_kv_token_values();
-    for ((name, parse), value) in kv_token_parsers().into_iter().zip(values.iter()) {
-        let token = encode_reserialized(value, reverse_members);
-        let error = parse(&token).unwrap_err();
-        assert_eq!(error.kind(), crate::ErrorKind::Schema, "{name}");
-        assert!(error.format_user_message().contains("canonical"), "{name}");
+    for (scene, reserialize) in reserializers {
+        for ((name, parse), value) in kv_token_parsers().into_iter().zip(values.iter()) {
+            let token = encode_reserialized(value, reserialize);
+            let error = parse(&token).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::Schema, "{scene}: {name}");
+            assert!(
+                error.format_user_message().contains("canonical"),
+                "{scene}: {name}"
+            );
+        }
     }
 }

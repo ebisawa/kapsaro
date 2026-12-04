@@ -1259,7 +1259,7 @@ fn test_rewrap_suite_assessment_treats_a_removed_recipient_as_a_new_content_key(
 }
 
 fn key_replacement_of(
-    kind: crate::service::artifact::verified::EncArtifactKind,
+    kind: EncArtifactKind,
     replaced: &[&str],
     options: RewrapOptions,
 ) -> Option<crate::service::artifact::key_replacement_notice::KeyReplacementNotice> {
@@ -1272,8 +1272,6 @@ fn key_replacement_of(
 
 #[test]
 fn test_key_replacement_notice_names_the_replaced_recipients_of_a_kv_artifact() {
-    use crate::service::artifact::verified::EncArtifactKind;
-
     let notice = key_replacement_of(EncArtifactKind::Kv, &[BOB], RewrapOptions::new()).unwrap();
 
     assert_eq!(notice.replaced_recipients, vec![BOB.to_string()]);
@@ -1281,8 +1279,6 @@ fn test_key_replacement_notice_names_the_replaced_recipients_of_a_kv_artifact() 
 
 #[test]
 fn test_key_replacement_notice_is_not_owed_for_a_file_artifact() {
-    use crate::service::artifact::verified::EncArtifactKind;
-
     assert_eq!(
         key_replacement_of(EncArtifactKind::File, &[BOB], RewrapOptions::new()),
         None
@@ -1291,8 +1287,6 @@ fn test_key_replacement_notice_is_not_owed_for_a_file_artifact() {
 
 #[test]
 fn test_key_replacement_notice_is_not_owed_when_the_content_key_is_regenerated() {
-    use crate::service::artifact::verified::EncArtifactKind;
-
     let options = RewrapOptions::new().with_rotate_key(true);
     assert_eq!(
         key_replacement_of(EncArtifactKind::Kv, &[BOB], options),
@@ -1302,8 +1296,6 @@ fn test_key_replacement_notice_is_not_owed_when_the_content_key_is_regenerated()
 
 #[test]
 fn test_key_replacement_notice_yields_to_the_suite_rotation_advice() {
-    use crate::service::artifact::verified::EncArtifactKind;
-
     let notice = key_replacement_of(EncArtifactKind::Kv, &[ALICE, BOB], RewrapOptions::new());
 
     assert_eq!(notice, None);

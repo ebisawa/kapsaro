@@ -10,9 +10,9 @@ use crate::feature::envelope::suite::SuiteNotice;
 use crate::feature::rewrap::rewrap_replaced_key_handles;
 use crate::model::common::WrapItem;
 use crate::model::public_key::VerifiedRecipientKey;
+use crate::service::artifact::rotation_advice::format_rotation_advice;
 use crate::service::artifact::verified::EncArtifactKind;
 use crate::support::path::format_finding_path;
-use crate::support::shell::format_option_command;
 
 /// Recipients whose key was replaced under the same handle in a rewrap that kept the content key.
 ///
@@ -50,21 +50,13 @@ impl KeyReplacementNotice {
     }
 
     /// The advice to rotate the content key of the artifact at `path`.
-    ///
-    /// The suggested command names the absolute path as one quoted shell word.
-    /// When no safe command exists the advice says so instead of showing one.
     pub fn note(&self, path: &Path) -> String {
         let shown = format_finding_path(path);
         let lead = format!(
             "Note: {shown} keeps its content key (MK) although the keys of these recipients were replaced: {}. Anyone who holds a replaced private key and an earlier version of this file from Git history can also read entries added from now on. If a replaced key may have leaked, ",
             self.replaced_recipients.join(", ")
         );
-        match format_option_command("kapsaro rewrap --rotate-key", "--target", path) {
-            Some(command) => format!("{lead}run: {command}"),
-            None => format!(
-                "{lead}run kapsaro rewrap --rotate-key with --target naming this file (no command is shown because the path holds bytes that are not valid UTF-8 or contains characters that cannot be displayed safely)"
-            ),
-        }
+        format_rotation_advice(&lead, path)
     }
 }
 

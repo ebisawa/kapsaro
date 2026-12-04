@@ -184,7 +184,7 @@ where
     let (bytes, _) = decode_token_bytes(token, max_token_len)?;
     validate_json_limits(&bytes)?;
     let value = parse_json_value(&bytes, source_name, token_name)?;
-    require_canonical_token_json(&bytes, &value, source_name, token_name)?;
+    validate_canonical_token_json(&bytes, &value, source_name, token_name)?;
     validate(load_embedded_validator(target)?, &value)
         .map_err(|e| add_source_to_schema_error(e, source_name))?;
     deserialize_json_value(value, source_name, token_name)
@@ -192,7 +192,7 @@ where
 
 /// Require a token's JSON to be byte-identical to its JCS form, so a token has
 /// exactly one encoding and no unsigned representation survives a rewrite.
-fn require_canonical_token_json(
+fn validate_canonical_token_json(
     bytes: &[u8],
     value: &Value,
     source_name: &str,

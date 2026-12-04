@@ -6,11 +6,11 @@
 //! The document is re-signed after the payload sid is changed, so the signature is
 //! valid and only the sid consistency is at fault.
 
-use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::{CryptoContext, SigningContext};
 use crate::feature::encrypt::file::encrypt_file_document;
 use crate::feature::envelope::key_schedule::FileKeySchedule;
 use crate::feature::envelope::signature::sign_file_document;
+use crate::feature::envelope::unwrap::unwrap_master_key_for_file_with_context;
 use crate::feature::rewrap::{rewrap_content, RewrapRequest};
 use crate::feature::verify::file::verify_file_document;
 use crate::format::content::{EncContent, FileEncContent};
@@ -21,7 +21,6 @@ use crate::test_utils::{
     setup_member_key_context, setup_test_keystore_from_fixtures, ALICE_MEMBER_HANDLE,
 };
 use tempfile::TempDir;
-use zeroize::Zeroizing;
 
 /// Encrypt for alice, change the payload sid, and sign the result with alice's key.
 fn build_signed_document_with_sid_mismatch() -> (FileEncDocument, CryptoContext, TempDir, String) {
@@ -48,14 +47,16 @@ fn build_signed_document_with_sid_mismatch() -> (FileEncDocument, CryptoContext,
     )
     .unwrap();
 
+    let verified = verify_file_document(&document).unwrap();
+    let master_key =
+        unwrap_master_key_for_file_with_context(&verified, ALICE_MEMBER_HANDLE, &key_ctx)
+            .unwrap()
+            .value;
     document.protected.payload.protected.sid = uuid::Uuid::new_v4();
-    let mac_key = FileKeySchedule::extract(
-        &MasterKey::from_zeroizing(Zeroizing::new([0xA5; 32])),
-        &document.protected.sid,
-    )
-    .unwrap()
-    .derive_mac_key()
-    .unwrap();
+    let mac_key = FileKeySchedule::extract(&master_key, &document.protected.sid)
+        .unwrap()
+        .derive_mac_key()
+        .unwrap();
     document.signature = sign_file_document(
         &document.protected,
         &mac_key,
@@ -68,7 +69,7 @@ fn build_signed_document_with_sid_mismatch() -> (FileEncDocument, CryptoContext,
 }
 
 #[test]
-fn verify_file_document_rejects_sid_mismatch_with_valid_signature() {
+fn test_verify_file_document_rejects_sid_mismatch_with_valid_signature() {
     let (document, _key_ctx, _temp_dir, _kid) = build_signed_document_with_sid_mismatch();
 
     let error = verify_file_document(&document).unwrap_err();
@@ -81,7 +82,7 @@ fn verify_file_document_rejects_sid_mismatch_with_valid_signature() {
 }
 
 #[test]
-fn rewrap_file_content_rejects_sid_mismatch_with_valid_signature() {
+fn test_rewrap_file_content_rejects_sid_mismatch_with_valid_signature() {
     let (document, key_ctx, temp_dir, kid) = build_signed_document_with_sid_mismatch();
     let keystore_root = temp_dir.path().join("keys");
     let public_key = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &kid).unwrap();

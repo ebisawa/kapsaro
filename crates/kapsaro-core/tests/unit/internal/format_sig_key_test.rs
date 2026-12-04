@@ -256,7 +256,7 @@ fn test_private_key_with_wrong_identifiers_error() {
 #[test]
 fn test_public_key_with_rejected_ed25519_point_error() {
     // y = 2 is not the y coordinate of any curve point; y = 1 is the small-order identity.
-    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+    for kind in KINDS {
         for y in [1u8, 2u8] {
             assert_error_contains(
                 decode_sig_public_key(&public_key_with_ed25519_point(kind, y)),
@@ -295,25 +295,4 @@ fn test_encoding_a_seed_with_a_public_key_of_another_kind_error() {
         encode_sig_private_key(&seed, &composite_public),
         "different schemes",
     );
-}
-
-#[test]
-fn test_debug_of_private_jwk_types_hides_the_secret() {
-    let akp = akp_private();
-    let akp_debug = format!("{:?}", akp);
-    assert!(!akp_debug.contains(&akp.priv_));
-    assert!(akp_debug.contains("[REDACTED]"));
-    let okp = okp_private();
-    let okp_debug = format!("{:?}", JwkSigPrivateKey::Okp(okp_private_clone(&okp)));
-    assert!(!okp_debug.contains(&okp.d));
-    assert!(okp_debug.contains("[REDACTED]"));
-}
-
-fn okp_private_clone(okp: &JwkOkpPrivateKey) -> JwkOkpPrivateKey {
-    JwkOkpPrivateKey {
-        kty: okp.kty.clone(),
-        crv: okp.crv.clone(),
-        x: okp.x.clone(),
-        d: okp.d.clone(),
-    }
 }

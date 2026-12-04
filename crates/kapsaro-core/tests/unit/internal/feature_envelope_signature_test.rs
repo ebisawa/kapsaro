@@ -240,7 +240,7 @@ fn test_composite_signature_with_only_one_part_tampered_fails() {
 
 #[test]
 fn test_verification_rejects_an_algorithm_of_the_other_kind_with_the_mismatch_rule() {
-    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
+    for kind in KINDS {
         let signing_key = generate_signing_key(kind);
         let (document, mut signature) = sign_kv_with(&signing_key);
         signature.alg = other_alg_with_signature_of_its_length(kind).0.to_string();

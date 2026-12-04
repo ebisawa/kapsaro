@@ -106,7 +106,7 @@ kapsaro get DATABASE_URL
 kapsaro get API_KEY
 ```
 
-`kapsaro run` decrypts the entries, passes them to the child process as environment variables, and starts the requested command. The child inherits the parent environment, including variables such as `PATH` and `RUST_LOG`; Kapsaro removes inherited variables whose names start with `KAPSARO_`. The child process can read and disclose the decrypted values. `kapsaro get` prints a value, so use it only where terminal output is appropriate.
+`kapsaro run` decrypts the entries, passes them to the child process as environment variables, and starts the requested command. The child inherits the parent environment, including variables such as `PATH` and `RUST_LOG`; Kapsaro removes inherited variables whose names start with `KAPSARO_`. The child process can read and disclose the decrypted values. Because kv-enc key names such as `LD_PRELOAD` and `PATH` can also affect the loader or runtime, a member who can write to a kv-enc file can make other members and CI that execute `run` run code. Review changes to kv-enc files, including the key names being added. `kapsaro get` prints a value, so use it only where terminal output is appropriate.
 
 Use `-n` to select a named store:
 
@@ -130,7 +130,7 @@ kapsaro join --member-handle bob@example.com
 kapsaro rewrap
 ```
 
-The new member starts in the pending state, called `incoming`. Share the request through Git so an existing member can review it. That member runs `rewrap` to approve the request and update encrypted files under the workspace's `secrets/` directory (`.kapsaro/secrets/` in a standard layout). Membership changes appear as repository diffs for pull-request review.
+The new member starts in the pending state, called `incoming`. Share the request through Git so an existing member can review it. That member runs `rewrap` to approve the request and update encrypted files under the workspace's `secrets/` directory (`.kapsaro/secrets/` in a standard layout). Membership changes appear as repository diffs for pull-request review. For kv-enc files, adding a recipient regenerates the master key and re-encrypts every entry, so the new member cannot decrypt versions from before joining, but can read every entry as of joining.
 
 Complete onboarding by committing and sharing both member records and updated encrypted files, then confirming decryption on the new member's machine. See [membership completion checks](user_guide_en.md#membership-completion), including files stored outside the default directory.
 

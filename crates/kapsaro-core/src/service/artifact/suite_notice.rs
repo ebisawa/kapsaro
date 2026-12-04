@@ -17,8 +17,8 @@ use crate::Result;
 /// The notice for a document written for exactly these recipients.
 ///
 /// `before` is the suites of the document being replaced, absent for a new one.
-/// A write that keeps the content key of an existing document can still add
-/// newly active members, so the history-exposure warning applies to it.
+/// A rewrap that keeps the content key of an existing document can add
+/// recipients, so the history-exposure warning applies to it.
 pub(crate) fn assess_recipient_suites(
     before: Option<&WrapSuiteSet>,
     recipients: &[VerifiedRecipientKey],
@@ -28,19 +28,12 @@ pub(crate) fn assess_recipient_suites(
     Ok(assess_wrap_suites(before, &after, master_key))
 }
 
-/// The notice for a write that keeps the content key of `existing`, or makes a new one.
+/// The notice for a write whose recipients are exactly those of the document it replaces, or of a new one.
 ///
-/// `existing` is the suites of the document being rewritten, absent for a new document.
-pub(crate) fn assess_mutation_suites(
-    existing: Option<&WrapSuiteSet>,
-    recipients: &[VerifiedRecipientKey],
-) -> Result<SuiteNotice> {
-    let master_key = if existing.is_some() {
-        MasterKeyContinuity::Kept
-    } else {
-        MasterKeyContinuity::Rotated
-    };
-    assess_recipient_suites(existing, recipients, master_key)
+/// Such a write never adds recipients under an old content key, so only the
+/// mixed-suite warning can apply.
+pub(crate) fn assess_mutation_suites(recipients: &[VerifiedRecipientKey]) -> Result<SuiteNotice> {
+    assess_recipient_suites(None, recipients, MasterKeyContinuity::Rotated)
 }
 
 impl SuiteNotice {

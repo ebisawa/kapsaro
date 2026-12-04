@@ -10,7 +10,7 @@ use std::io::Read;
 
 use crate::feature::context::crypto::DecryptionKeyInfo;
 use crate::feature::envelope::key_possession::verify_kv_key_possession;
-use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
+use crate::feature::envelope::suite::SuiteNotice;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::feature::kv::decrypt::{
     decrypt_kv_document_with_context, decrypt_kv_single_entry_with_context,
@@ -200,7 +200,7 @@ impl KvEncArtifact {
         recipients: &RecipientKeys,
         key_ctx: &KeyContext,
     ) -> Result<(Self, SuiteNotice)> {
-        let notice = assess_mutation_suites(None, recipients.keys())?;
+        let notice = assess_mutation_suites(recipients.keys())?;
         let internal_entries = into_internal_entries(entries);
         let artifact =
             Self::rewrite_internal_entries(None, &internal_entries, recipients, key_ctx)?;
@@ -347,7 +347,7 @@ impl<'a> AuthorizedKvMutation<'a> {
         entries: &[InternalKvInputEntry],
     ) -> Result<(KvEncArtifact, SuiteNotice)> {
         self.enforce_operation("set", matches!(self.operation, KvMutationOperation::Set))?;
-        let notice = self.assess_kept_master_key()?;
+        let notice = assess_mutation_suites(self.recipients.keys())?;
         let artifact = KvEncArtifact::rewrite_internal_entries(
             Some(&self.artifact.content),
             entries,
@@ -355,12 +355,6 @@ impl<'a> AuthorizedKvMutation<'a> {
             self.key_ctx,
         )?;
         Ok((artifact, notice))
-    }
-
-    /// The suites a write that keeps the content key leaves on the bound artifact.
-    fn assess_kept_master_key(&self) -> Result<SuiteNotice> {
-        let before = WrapSuiteSet::from_wrap_items(&self.artifact.inner().document().wrap().wrap)?;
-        assess_mutation_suites(Some(&before), self.recipients.keys())
     }
 
     /// Remove an entry using the bound artifact, recipients, and signing key.
@@ -371,7 +365,7 @@ impl<'a> AuthorizedKvMutation<'a> {
             "unset",
             matches!(self.operation, KvMutationOperation::Unset),
         )?;
-        let notice = self.assess_kept_master_key()?;
+        let notice = assess_mutation_suites(self.recipients.keys())?;
         let input = build_kv_write_input(self.recipients, self.key_ctx);
         let content = unset_kv_entry_with_recipients(
             &self.artifact.content,

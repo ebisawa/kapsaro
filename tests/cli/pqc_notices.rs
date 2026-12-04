@@ -91,10 +91,6 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
 
     let set_output = fixture.set_value("OTHER_TOKEN", "other");
     assert!(set_output.contains(MIXED_WARNING_TAIL), "{set_output}");
-    assert!(
-        !set_output.contains(HISTORY_EXPOSURE_SENTENCE),
-        "{set_output}"
-    );
 
     let plain = fixture.home.path().join("mixed.env");
     let encrypted = fixture.home.path().join("mixed.env.encrypted");
@@ -290,15 +286,37 @@ fn setup_hybrid_kv_file_with_unprocessed_x25519_member() -> Fixture {
 }
 
 #[test]
-fn test_set_adding_an_x25519_member_to_a_hybrid_kv_file_warns_about_history_e2e() {
+fn test_writes_to_a_kv_file_wait_for_the_rewrap_that_adds_a_new_member_e2e() {
     let fixture = setup_hybrid_kv_file_with_unprocessed_x25519_member();
+    let before = fs::read(fixture.secrets_file()).unwrap();
 
+    let mut unset = kapsaro_std_cmd();
+    unset.args(["unset", "SERVICE_TOKEN", "--force"]);
+    fixture.with_context(&mut unset);
+    for mut command in [
+        set_command(&fixture, &[]),
+        import_command(&fixture, &[]),
+        unset,
+    ] {
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains(BOB_MEMBER_HANDLE), "{stderr}");
+        assert!(
+            stderr.contains("The artifact must be rewrapped before writing."),
+            "{stderr}"
+        );
+        assert_eq!(fs::read(fixture.secrets_file()).unwrap(), before);
+    }
+
+    rewrap_reviewed(
+        &fixture,
+        &["--target", fixture.secrets_file().to_str().unwrap()],
+    );
     let output = fixture.set_value("OTHER_TOKEN", "other");
 
     assert!(output.contains(MIXED_WARNING_TAIL), "{output}");
-    assert!(output.contains(HISTORY_EXPOSURE_SENTENCE), "{output}");
-    assert!(output.contains("become decryptable"), "{output}");
-    assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
+    assert!(!output.contains(HISTORY_EXPOSURE_SENTENCE), "{output}");
     let inspected = cmd()
         .args(["inspect", "--json"])
         .arg(fixture.secrets_file())

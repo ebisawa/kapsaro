@@ -1468,6 +1468,58 @@ fn test_resolve_set_plan_rejects_existing_artifact_with_inactive_recipient() {
 }
 
 #[test]
+fn test_resolve_mutation_plan_rejects_existing_artifact_missing_an_active_member() {
+    let _guard = EnvGuard::new(&["KAPSARO_STRICT_KEY_CHECKING"]);
+
+    let (temp_dir, workspace_dir) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let options = build_test_signing_command_options(temp_dir.path(), &workspace_dir);
+    activate_fixture_key(temp_dir.path());
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, None);
+    setup_trust_store_for_workspace(
+        temp_dir.path(),
+        &workspace_dir,
+        ALICE_MEMBER_HANDLE,
+        &key_ctx,
+    );
+    let bob_active = workspace_dir
+        .join("members")
+        .join("active")
+        .join(format!("{}.json", BOB_MEMBER_HANDLE));
+    let bob_document = fs::read(&bob_active).unwrap();
+    fs::remove_file(&bob_active).unwrap();
+
+    with_temp_cwd(temp_dir.path(), || {
+        let execution = resolve_test_write_session(&options, ALICE_MEMBER_HANDLE);
+        let initial = evaluate_write_plan(&execution, None, true);
+        set_kv_with_approved_member_set(&initial, vec![kv_input("KEY1", "value1")]).unwrap();
+        fs::write(&bob_active, bob_document).unwrap();
+        let kv_path = workspace_dir.join("secrets").join("default.kvenc");
+        let before = fs::read_to_string(&kv_path).unwrap();
+
+        let execution = resolve_test_write_session(&options, ALICE_MEMBER_HANDLE);
+        let result = resolve_mutation_write_plan(
+            &execution.directories,
+            &execution.trust,
+            execution.options,
+            None,
+            true,
+        );
+
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("expected active member not recipient error"),
+        };
+        assert_eq!(error.kind(), crate::ErrorKind::Verify);
+        assert_eq!(error.rule(), Some("E_ACTIVE_MEMBER_NOT_RECIPIENT"));
+        let message = error.format_user_message();
+        assert!(message.contains(BOB_MEMBER_HANDLE), "{message}");
+        assert!(message.contains("rewrapped before writing"), "{message}");
+        assert_eq!(fs::read_to_string(&kv_path).unwrap(), before);
+    });
+}
+
+#[test]
 fn test_execute_set_rejects_file_created_after_missing_review() {
     let _guard = EnvGuard::new(&["KAPSARO_STRICT_KEY_CHECKING"]);
 

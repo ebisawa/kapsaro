@@ -247,6 +247,20 @@ pub fn find_inactive_recipient_kid<'a>(
         .find(|kid| !active_members_by_kid.contains_key(*kid))
 }
 
+/// The first active member whose kid is not among the artifact's recipients.
+///
+/// A write that kept the artifact's content key would hand it to such a member,
+/// who could then read earlier versions of the artifact.
+pub fn find_active_member_missing_from_recipients<'a>(
+    current: &ArtifactRecipientSet,
+    active_members_by_kid: &'a BTreeMap<String, PublicKey>,
+) -> Option<&'a PublicKey> {
+    active_members_by_kid
+        .iter()
+        .find(|(kid, _)| !current.recipient_kids().contains(kid))
+        .map(|(_, member)| member)
+}
+
 pub fn is_self_only_recipient_set(
     current: &ArtifactRecipientSet,
     active_members_by_kid: &BTreeMap<String, PublicKey>,

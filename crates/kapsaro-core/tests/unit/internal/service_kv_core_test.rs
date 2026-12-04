@@ -142,21 +142,19 @@ fn test_evaluate_kv_mutation_requires_output_recipient_reviews() {
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
-        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
-        .unwrap();
     let output_recipients = key_store
         .load_recipient_keys([
             member_handle(BOB_MEMBER_HANDLE),
             member_handle(ALICE_MEMBER_HANDLE),
         ])
         .unwrap();
+    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        input_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -253,21 +251,19 @@ fn test_evaluate_kv_mutation_accepts_approved_output_recipient_set_and_persists_
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
-        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
-        .unwrap();
     let output_recipients = key_store
         .load_recipient_keys([
             member_handle(BOB_MEMBER_HANDLE),
             member_handle(ALICE_MEMBER_HANDLE),
         ])
         .unwrap();
+    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        input_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -337,7 +333,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         None,
     ));
     let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
-    let input_recipients = key_store
+    let alice_only = key_store
         .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
         .unwrap();
     let output_recipients = key_store
@@ -346,12 +342,13 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
             member_handle(BOB_MEMBER_HANDLE),
         ])
         .unwrap();
+    let input_recipients = &output_recipients;
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &input_recipients,
+        input_recipients,
         &key_ctx,
     )
     .unwrap()
@@ -379,7 +376,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         .unwrap();
     approvals.push(TrustApproval::recipient_set_for_test(
         verified.recipient_set_subject().unwrap().sid(),
-        vec![input_recipients.keys()[0].document().protected.kid.clone()],
+        vec![alice_only.keys()[0].document().protected.kid.clone()],
     ));
     let trust_store = LocalTrustStore::open(temp_dir.path(), member_handle(ALICE_MEMBER_HANDLE))
         .expect("open trust store");
@@ -418,7 +415,7 @@ fn test_evaluate_kv_mutation_requires_review_for_changed_output_recipient_set() 
         .expect("a changed recipient set names the set approved before it");
     assert_eq!(
         approved.recipient_kids,
-        vec![input_recipients.keys()[0].document().protected.kid.clone()]
+        vec![alice_only.keys()[0].document().protected.kid.clone()]
     );
     let mut reviewed_kids = changed
         .recipient_kids()
@@ -515,16 +512,22 @@ fn test_evaluate_kv_mutation_output_recipient_subset_error() {
         ALICE_MEMBER_HANDLE,
         None,
     ));
-    let recipients = LocalKeyStore::open(temp_dir.path().join("keys"))
-        .expect("open keystore")
+    let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
+    let recipients = key_store
         .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
+        .unwrap();
+    let all_members = key_store
+        .load_recipient_keys([
+            member_handle(ALICE_MEMBER_HANDLE),
+            member_handle(BOB_MEMBER_HANDLE),
+        ])
         .unwrap();
     let artifact = KvEncArtifact::encrypt_entries(
         vec![KvInputEntry::new(
             "KEY1",
             SecretString::new("value1".to_string()),
         )],
-        &recipients,
+        &all_members,
         &key_ctx,
     )
     .unwrap()
@@ -547,4 +550,59 @@ fn test_evaluate_kv_mutation_output_recipient_subset_error() {
     };
 
     assert_eq!(error.rule(), Some("E_TRUST_REJECTED"));
+}
+
+#[test]
+fn test_evaluate_kv_mutation_rejects_active_member_missing_from_input_recipients() {
+    let (temp_dir, workspace_dir) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(
+        &temp_dir,
+        ALICE_MEMBER_HANDLE,
+        None,
+    ));
+    let key_store = LocalKeyStore::open(temp_dir.path().join("keys")).expect("open keystore");
+    let alice_only = key_store
+        .load_recipient_keys([member_handle(ALICE_MEMBER_HANDLE)])
+        .unwrap();
+    let all_members = key_store
+        .load_recipient_keys([
+            member_handle(ALICE_MEMBER_HANDLE),
+            member_handle(BOB_MEMBER_HANDLE),
+        ])
+        .unwrap();
+    let artifact = KvEncArtifact::encrypt_entries(
+        vec![KvInputEntry::new(
+            "KEY1",
+            SecretString::new("value1".to_string()),
+        )],
+        &alice_only,
+        &key_ctx,
+    )
+    .unwrap()
+    .0;
+    let verified = artifact.verify(OperationOptions::default()).unwrap();
+    let evaluator = TrustPolicyEvaluator::new(
+        CurrentMemberSnapshot::load(&open_test_workspace(&workspace_dir)).unwrap(),
+        None,
+    );
+
+    let error = match evaluator.evaluate_kv_mutation(
+        &verified,
+        &all_members,
+        &key_ctx,
+        KvMutationOperation::Set,
+        OperationOptions::default(),
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a member that is not an input recipient must be refused"),
+    };
+
+    assert_eq!(error.rule(), Some("E_ACTIVE_MEMBER_NOT_RECIPIENT"));
+    let message = error.format_user_message();
+    assert!(message.contains(BOB_MEMBER_HANDLE), "{message}");
+    assert!(
+        message.contains("The artifact must be rewrapped before writing."),
+        "{message}"
+    );
 }

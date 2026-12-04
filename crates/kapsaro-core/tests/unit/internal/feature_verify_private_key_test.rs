@@ -137,7 +137,7 @@ fn test_a_composite_key_differing_in_one_half_only_error() {
         ),
     ] {
         let (mut plaintext, public_key) = build_key_pair_of_kind(SigKeyKind::MlDsa65Ed25519);
-        let mut mixed = stored_seed_bytes(&plaintext).to_vec();
+        let mut mixed = stored_seed_bytes(&plaintext);
         let other = another_composite_seed_bytes();
         mixed[other_range.clone()].copy_from_slice(&other[other_range]);
         let seed = composite_seed(&mixed[..MLDSA65_SEED_SIZE], &mixed[MLDSA65_SEED_SIZE..]);

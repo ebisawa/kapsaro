@@ -29,4 +29,6 @@ pub(crate) use keystore_documents::{
     build_test_private_key_document, build_test_public_key_document, OTHER_TEST_KEY_SIGNATURE,
     TEST_KEY_CREATED_AT, TEST_KEY_EXPIRES_AT, TEST_KEY_SIGNATURE,
 };
-pub(crate) use keystore_rotation::{add_generated_key, rotate_active_key};
+pub(crate) use keystore_rotation::{
+    add_generated_key, rotate_active_key, rotate_active_key_with_kinds,
+};

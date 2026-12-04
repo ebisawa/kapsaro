@@ -10,6 +10,7 @@ use crate::format::codec::base64_secret::{
     decode_base64url_nopad_secret_32, decode_base64url_nopad_secret_64,
     encode_base64url_nopad_secret_slice,
 };
+use crate::format::jwk_identifier::expect_identifier;
 use crate::model::private_key::{JwkAkpPrivateKey, JwkOkpPrivateKey, JwkSigPrivateKey};
 use crate::model::public_key::{JwkAkpPublicKey, JwkOkpPublicKey, JwkSigPublicKey};
 use crate::model::wire::jwk::{
@@ -41,9 +42,7 @@ pub(crate) fn decode_sig_public_key(jwk: &JwkSigPublicKey) -> Result<SigPublicKe
         JwkSigPublicKey::Okp(okp) => &okp.x,
         JwkSigPublicKey::Akp(akp) => &akp.pub_,
     };
-    let public_key = decode_public_bytes(kind, encoded)?;
-    public_key.validate_encoding()?;
-    Ok(public_key)
+    decode_validated_public(kind, encoded)
 }
 
 /// Decode a signing private key JWK into its seed and the public key it stores.
@@ -149,16 +148,6 @@ fn expect_akp_identifiers(kty: &str, alg: &str) -> Result<SigKeyKind> {
     expect_identifier("signature key type", KEY_TYPE_AKP, kty)?;
     expect_identifier("signature algorithm", ALGORITHM_MLDSA65_ED25519_SHA512, alg)?;
     Ok(SigKeyKind::MlDsa65Ed25519)
-}
-
-fn expect_identifier(label: &str, expected: &str, actual: &str) -> Result<()> {
-    if actual == expected {
-        return Ok(());
-    }
-    Err(Error::build_crypto_error(format!(
-        "Invalid {}: expected '{}', got '{}'",
-        label, expected, actual
-    )))
 }
 
 #[cfg(test)]

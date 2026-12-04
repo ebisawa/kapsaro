@@ -12,12 +12,13 @@ use super::{
     build_activation_failure_error, ensure_kid_not_in_keystore, generate_and_save_key_with_access,
     publish_generated_key, KeyGenerationHome, LocalKeyGenerationOptions,
 };
+use crate::format::kem_key::kem_public_key_kind;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::ssh::SshDeterminismStatus;
 use crate::service::config::LocalStateSession;
-use crate::service::key::generate::KemKeyKind;
+use crate::service::key::types::IdentityKeyKind;
 use crate::service::online::OnlineVerificationStatus;
 use crate::service::ssh::SshSigningContextResolution;
 use crate::service_test_utils::add_generated_key;
@@ -147,7 +148,7 @@ fn test_a_key_lands_in_the_home_fixed_at_the_start_after_the_path_is_repointed()
         created_at: "2020-01-01T00:00:00Z".to_string(),
         expires_at: "2999-01-01T00:00:00Z".to_string(),
         no_activate: false,
-        kem_kind: KemKeyKind::XWing,
+        key_kind: IdentityKeyKind::Hybrid,
         github_account: None,
         github_verification: OnlineVerificationStatus::NotConfigured,
         ssh_ctx: build_test_ssh_context(temp.path()),
@@ -177,7 +178,7 @@ fn test_a_key_whose_expiry_was_reached_never_enters_the_keystore() {
         created_at: "2020-01-01T00:00:00Z".to_string(),
         expires_at: "2021-01-01T00:00:00Z".to_string(),
         no_activate: false,
-        kem_kind: KemKeyKind::XWing,
+        key_kind: IdentityKeyKind::Hybrid,
         github_account: None,
         github_verification: OnlineVerificationStatus::NotConfigured,
         ssh_ctx,
@@ -271,10 +272,25 @@ fn test_activation_failure_context_preserves_error_metadata() {
     assert_eq!(verification_error.rule(), Some("V-TEST-ACTIVATION"));
 }
 
-/// The suite the caller names decides the KEM key stored in the public document.
 #[test]
-fn test_generated_key_has_the_kem_suite_the_caller_requested() {
-    for kem_kind in [KemKeyKind::XWing, KemKeyKind::X25519] {
+fn test_identity_key_kind_names_the_algorithms_it_generates() {
+    assert_eq!(IdentityKeyKind::Hybrid.kem_algorithm(), "MLKEM768-X25519");
+    assert_eq!(
+        IdentityKeyKind::Hybrid.sig_algorithm(),
+        "MLDSA65-Ed25519-SHA512"
+    );
+    assert_eq!(IdentityKeyKind::Classical.kem_algorithm(), "X25519");
+    assert_eq!(IdentityKeyKind::Classical.sig_algorithm(), "Ed25519");
+}
+
+/// The kind the caller names decides both the KEM key and the signing key
+/// stored in the public document, and the length of its self-signature.
+#[test]
+fn test_generated_key_has_the_algorithms_of_the_requested_kind() {
+    for (key_kind, kem_jwk_type, sig_jwk_type, signature_len) in [
+        (IdentityKeyKind::Hybrid, "AKP", "AKP", 4498),
+        (IdentityKeyKind::Classical, "OKP", "OKP", 86),
+    ] {
         let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
 
         let saved = generate_and_save_key_with_access(LocalKeyGenerationOptions {
@@ -283,7 +299,7 @@ fn test_generated_key_has_the_kem_suite_the_caller_requested() {
             created_at: "2020-01-01T00:00:00Z".to_string(),
             expires_at: "2999-01-01T00:00:00Z".to_string(),
             no_activate: false,
-            kem_kind,
+            key_kind,
             github_account: None,
             github_verification: OnlineVerificationStatus::NotConfigured,
             ssh_ctx: build_test_ssh_context(home.path()),
@@ -296,10 +312,13 @@ fn test_generated_key_has_the_kem_suite_the_caller_requested() {
             &saved.result.kid,
         )
         .unwrap();
-        assert_eq!(saved.result.kem_kind, kem_kind);
-        assert_eq!(
-            crate::format::kem_key::kem_public_key_kind(&public_key.protected.keys.kem).unwrap(),
-            kem_kind
-        );
+        let keys = &public_key.protected.keys;
+        assert_eq!(saved.result.key_kind, key_kind);
+        assert_eq!(kem_public_key_kind(&keys.kem).unwrap(), key_kind.kem_kind());
+        assert_eq!(keys.sig.scheme_name(), key_kind.sig_algorithm());
+        let json = serde_json::to_value(keys).unwrap();
+        assert_eq!(json["kem"]["kty"], kem_jwk_type);
+        assert_eq!(json["sig"]["kty"], sig_jwk_type);
+        assert_eq!(public_key.signature.len(), signature_len);
     }
 }

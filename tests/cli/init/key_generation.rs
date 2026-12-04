@@ -175,7 +175,7 @@ fn registered_kem_key(workspace_dir: &Path) -> Value {
 }
 
 #[test]
-fn test_init_generates_xwing_kem_key_by_default() {
+fn test_init_generates_hybrid_keys_by_default() {
     let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
 
     cmd()
@@ -188,7 +188,9 @@ fn test_init_generates_xwing_kem_key_by_default() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+        .stderr(predicate::str::contains(
+            "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512",
+        ));
 
     let kem = registered_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -196,7 +198,7 @@ fn test_init_generates_xwing_kem_key_by_default() {
 }
 
 #[test]
-fn test_init_no_pqc_generates_x25519_kem_key() {
+fn test_init_no_pqc_generates_classical_keys() {
     let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
 
     cmd()
@@ -210,7 +212,9 @@ fn test_init_no_pqc_generates_x25519_kem_key() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: X25519"));
+        .stderr(predicate::str::contains(
+            "  KEM: X25519\n  Signature: Ed25519",
+        ));
 
     let kem = registered_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "OKP");

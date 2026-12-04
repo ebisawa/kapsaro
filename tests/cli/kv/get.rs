@@ -241,11 +241,11 @@ fn test_get_all_debug_uses_half_kid_for_high_frequency_traces() {
             "[CRYPTO] load_crypto_context: resolved kid={kid_full}"
         )))
         .stdout(predicate::str::contains(format!(
-            "[VERIFY] Ed25519: verify_artifact_bytes (kid: {kid_half})"
+            "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes (kid: {kid_half})"
         )))
         .stdout(
             predicate::str::contains(format!(
-                "[VERIFY] Ed25519: verify_artifact_bytes (kid: {kid_full})"
+                "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes (kid: {kid_full})"
             ))
             .not(),
         )

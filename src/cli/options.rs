@@ -7,7 +7,7 @@
 use clap::Args;
 use std::path::PathBuf;
 
-use kapsaro_core::api::key::generate::KemKeyKind;
+use kapsaro_core::api::key::generate::IdentityKeyKind;
 use kapsaro_core::api::ssh::SshSigningMethod;
 
 #[derive(Debug, Clone, Default)]
@@ -127,20 +127,20 @@ pub(crate) struct ForceOption {
     pub(crate) force: bool,
 }
 
-/// Selects the KEM suite of a newly generated key.
+/// Selects classical keys (X25519 and Ed25519) instead of the default hybrid post-quantum keys for a newly generated key.
 #[derive(Debug, Clone, Args, Default)]
 pub(crate) struct NoPqcOption {
-    /// Generate the KEM key as X25519 instead of X-Wing (MLKEM768-X25519), only when a new key is generated
+    /// Generate X25519 (KEM) and Ed25519 (signing) keys instead of the default hybrid post-quantum keys, only when a new key is generated
     #[arg(long)]
     pub(crate) no_pqc: bool,
 }
 
 impl NoPqcOption {
-    pub(crate) fn kem_kind(&self) -> KemKeyKind {
+    pub(crate) fn key_kind(&self) -> IdentityKeyKind {
         if self.no_pqc {
-            KemKeyKind::X25519
+            IdentityKeyKind::Classical
         } else {
-            KemKeyKind::XWing
+            IdentityKeyKind::Hybrid
         }
     }
 }

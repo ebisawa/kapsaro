@@ -37,7 +37,7 @@ pub(super) fn run(args: NewArgs) -> Result<()> {
             valid_for: &args.valid_for,
         },
         args.no_activate,
-        args.no_pqc.kem_kind(),
+        args.no_pqc.key_kind(),
         ssh_ctx,
     )?;
 
@@ -49,7 +49,7 @@ pub(super) fn run(args: NewArgs) -> Result<()> {
     print_generated_key_summary(
         &result.member_handle,
         &result.kid,
-        result.kem_kind,
+        result.key_kind,
         &result.expires_at,
         result.activated,
     );

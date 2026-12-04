@@ -17,7 +17,7 @@ pub mod workspace;
 /// test that compares two saves sees only the fields it changed.
 pub const TRUST_STORE_STORED_AT: &str = "2026-03-29T12:34:56Z";
 
-pub use artifact::{assert_stderr_order, tamper_kv_signature};
+pub use artifact::{assert_stderr_order, tamper_kv_signature, zeroed_signature_for_alg};
 #[cfg(unix)]
 pub use artifact::{setup_unapproved_file_read_fixture, setup_unapproved_kv_read_fixture};
 pub use execution::cmd;
@@ -45,5 +45,5 @@ pub use review::{
 pub use workspace::{append_common_command_args, setup_workspace_with_kv_entries};
 pub use workspace::{
     copy_dir_all, default_common_options, generate_temp_ssh_keypair, set_ssh_key_from_temp_dir,
-    setup_secret_home, setup_workspace, CommonOptions,
+    setup_secret_home, setup_workspace, setup_workspace_with_init_args, CommonOptions,
 };

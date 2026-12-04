@@ -4,7 +4,7 @@
 //! Result types returned by the key service operations.
 //! Keeps caller-facing result data separate from reusable feature key generation data.
 
-use crate::feature::key::generate::KemKeyKind;
+use crate::feature::key::generate::{KemKeyKind, SigKeyKind};
 use crate::feature::key::portable_export::PortableExportOutput;
 use crate::model::public_key::PublicKey;
 use crate::model::ssh::SshDeterminismStatus;
@@ -12,13 +12,51 @@ use crate::support::secret::SecretString;
 
 pub use crate::service::online::OnlineVerificationStatus;
 
+/// Which algorithms a generated identity key pair uses for KEM and signing.
+///
+/// The two algorithms are chosen together so that a member never ends up with
+/// a post-quantum key on one side and a classical key on the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdentityKeyKind {
+    /// X-Wing (MLKEM768-X25519) KEM key and ML-DSA-65 + Ed25519 composite signing key.
+    Hybrid,
+    /// X25519 KEM key and Ed25519 signing key.
+    Classical,
+}
+
+impl IdentityKeyKind {
+    /// JWK identifier of the KEM key this kind generates.
+    pub fn kem_algorithm(self) -> &'static str {
+        self.kem_kind().wire_name()
+    }
+
+    /// JWK identifier of the signing key this kind generates.
+    pub fn sig_algorithm(self) -> &'static str {
+        self.sig_kind().wire_name()
+    }
+
+    pub(crate) fn kem_kind(self) -> KemKeyKind {
+        match self {
+            Self::Hybrid => KemKeyKind::XWing,
+            Self::Classical => KemKeyKind::X25519,
+        }
+    }
+
+    pub(crate) fn sig_kind(self) -> SigKeyKind {
+        match self {
+            Self::Hybrid => SigKeyKind::MlDsa65Ed25519,
+            Self::Classical => SigKeyKind::Ed25519,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct KeyGenerationResult {
     pub member_handle: String,
     pub kid: String,
     pub expires_at: String,
     pub activated: bool,
-    pub kem_kind: KemKeyKind,
+    pub key_kind: IdentityKeyKind,
     pub ssh_fingerprint: String,
     pub ssh_determinism: SshDeterminismStatus,
     pub github_verification: OnlineVerificationStatus,

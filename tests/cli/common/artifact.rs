@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Artifact manipulation, assertion helpers, and file utilities for CLI integration tests.
-// Provides KV signature tampering and stderr ordering assertions.
+// Provides signature tampering that keeps the artifact schema-valid, and stderr ordering assertions.
 
 use kapsaro_core::test_support::helpers::codec::base64_public::encode_base64url_nopad;
 use kapsaro_core::test_support::wire::schema::document::parse_kv_signature_token;
@@ -162,6 +162,19 @@ pub fn setup_unapproved_kv_signer_read_fixture() -> UnapprovedReadFixture {
     }
 }
 
+/// An all-zero signature of the length the named signature algorithm produces.
+///
+/// The length follows the algorithm so that a tampered artifact still passes
+/// schema validation and is rejected by signature verification.
+pub fn zeroed_signature_for_alg(alg: &str) -> String {
+    let length = match alg {
+        "eddsa-ed25519" => 64,
+        "mldsa65-ed25519-sha512" => 3373,
+        other => panic!("unknown signature algorithm: {other}"),
+    };
+    encode_base64url_nopad(&vec![0u8; length])
+}
+
 /// Overwrites the signature in a kv-enc file with zeroed bytes to simulate tampering.
 pub fn tamper_kv_signature(path: &Path) {
     let content = std::fs::read_to_string(path).expect("kv-enc file must be readable");
@@ -171,7 +184,7 @@ pub fn tamper_kv_signature(path: &Path) {
         if let Some(token) = line.strip_prefix(":SIG ") {
             let mut signature =
                 parse_kv_signature_token(token).expect("kv-enc signature token must parse");
-            signature.sig = encode_base64url_nopad(&[0u8; 64]);
+            signature.sig = zeroed_signature_for_alg(&signature.alg);
             let token = TokenCodec::encode(TokenCodec::JsonJcs, &signature)
                 .expect("tampered signature token must encode");
             lines.push(format!(":SIG {token}"));

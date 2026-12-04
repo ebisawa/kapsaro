@@ -12,6 +12,7 @@ use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_b
 use crate::format::codec::base64_secret::{
     decode_base64url_nopad_secret_32, encode_base64url_nopad_secret_32,
 };
+use crate::format::jwk_identifier::expect_identifier;
 use crate::model::private_key::{JwkAkpPrivateKey, JwkKemPrivateKey, JwkOkpPrivateKey};
 use crate::model::public_key::{JwkAkpPublicKey, JwkKemPublicKey, JwkOkpPublicKey};
 use crate::model::wire::jwk::{
@@ -125,16 +126,6 @@ fn decode_x25519_public(x: &str) -> Result<KemPublicKey> {
 fn decode_xwing_public(value: &str) -> Result<KemPublicKey> {
     let bytes = decode_base64url_nopad_array::<XWING_PUBLIC_KEY_SIZE>(value, KEM_PUBLIC_LABEL)?;
     Ok(KemPublicKey::XWing(XWingPublicKey::from_slice(&bytes)?))
-}
-
-fn expect_identifier(label: &str, expected: &str, actual: &str) -> Result<()> {
-    if actual == expected {
-        return Ok(());
-    }
-    Err(Error::build_crypto_error(format!(
-        "Invalid {}: expected '{}', got '{}'",
-        label, expected, actual
-    )))
 }
 
 #[cfg(test)]

@@ -489,14 +489,16 @@ fn load_generated_kem_key(home: &Path) -> Value {
 }
 
 #[test]
-fn test_key_new_generates_xwing_kem_key_by_default() {
+fn test_key_new_generates_hybrid_keys_by_default() {
     let temp_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
 
     build_auto_key_new_command(temp_dir.path(), temp_dir.path(), &ssh_priv)
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: MLKEM768-X25519"));
+        .stderr(predicate::str::contains(
+            "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512",
+        ));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -504,7 +506,7 @@ fn test_key_new_generates_xwing_kem_key_by_default() {
 }
 
 #[test]
-fn test_key_new_no_pqc_generates_x25519_kem_key() {
+fn test_key_new_no_pqc_generates_classical_keys() {
     let temp_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
 
@@ -512,7 +514,9 @@ fn test_key_new_no_pqc_generates_x25519_kem_key() {
         .arg("--no-pqc")
         .assert()
         .success()
-        .stderr(predicate::str::contains("  KEM: X25519"));
+        .stderr(predicate::str::contains(
+            "  KEM: X25519\n  Signature: Ed25519",
+        ));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "OKP");

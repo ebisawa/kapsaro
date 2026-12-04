@@ -4,8 +4,7 @@
 //! Key generation use case.
 //! Generates a key pair, stores it in the keystore and activates it.
 
-pub use crate::feature::key::generate::KemKeyKind;
-use crate::feature::key::generate::{generate_key, KeyGenerationOptions, SigKeyKind};
+use crate::feature::key::generate::{generate_key, KeyGenerationOptions};
 use crate::feature::key::types::KeyGenerationResult as GeneratedKey;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::helpers::find_member_by_kid;
@@ -14,7 +13,7 @@ use crate::model::public_key::GithubAccount;
 use crate::service::config::LocalStateSession;
 use crate::service::key::github::{resolve_github_account, verify_preflight_github_binding};
 use crate::service::key::timestamp::{ensure_expiry_not_reached, resolve_key_timestamps};
-use crate::service::key::types::KeyGenerationResult;
+use crate::service::key::types::{IdentityKeyKind, KeyGenerationResult};
 use crate::service::online::OnlineVerificationStatus;
 use crate::service::ssh::SshSigningContextResolution;
 use crate::support::fs::anchor::AnchoredDir;
@@ -27,7 +26,7 @@ pub(crate) struct LocalKeyGenerationOptions {
     pub created_at: String,
     pub expires_at: String,
     pub no_activate: bool,
-    pub kem_kind: KemKeyKind,
+    pub key_kind: IdentityKeyKind,
     pub github_account: Option<GithubAccount>,
     pub github_verification: OnlineVerificationStatus,
     pub ssh_ctx: SshSigningContextResolution,
@@ -104,7 +103,7 @@ pub fn generate_key_command(
     github_user: Option<String>,
     expiry: KeyExpiryRequest<'_>,
     no_activate: bool,
-    kem_kind: KemKeyKind,
+    key_kind: IdentityKeyKind,
     ssh_ctx: SshSigningContextResolution,
 ) -> Result<KeyGenerationResult> {
     let (created_at, expires_at) = resolve_key_timestamps(expiry.expires_at, expiry.valid_for)?;
@@ -116,7 +115,7 @@ pub fn generate_key_command(
             created_at,
             expires_at,
             no_activate,
-            kem_kind,
+            key_kind,
             github_account: None,
             github_verification: OnlineVerificationStatus::NotConfigured,
             ssh_ctx,
@@ -137,15 +136,14 @@ pub(crate) fn generate_and_save_key_with_access(
     let access = options.home.ensure_keystore_access()?;
     let no_activate = options.no_activate;
     let github_verification = options.github_verification;
-    let kem_kind = options.kem_kind;
+    let key_kind = options.key_kind;
     let generated = generate_key(KeyGenerationOptions {
         member_handle: options.member_handle,
         created_at: options.created_at,
         expires_at: options.expires_at,
         github_account: options.github_account,
-        kem_kind: options.kem_kind,
-        // Every key is Ed25519-signed until the signature scheme becomes a request choice.
-        sig_kind: SigKeyKind::Ed25519,
+        kem_kind: key_kind.kem_kind(),
+        sig_kind: key_kind.sig_kind(),
         ssh_binding: options.ssh_ctx.into_ssh_binding(),
     })?;
     ensure_kid_not_in_keystore(&access, &generated.kid)?;
@@ -159,7 +157,7 @@ pub(crate) fn generate_and_save_key_with_access(
         kid: generated.kid,
         expires_at: generated.expires_at,
         activated: !no_activate,
-        kem_kind,
+        key_kind,
         ssh_fingerprint: generated.ssh_fingerprint,
         ssh_determinism: generated.ssh_determinism,
         github_verification,

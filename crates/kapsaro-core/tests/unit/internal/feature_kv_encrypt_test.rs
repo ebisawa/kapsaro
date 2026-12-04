@@ -132,13 +132,7 @@ fn test_list_kv_keys_uses_production_query() {
             ("API_KEY", "secret123"),
         ],
     ] {
-        let values = entries
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect();
-        let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-        let encrypted = build_test_kv_enc_content(&home, &values);
-        let content = KvEncContent::new_unchecked(encrypted);
+        let (_home, content, _key_ctx) = build_alice_only_document(&entries);
         let keys = crate::feature::kv::query::list_kv_keys_with_disclosed(&content).unwrap();
         let mut expected = entries.iter().map(|(key, _)| *key).collect::<Vec<_>>();
         expected.sort();

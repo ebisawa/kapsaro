@@ -523,18 +523,6 @@ fn encrypt_initial_kv_doc(
 
     crate::test_utils::save_public_key(keystore_root, member_handle, kid, public_key).unwrap();
 
-    // Create workspace with active member for signature verification
-    let workspace_dir = keystore_root.parent().unwrap().join("workspace");
-    let members_dir = workspace_dir.join("members/active");
-    std::fs::create_dir_all(&members_dir).unwrap();
-    std::fs::create_dir_all(workspace_dir.join("members/incoming")).unwrap();
-    let member_file = members_dir.join(format!("{}.json", member_handle));
-    std::fs::write(
-        &member_file,
-        serde_json::to_string_pretty(public_key).unwrap(),
-    )
-    .unwrap();
-
     let verified_members = build_verified_recipient_keys(std::slice::from_ref(public_key));
 
     let mut kv_map = std::collections::HashMap::new();

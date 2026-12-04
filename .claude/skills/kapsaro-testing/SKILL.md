@@ -117,12 +117,13 @@ lint 設定を追加したら、意図した違反が実際に検出されるこ
 
 ## production tree に置くテスト専用コード
 
-`src/` 配下に置いてよいテスト専用コードは 4 種類だけで、いずれも `#[cfg(test)]` で本番ビルドから消える。
+`src/` 配下には、`#[cfg(test)]`（一部は `#[cfg(any(test, feature = "cli-test-support"))]`）で本番ビルドから消えるテスト専用コードがある。次の種類に分かれる。各項目に挙げた箇所は代表例で、所在をすべて並べたものではない。新しく足してよいのは、いずれかの種類に当てはまり、`tests/` 側では実現できない理由があるときだけである。
 
-- `crates/kapsaro-core/src/support/fs/test_umask.rs` — マクロが crate-private 項目を `crate::` パスで参照するため `src/` から出せない
-- フォールトインジェクション用のフック — 書き込みの途中で失敗させたり、ロックを保持している区間の内側を観測したりするには、本番の制御フローにシームを置くしかない。`support/fs` の作成・書き込み・走査経路と、`io/keystore` および `io/trust` の保存経路にある
-- テスト専用の中置コンストラクタ — 本番は検証を経る `try_new` 系だけを使うが、テストではリテラル値から直接組み立てたい箇所がある。`feature/kv/types.rs` の `KvInputEntry::new`、`feature/trust/judgment/identity.rs` の `TrustIdentity::new`、`feature/trust/judgment/self_trust.rs` の `SelfTrustSet::new` が該当し、いずれも `#[cfg(test)]` 付きで対応する `try_new` を呼び、invalid な入力なら panic する
-- テスト専用の入口関数 — 本番は文書の識別子を新規に作るか既存の文書から引き継ぐかを明示して暗号化するが、テストでは新規の kv-enc を短く組み立てたい。`feature/kv/encrypt.rs` の `encrypt_kv_map_with_wrap_mutation` が該当し、新規作成を指定して本番と同じ本体を呼ぶ
+- テスト基盤の配線 — テストから crate-private 項目に届かせるための接続部分。`lib.rs` の `extern crate self` による crate 名の別名と `#[path]` で取り込む共有 helper、マクロが crate-private 項目を `crate::` パスで参照する `support/fs/test_umask.rs`、テストごとに警告の記録を分ける `support/warning.rs` の `LocalStateWarningGuard` がある
+- フォールトインジェクションと観測用のフック — 書き込みの途中で失敗させたり、ロックを保持している区間の内側を観測したりするには、本番の制御フローにシームを置くしかない。`support/fs` の作成・書き込み・走査経路と、`io/keystore`、`io/trust`、`io/workspace/members` の保存経路にあり、`service/kv/mutation/execution.rs` のように service 層にもある。呼び出し回数を数えるカウンタもここに含める
+- テスト専用の組み立て関数 — テストでリテラル値や固定値から直接組み立てたい型に置く。`feature/trust/judgment/identity.rs` の `TrustIdentity::new` と `feature/trust/judgment/self_trust.rs` の `SelfTrustSet::new` は、本番が使う `try_new` を呼び、invalid な入力なら panic する。`feature/kv/types.rs` の `KvInputEntry::new` は検証を持たず、平文の値を `SecretString` に包んで本番の `new_secret` に渡す。`crypto/rng.rs` の `from_fixed_bytes` は、既知解テストのために決まったバイト列を返す乱数源を作る。service 層の型には、`service/trust/core.rs` などに `for_test` 系がある
+- テスト専用の入口関数 — 本番の関数を、テストの都合に合わせて短く、または前提の確認を省いて呼べるようにしたもの。`feature/kv/encrypt.rs` の `encrypt_kv_map_with_wrap_mutation` は文書の識別子を新規作成に固定して本番と同じ本体を呼ぶ。`io/keystore/access/active.rs` の `set_active_kid_unchecked` は鍵の存在確認を省いて active marker を書く。`io/workspace/members/store/load.rs` の `load_active_member_files` は、本番の経路が使わない一括読み込みである
+- 状態を参照するアクセサ — 本番では値を消費して処理を進めるため外から見えない内部状態を、テストで検査するためのもの。`service/registration/types.rs` の `existing_kid` と `service/kv/mutation/plan.rs` の `secrets_directory` がある
 
 差し込み口を新しく足すときは、既存と同じ形に揃える。thread_local の slot に登録し、実行側は `take()` で自己消費してテスト間に持ち越さない。本番ビルドでは呼び出しが no-op になるようにする。
 

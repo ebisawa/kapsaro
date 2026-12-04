@@ -10,7 +10,7 @@ use crate::crypto::kem::{
 };
 use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
 use crate::format::codec::base64_secret::{
-    decode_base64url_nopad_secret_32, encode_base64url_nopad_secret_32,
+    decode_base64url_nopad_secret_32, encode_base64url_nopad_secret_slice,
 };
 use crate::format::jwk_identifier::expect_identifier;
 use crate::model::private_key::{JwkAkpPrivateKey, JwkKemPrivateKey, JwkOkpPrivateKey};
@@ -18,7 +18,6 @@ use crate::model::public_key::{JwkAkpPublicKey, JwkKemPublicKey, JwkOkpPublicKey
 use crate::model::wire::jwk::{
     ALGORITHM_MLKEM768_X25519, CURVE_X25519, KEY_TYPE_AKP, KEY_TYPE_OKP,
 };
-use crate::support::secret::SecretArray;
 use crate::{Error, Result};
 
 const KEM_PUBLIC_LABEL: &str = "KEM public key";
@@ -115,7 +114,7 @@ pub(crate) fn encode_kem_private_key(secret_key: &KemSecretKey) -> Result<JwkKem
 }
 
 fn encode_secret_seed(seed: &[u8; 32]) -> String {
-    encode_base64url_nopad_secret_32(&SecretArray::new(*seed)).into_plain_string_for_output()
+    encode_base64url_nopad_secret_slice(seed).into_plain_string_for_output()
 }
 
 fn decode_x25519_public(x: &str) -> Result<KemPublicKey> {

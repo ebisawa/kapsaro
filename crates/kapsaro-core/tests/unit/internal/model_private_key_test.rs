@@ -295,7 +295,7 @@ fn akp_sig_json() -> serde_json::Value {
 }
 
 #[test]
-fn test_sig_private_key_okp_round_trips_with_exact_wire_shape() {
+fn test_sig_private_key_okp_with_exact_wire_shape_roundtrip() {
     let key: JwkSigPrivateKey = serde_json::from_value(okp_sig_json()).unwrap();
 
     assert!(matches!(key, JwkSigPrivateKey::Okp(_)));
@@ -303,7 +303,7 @@ fn test_sig_private_key_okp_round_trips_with_exact_wire_shape() {
 }
 
 #[test]
-fn test_sig_private_key_akp_round_trips_with_exact_wire_shape() {
+fn test_sig_private_key_akp_with_exact_wire_shape_roundtrip() {
     let key: JwkSigPrivateKey = serde_json::from_value(akp_sig_json()).unwrap();
 
     assert!(matches!(key, JwkSigPrivateKey::Akp(_)));

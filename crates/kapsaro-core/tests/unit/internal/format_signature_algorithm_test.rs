@@ -4,10 +4,12 @@
 //! Tests the signature algorithm identifier: parsing, per-algorithm signature
 //! lengths, and the binding between the algorithm and the signing key kind.
 
-use super::SigAlg;
+use super::{enforce_signature_alg_for_signer, SigAlg};
 use crate::crypto::sign::SigKeyKind;
 use crate::format::codec::base64_public::encode_base64url_nopad;
+use crate::model::public_key::JwkSigPublicKey;
 use crate::model::wire::algorithm::{SIGNATURE_ED25519, SIGNATURE_MLDSA65_ED25519_SHA512};
+use crate::test_utils::keygen_helpers::build_dummy_public_key;
 
 const KID: &str = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
 
@@ -120,4 +122,47 @@ fn test_enforce_key_kind_mismatch_carries_the_rule_and_message() {
     assert!(error.to_string().contains(
         "Signature algorithm mldsa65-ed25519-sha512 does not match the Ed25519 signing key (kid: "
     ));
+}
+
+#[test]
+fn test_enforce_signature_alg_for_signer_with_unknown_alg_and_wrong_key_identifiers_reports_the_alg(
+) {
+    let mut signer = build_dummy_public_key(KID);
+    if let JwkSigPublicKey::Okp(okp) = &mut signer.protected.keys.sig {
+        okp.crv = "X25519".to_string();
+    }
+
+    let error = enforce_signature_alg_for_signer("rsa-2048", &signer).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Unsupported signature algorithm"),
+        "got: {error}"
+    );
+}
+
+#[test]
+fn test_enforce_signature_alg_for_signer_with_known_alg_and_wrong_key_identifiers_error() {
+    let mut signer = build_dummy_public_key(KID);
+    if let JwkSigPublicKey::Okp(okp) = &mut signer.protected.keys.sig {
+        okp.crv = "X25519".to_string();
+    }
+
+    let error = enforce_signature_alg_for_signer(SIGNATURE_ED25519, &signer).unwrap_err();
+    assert!(
+        error.to_string().contains("Invalid signature curve"),
+        "got: {error}"
+    );
+}
+
+#[test]
+fn test_enforce_signature_alg_for_signer_follows_the_signer_key_kind() {
+    let signer = build_dummy_public_key(KID);
+    assert_eq!(
+        enforce_signature_alg_for_signer(SIGNATURE_ED25519, &signer).unwrap(),
+        SigAlg::Ed25519
+    );
+    let error =
+        enforce_signature_alg_for_signer(SIGNATURE_MLDSA65_ED25519_SHA512, &signer).unwrap_err();
+    assert_eq!(error.rule(), Some("E_SIG_ALG_MISMATCH"));
 }

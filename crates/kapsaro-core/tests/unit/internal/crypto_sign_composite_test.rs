@@ -3,16 +3,20 @@
 
 //! Tests for the composite ML-DSA-65 + Ed25519 signature
 
+use crate::crypto::build_crypto_operation_error;
 use crate::crypto::sign::composite::{
-    derive_composite_key, sign_composite, verify_composite, CompositeSigningKey,
+    derive_composite_key, sign_composite, sign_composite_with_rng, verify_composite,
+    CompositeSigningKey, SIGN_ERROR_MESSAGE,
 };
 use crate::crypto::sign::ed25519::verify_ed25519_bytes;
 use crate::crypto::sign::{
     SigKeyKind, SigningKey, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE, COMPOSITE_SEED_SIZE,
-    COMPOSITE_SIGNATURE_SIZE, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE,
+    COMPOSITE_SIGNATURE_SIZE, ED25519_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE,
+    MLDSA65_SIGNATURE_SIZE,
 };
 use ed25519_dalek::VerifyingKey as Ed25519VerifyingKey;
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
+use rand::{TryCryptoRng, TryRng};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 const MESSAGE: &[u8] = b"composite signature test message";
@@ -64,6 +68,37 @@ fn test_sign_composite_with_same_key_and_message_differs_between_calls() {
     assert_ne!(
         first[..MLDSA65_SIGNATURE_SIZE],
         second[..MLDSA65_SIGNATURE_SIZE]
+    );
+}
+
+/// An RNG that always fails, to reach the signing error path.
+struct FailingRng;
+
+impl TryRng for FailingRng {
+    type Error = std::fmt::Error;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Err(std::fmt::Error)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Err(std::fmt::Error)
+    }
+
+    fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), Self::Error> {
+        Err(std::fmt::Error)
+    }
+}
+
+impl TryCryptoRng for FailingRng {}
+
+#[test]
+fn test_sign_composite_with_failing_rng_reports_the_uniform_signing_error() {
+    let (key, _) = new_key(1);
+    let error = sign_composite_with_rng(&key, &[], MESSAGE, &mut FailingRng).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        build_crypto_operation_error(SIGN_ERROR_MESSAGE).to_string()
     );
 }
 
@@ -152,7 +187,7 @@ fn test_verify_composite_reports_the_same_error_for_every_failure_cause() {
 fn test_verify_composite_with_small_order_ed25519_key_half_fails() {
     let (public_key, signature) = signed(1);
     // The identity point has small order and must be rejected by strict verification.
-    let mut identity = [0u8; 32];
+    let mut identity = [0u8; ED25519_PUBLIC_KEY_SIZE];
     identity[0] = 1;
     let mut weak_key = public_key.clone();
     weak_key[MLDSA65_PUBLIC_KEY_SIZE..].copy_from_slice(&identity);
@@ -162,7 +197,8 @@ fn test_verify_composite_with_small_order_ed25519_key_half_fails() {
 #[test]
 fn test_sign_composite_ed25519_part_alone_does_not_verify_over_the_original_message() {
     let (public_key, signature) = signed(1);
-    let key_bytes: [u8; 32] = public_key[MLDSA65_PUBLIC_KEY_SIZE..].try_into().unwrap();
+    let key_bytes: [u8; ED25519_PUBLIC_KEY_SIZE] =
+        public_key[MLDSA65_PUBLIC_KEY_SIZE..].try_into().unwrap();
     let verifying_key = Ed25519VerifyingKey::from_bytes(&key_bytes).unwrap();
     assert!(verify_ed25519_bytes(
         MESSAGE,

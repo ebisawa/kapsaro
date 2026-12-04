@@ -112,12 +112,15 @@ impl SigAlg {
 
 /// Parse `signature.alg` and require it to match the signing key of its signer.
 ///
-/// The kind is read from the identifiers of `keys.sig` alone, so the check can
-/// run before the signer's own signatures are verified. Every verification
+/// The algorithm identifier is parsed first, so an unsupported identifier is
+/// reported as such whatever the signer's key. The kind is then read from the
+/// identifiers of `keys.sig` alone, so the check can run before the signer's own
+/// signatures are verified. Every verification
 /// path that reads a signature against a signer statement goes through this.
 pub(crate) fn enforce_signature_alg_for_signer(alg: &str, signer: &PublicKey) -> Result<SigAlg> {
+    let parsed = SigAlg::parse(alg)?;
     let key_kind = sig_public_key_kind(&signer.protected.keys.sig)?;
-    SigAlg::parse(alg)?.enforce_key_kind(key_kind, &signer.protected.kid)
+    parsed.enforce_key_kind(key_kind, &signer.protected.kid)
 }
 
 #[cfg(test)]

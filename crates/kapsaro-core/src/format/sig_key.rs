@@ -4,7 +4,9 @@
 //! Typed conversion between signing key JWK documents and crypto signing keys.
 //! Checks the key type identifiers and fixed lengths of both supported schemes.
 
-use crate::crypto::sign::{SigKeyKind, SigPublicKey, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE};
+use crate::crypto::sign::{
+    SigKeyKind, SigPublicKey, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE, ED25519_PUBLIC_KEY_SIZE,
+};
 use crate::format::codec::base64_public::{decode_base64url_nopad_array, encode_base64url_nopad};
 use crate::format::codec::base64_secret::{
     decode_base64url_nopad_secret_32, decode_base64url_nopad_secret_64,
@@ -125,7 +127,8 @@ fn decode_validated_public(kind: SigKeyKind, encoded: &str) -> Result<SigPublicK
 fn decode_public_bytes(kind: SigKeyKind, encoded: &str) -> Result<SigPublicKey> {
     match kind {
         SigKeyKind::Ed25519 => {
-            let bytes = decode_base64url_nopad_array::<32>(encoded, SIG_PUBLIC_LABEL)?;
+            let bytes =
+                decode_base64url_nopad_array::<ED25519_PUBLIC_KEY_SIZE>(encoded, SIG_PUBLIC_LABEL)?;
             SigPublicKey::from_slice(kind, &bytes)
         }
         SigKeyKind::MlDsa65Ed25519 => {

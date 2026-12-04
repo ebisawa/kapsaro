@@ -44,10 +44,6 @@ impl<const N: usize> SecretArray<N> {
         N == 0
     }
 
-    pub(crate) fn as_array(&self) -> &[u8; N] {
-        &self.0
-    }
-
     pub(crate) fn into_zeroizing(self) -> Zeroizing<[u8; N]> {
         self.0
     }

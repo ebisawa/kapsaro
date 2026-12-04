@@ -10,3 +10,6 @@ disallowed-methods = [
     { path = "ml_dsa::ExpandedSigningKey::sign_internal", reason = "use ExpandedSigningKey::sign_randomized via crypto::sign::composite; this takes caller-chosen randomness and skips the context separation of FIPS 204 signing" },
     { path = "std::env::set_current_dir", reason = "use with_temp_cwd from kapsaro-test-support; a raw call takes no CWD_LOCK, so it races every test that does hold it, and it leaves the working directory pointing at a deleted temporary directory when the test panics" },
 ]
+disallowed-types = [
+    { path = "ml_dsa::SigningKey", reason = "use ExpandedSigningKey with sign_randomized via crypto::sign::composite; SigningKey offers only deterministic signing, so production signatures would not be hedged with fresh randomness" },
+]

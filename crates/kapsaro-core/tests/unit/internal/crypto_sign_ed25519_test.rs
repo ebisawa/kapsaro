@@ -4,6 +4,7 @@
 //! Tests for Ed25519 signature primitives
 
 use crate::crypto::sign::ed25519::{sign_ed25519_bytes, verify_ed25519_bytes};
+use crate::crypto::sign::{ED25519_PUBLIC_KEY_SIZE, ED25519_SIGNATURE_SIZE};
 use crate::feature::trust::signature::sign_trust_store_bytes;
 use crate::feature::trust::verification::verify_trust_store_bytes;
 use crate::model::trust_store::TrustStoreSignature;
@@ -141,7 +142,7 @@ fn test_sign_ed25519_bytes_returns_raw_ed25519_signature_bytes() {
 
     let signature = sign_ed25519_bytes(b"raw signature input", &sk).unwrap();
 
-    assert_eq!(signature.len(), 64);
+    assert_eq!(signature.len(), ED25519_SIGNATURE_SIZE);
 }
 
 #[test]
@@ -217,8 +218,8 @@ fn hex_array(value: &str) -> [u8; 32] {
 }
 
 /// Compressed encoding of the Ed25519 identity point, which has order 1.
-const SMALL_ORDER_POINT: [u8; 32] = {
-    let mut bytes = [0u8; 32];
+const SMALL_ORDER_POINT: [u8; ED25519_PUBLIC_KEY_SIZE] = {
+    let mut bytes = [0u8; ED25519_PUBLIC_KEY_SIZE];
     bytes[0] = 1;
     bytes
 };
@@ -229,8 +230,8 @@ const SMALL_ORDER_POINT: [u8; 32] = {
 #[test]
 fn test_verify_ed25519_bytes_rejects_small_order_verifying_key() {
     let vk = VerifyingKey::from_bytes(&SMALL_ORDER_POINT).unwrap();
-    let mut signature = [0u8; 64];
-    signature[..32].copy_from_slice(&SMALL_ORDER_POINT);
+    let mut signature = [0u8; ED25519_SIGNATURE_SIZE];
+    signature[..ED25519_PUBLIC_KEY_SIZE].copy_from_slice(&SMALL_ORDER_POINT);
 
     for message in [b"first artifact".as_slice(), b"second artifact".as_slice()] {
         assert!(verify_ed25519_bytes(message, &vk, &signature).is_err());
@@ -243,8 +244,8 @@ fn test_verify_ed25519_bytes_rejects_small_order_verifying_key() {
 fn test_verify_ed25519_bytes_rejects_small_order_signature_point() {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let vk = sk.verifying_key();
-    let mut signature = [0u8; 64];
-    signature[..32].copy_from_slice(&SMALL_ORDER_POINT);
+    let mut signature = [0u8; ED25519_SIGNATURE_SIZE];
+    signature[..ED25519_PUBLIC_KEY_SIZE].copy_from_slice(&SMALL_ORDER_POINT);
 
     assert!(verify_ed25519_bytes(b"raw signature input", &vk, &signature).is_err());
 }

@@ -205,7 +205,7 @@ fn test_sign_file_document_deterministic() {
 }
 
 #[test]
-fn test_file_signature_round_trips_for_both_kinds_with_the_alg_of_the_key() {
+fn test_file_signature_for_both_kinds_with_the_alg_of_the_key_roundtrip() {
     for (kind, alg) in [
         (SigKeyKind::Ed25519, algorithm::SIGNATURE_ED25519),
         (
@@ -228,7 +228,7 @@ fn test_file_signature_round_trips_for_both_kinds_with_the_alg_of_the_key() {
 }
 
 #[test]
-fn test_file_signature_with_the_algorithm_of_the_other_kind_is_rejected_with_the_rule() {
+fn test_file_signature_with_the_algorithm_of_the_other_kind_reports_the_rule_error() {
     for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
         let sk = derive_signing_key(&generate_signing_key_seed(kind).unwrap()).unwrap();
         let content_key = MasterKey::from_zeroizing(Zeroizing::new([7u8; 32]));

@@ -57,13 +57,11 @@ impl SigKeyKind {
 }
 
 /// Private seed of a signing key (secret).
+#[derive(ZeroizeOnDrop)]
 pub enum SigningKeySeed {
     Ed25519(Zeroizing<[u8; ED25519_SEED_SIZE]>),
     MlDsa65Ed25519(Zeroizing<[u8; COMPOSITE_SEED_SIZE]>),
 }
-
-// Every variant zeroizes its own memory on drop.
-impl ZeroizeOnDrop for SigningKeySeed {}
 
 impl SigningKeySeed {
     pub fn kind(&self) -> SigKeyKind {
@@ -133,11 +131,12 @@ impl SigPublicKey {
         }
     }
 
-    /// Reject a key whose components cannot be parsed as public keys.
+    /// Reject a key whose components cannot be parsed as public keys or are weak.
     ///
     /// `from_slice` checks lengths only; this parses the Ed25519 point, which is
     /// the only component with an invalid encoding (any 1952 bytes decode as an
-    /// ML-DSA-65 key).
+    /// ML-DSA-65 key), and rejects a small-order Ed25519 point so that such a key
+    /// is refused when it is decoded rather than at the first verification.
     pub fn validate_encoding(&self) -> Result<()> {
         let ed25519_bytes: &[u8; ED25519_PUBLIC_KEY_SIZE] = match self {
             Self::Ed25519(bytes) => bytes,
@@ -145,9 +144,13 @@ impl SigPublicKey {
                 .try_into()
                 .map_err(|_| build_crypto_operation_error("Invalid signature public key length"))?,
         };
-        Ed25519VerifyingKey::from_bytes(ed25519_bytes)
-            .map(|_| ())
-            .map_err(|_| build_crypto_operation_error("Invalid Ed25519 public key"))
+        let invalid_key = || build_crypto_operation_error("Invalid Ed25519 public key");
+        let verifying_key =
+            Ed25519VerifyingKey::from_bytes(ed25519_bytes).map_err(|_| invalid_key())?;
+        if verifying_key.is_weak() {
+            return Err(invalid_key());
+        }
+        Ok(())
     }
 
     /// Compare kind in the open and key bytes in constant time.

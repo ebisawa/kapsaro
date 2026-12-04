@@ -6,11 +6,12 @@
 //! This module operates on raw bytes and does not handle format-specific
 //! canonicalization or wire signature DTO assembly.
 
+use crate::crypto::sign::ED25519_SIGNATURE_SIZE;
 use crate::crypto::{build_crypto_error, build_crypto_operation_error};
 use crate::Result;
 use ed25519_dalek::{Signature, SignatureError, Signer, SigningKey, VerifyingKey};
 
-pub type Ed25519SignatureBytes = [u8; 64];
+pub type Ed25519SignatureBytes = [u8; ED25519_SIGNATURE_SIZE];
 
 /// Sign bytes and return the raw Ed25519 signature bytes.
 pub fn sign_ed25519_bytes(
@@ -41,10 +42,13 @@ pub fn verify_ed25519_bytes(
     verifying_key: &VerifyingKey,
     signature_bytes: &[u8],
 ) -> Result<()> {
-    if signature_bytes.len() != 64 {
+    if signature_bytes.len() != ED25519_SIGNATURE_SIZE {
         return Err(build_crypto_error(
             "Invalid signature length",
-            format!("Expected 64 bytes (Ed25519), got {}", signature_bytes.len()),
+            format!(
+                "Expected {ED25519_SIGNATURE_SIZE} bytes (Ed25519), got {}",
+                signature_bytes.len()
+            ),
         ));
     }
     let sig = Signature::from_slice(signature_bytes)

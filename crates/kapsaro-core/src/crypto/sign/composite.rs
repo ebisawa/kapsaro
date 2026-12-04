@@ -11,7 +11,8 @@ use crate::crypto::rng::os_crypto_rng;
 use crate::crypto::sign::ed25519::{sign_ed25519_bytes, verify_ed25519_bytes};
 use crate::crypto::sign::{
     COMPOSITE_PUBLIC_KEY_SIZE, COMPOSITE_SEED_SIZE, COMPOSITE_SIGNATURE_SIZE,
-    ED25519_PUBLIC_KEY_SIZE, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE,
+    ED25519_PUBLIC_KEY_SIZE, ED25519_SEED_SIZE, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SEED_SIZE,
+    MLDSA65_SIGNATURE_SIZE,
 };
 use crate::Result;
 use ed25519_dalek::{SigningKey as Ed25519SigningKey, VerifyingKey as Ed25519VerifyingKey};
@@ -19,6 +20,7 @@ use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, Seed, Signature,
     VerifyingKey,
 };
+use rand::TryCryptoRng;
 use sha2::{Digest, Sha512};
 use zeroize::ZeroizeOnDrop;
 
@@ -55,10 +57,14 @@ pub fn derive_composite_key(
 }
 
 /// Split a composite seed into its ML-DSA and Ed25519 parts by reference.
-fn split_seed(seed: &[u8; COMPOSITE_SEED_SIZE]) -> Result<(&Seed, &[u8; 32])> {
+fn split_seed(seed: &[u8; COMPOSITE_SEED_SIZE]) -> Result<(&Seed, &[u8; ED25519_SEED_SIZE])> {
     let invalid = || build_crypto_operation_error("Invalid composite signing seed");
-    let (mldsa_seed, rest) = seed.split_first_chunk::<32>().ok_or_else(invalid)?;
-    let (ed25519_seed, _) = rest.split_first_chunk::<32>().ok_or_else(invalid)?;
+    let (mldsa_seed, rest) = seed
+        .split_first_chunk::<MLDSA65_SEED_SIZE>()
+        .ok_or_else(invalid)?;
+    let (ed25519_seed, _) = rest
+        .split_first_chunk::<ED25519_SEED_SIZE>()
+        .ok_or_else(invalid)?;
     Ok((mldsa_seed.into(), ed25519_seed))
 }
 
@@ -81,12 +87,23 @@ pub fn sign_composite(
     ctx: &[u8],
     message: &[u8],
 ) -> Result<Box<[u8; COMPOSITE_SIGNATURE_SIZE]>> {
+    sign_composite_with_rng(key, ctx, message, &mut os_crypto_rng())
+}
+
+/// Sign with the given randomness source; any RNG failure aborts signing.
+///
+/// This stays private so that production signing always draws from the OS RNG.
+fn sign_composite_with_rng<R: TryCryptoRng>(
+    key: &CompositeSigningKey,
+    ctx: &[u8],
+    message: &[u8],
+    rng: &mut R,
+) -> Result<Box<[u8; COMPOSITE_SIGNATURE_SIZE]>> {
     let sign_error = || build_crypto_operation_error(SIGN_ERROR_MESSAGE);
     let representative = build_message_representative(LABEL, ctx, message)?;
-    let mut rng = os_crypto_rng();
     let mldsa_signature = key
         .mldsa
-        .sign_randomized(&representative, LABEL, &mut rng)
+        .sign_randomized(&representative, LABEL, rng)
         .map_err(|_| sign_error())?
         .encode();
     let ed25519_signature =

@@ -38,54 +38,47 @@ struct KeyDocumentParams<'a> {
     member_handle: &'a str,
     created_at: &'a str,
     expires_at: &'a str,
-    github_account: Option<GithubAccount>,
+    github_account: Option<&'a GithubAccount>,
     kem_kind: KemKeyKind,
     sig_kind: SigKeyKind,
 }
 
+impl<'a> From<&'a KeyGenerationOptions> for KeyDocumentParams<'a> {
+    fn from(opts: &'a KeyGenerationOptions) -> Self {
+        Self {
+            member_handle: &opts.member_handle,
+            created_at: &opts.created_at,
+            expires_at: &opts.expires_at,
+            github_account: opts.github_account.as_ref(),
+            kem_kind: opts.kem_kind,
+            sig_kind: opts.sig_kind,
+        }
+    }
+}
+
 /// Generate a new key pair and return unsigned persistence inputs.
 pub fn generate_key(opts: KeyGenerationOptions) -> Result<KeyGenerationResult> {
-    let KeyGenerationOptions {
-        member_handle,
-        created_at,
-        expires_at,
-        github_account,
-        kem_kind,
-        sig_kind,
-        ssh_binding,
-    } = opts;
-
     debug!(
         "[KEYGEN] start member_handle={}, github_binding={}",
-        member_handle,
-        github_account.is_some()
+        opts.member_handle,
+        opts.github_account.is_some()
     );
-    ensure_determinism(&ssh_binding.determinism)?;
+    ensure_determinism(&opts.ssh_binding.determinism)?;
     debug!("[KEYGEN] ssh determinism verified");
-    let documents = build_key_documents(
-        &KeyDocumentParams {
-            member_handle: &member_handle,
-            created_at: &created_at,
-            expires_at: &expires_at,
-            github_account,
-            kem_kind,
-            sig_kind,
-        },
-        &ssh_binding,
-    )?;
+    let documents = build_key_documents(&KeyDocumentParams::from(&opts), &opts.ssh_binding)?;
     debug!(
         "[KEYGEN] generated key pair member_handle={}",
-        member_handle
+        opts.member_handle
     );
 
     Ok(KeyGenerationResult {
-        member_handle,
+        member_handle: opts.member_handle,
         kid: documents.kid,
-        expires_at,
+        expires_at: opts.expires_at,
         private_key: documents.private_key,
         public_key: documents.public_key,
-        ssh_fingerprint: ssh_binding.fingerprint,
-        ssh_determinism: ssh_binding.determinism,
+        ssh_fingerprint: opts.ssh_binding.fingerprint,
+        ssh_determinism: opts.ssh_binding.determinism,
     })
 }
 
@@ -138,7 +131,7 @@ fn build_public_key_document(
     ssh_binding: &SshBindingContext,
 ) -> Result<PublicKey> {
     let keys = material::build_identity_keys(&key_material.kem_pk, &key_material.sig_pk)?;
-    let binding_claims = public_key_document::build_binding_claims(request.github_account.clone());
+    let binding_claims = public_key_document::build_binding_claims(request.github_account.cloned());
     let attestation = public_key_document::build_attestation(
         ssh_binding,
         &AttestationBodyInput {

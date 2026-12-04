@@ -19,7 +19,7 @@ use crate::format::token::TokenCodec;
 use crate::model::file_enc::FileEncDocumentProtected;
 use crate::model::kv_enc::document::KvEncDocument;
 use crate::model::public_key::PublicKey;
-use crate::model::signature::ArtifactSignature;
+use crate::model::signature::{ArtifactSignature, KeyPossessionProof};
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::Result;
 use tracing::debug;
@@ -32,11 +32,7 @@ pub fn sign_file_document(
     signer_pub: PublicKey,
 ) -> Result<ArtifactSignature> {
     let alg = SigAlg::from_kind(signing_key.kind());
-    debug!(
-        "[CRYPTO] {}: sign_artifact_bytes (kid: {})",
-        alg.kind().wire_name(),
-        format_kid_half_display_lossy(signer_kid)
-    );
+    log_artifact_step("[CRYPTO]", "sign_artifact_bytes", alg, signer_kid);
     let body_bytes = build_file_artifact_body_bytes(protected)?;
     let mac = build_file_key_possession_proof(&body_bytes, mac_key, signer_kid)?;
     let sig_input =
@@ -50,11 +46,7 @@ pub fn verify_file_signature(
     signature: &ArtifactSignature,
 ) -> Result<()> {
     let alg = parse_signature_alg_for_key(signature, public_key)?;
-    debug!(
-        "[VERIFY] {}: verify_artifact_bytes (kid: {})",
-        alg.kind().wire_name(),
-        format_kid_half_display_lossy(&signature.kid)
-    );
+    log_artifact_step("[VERIFY]", "verify_artifact_bytes", alg, &signature.kid);
     let body_bytes = build_file_artifact_body_bytes(protected)?;
     verify_artifact_signature_bytes(&body_bytes, alg, public_key, signature)
 }
@@ -79,11 +71,7 @@ fn append_kv_signature(
     token_codec: TokenCodec,
 ) -> Result<String> {
     let alg = SigAlg::from_kind(signing.signing_key.kind());
-    debug!(
-        "[CRYPTO] {}: sign_artifact_bytes (kid: {})",
-        alg.kind().wire_name(),
-        format_kid_half_display_lossy(signing.signer_kid)
-    );
+    log_artifact_step("[CRYPTO]", "sign_artifact_bytes", alg, signing.signer_kid);
     let body_bytes = build_kv_artifact_body_bytes_from_unsigned(unsigned);
     let mac = build_kv_key_possession_proof(&body_bytes, mac_key, signing.signer_kid)?;
     let sig_input = build_artifact_signature_input(
@@ -110,13 +98,18 @@ pub fn verify_kv_signature(
     signature: &ArtifactSignature,
 ) -> Result<()> {
     let alg = parse_signature_alg_for_key(signature, public_key)?;
-    debug!(
-        "[VERIFY] {}: verify_artifact_bytes (kid: {})",
-        alg.kind().wire_name(),
-        format_kid_half_display_lossy(&signature.kid)
-    );
+    log_artifact_step("[VERIFY]", "verify_artifact_bytes", alg, &signature.kid);
     let body_bytes = build_kv_artifact_body_bytes(document);
     verify_artifact_signature_bytes(&body_bytes, alg, public_key, signature)
+}
+
+/// Log one signing or verification step with its algorithm and shortened signer kid.
+fn log_artifact_step(stage: &str, operation: &str, alg: SigAlg, kid: &str) {
+    debug!(
+        "{stage} {}: {operation} (kid: {})",
+        alg.kind().wire_name(),
+        format_kid_half_display_lossy(kid)
+    );
 }
 
 /// Parse `signature.alg` and require it to match the kind of the verifying key.
@@ -149,7 +142,7 @@ fn build_artifact_signature(
     signing_key: &SigningKey,
     signer_kid: &str,
     signer_pub: PublicKey,
-    mac: crate::model::signature::KeyPossessionProof,
+    mac: KeyPossessionProof,
 ) -> Result<ArtifactSignature> {
     let sig = encode_signature(&sign_detached_bytes(sig_input, signing_key)?);
     Ok(ArtifactSignature {

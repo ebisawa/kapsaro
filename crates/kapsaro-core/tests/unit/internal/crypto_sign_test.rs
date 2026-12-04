@@ -6,7 +6,8 @@
 use crate::crypto::sign::{
     derive_signing_key, generate_signing_key_seed, sign_detached_bytes, verify_detached_signature,
     SigKeyKind, SigPublicKey, SignatureBytes, SigningKeySeed, COMPOSITE_PUBLIC_KEY_SIZE,
-    COMPOSITE_SIGNATURE_SIZE,
+    COMPOSITE_SIGNATURE_SIZE, ED25519_PUBLIC_KEY_SIZE, ED25519_SIGNATURE_SIZE,
+    MLDSA65_PUBLIC_KEY_SIZE,
 };
 use ed25519_dalek::SigningKey as DalekSigningKey;
 use zeroize::Zeroizing;
@@ -16,7 +17,7 @@ const KINDS: [SigKeyKind; 2] = [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519]
 
 fn public_key_of_kind(kind: SigKeyKind, fill: u8) -> SigPublicKey {
     let len = match kind {
-        SigKeyKind::Ed25519 => 32,
+        SigKeyKind::Ed25519 => ED25519_PUBLIC_KEY_SIZE,
         SigKeyKind::MlDsa65Ed25519 => COMPOSITE_PUBLIC_KEY_SIZE,
     };
     SigPublicKey::from_slice(kind, &vec![fill; len]).unwrap()
@@ -107,9 +108,15 @@ fn test_sig_public_key_ct_matches_compares_kind_and_bytes() {
 #[test]
 fn test_sig_public_key_ct_matches_rejects_ed25519_key_equal_to_composite_half() {
     let composite = public_key_of_kind(SigKeyKind::MlDsa65Ed25519, 9);
-    let half =
-        SigPublicKey::from_slice(SigKeyKind::Ed25519, &composite.as_slice()[1952..]).unwrap();
-    assert_eq!(half.as_slice(), &composite.as_slice()[1952..]);
+    let half = SigPublicKey::from_slice(
+        SigKeyKind::Ed25519,
+        &composite.as_slice()[MLDSA65_PUBLIC_KEY_SIZE..],
+    )
+    .unwrap();
+    assert_eq!(
+        half.as_slice(),
+        &composite.as_slice()[MLDSA65_PUBLIC_KEY_SIZE..]
+    );
     assert!(!half.ct_matches(&composite));
     assert!(!composite.ct_matches(&half));
 }
@@ -117,7 +124,7 @@ fn test_sig_public_key_ct_matches_rejects_ed25519_key_equal_to_composite_half() 
 #[test]
 fn test_sig_public_key_from_slice_enforces_exact_length() {
     for (kind, exact) in [
-        (SigKeyKind::Ed25519, 32),
+        (SigKeyKind::Ed25519, ED25519_PUBLIC_KEY_SIZE),
         (SigKeyKind::MlDsa65Ed25519, COMPOSITE_PUBLIC_KEY_SIZE),
     ] {
         assert!(SigPublicKey::from_slice(kind, &vec![0; exact - 1]).is_err());
@@ -129,7 +136,7 @@ fn test_sig_public_key_from_slice_enforces_exact_length() {
 #[test]
 fn test_signature_bytes_from_slice_enforces_exact_length() {
     for (kind, exact) in [
-        (SigKeyKind::Ed25519, 64),
+        (SigKeyKind::Ed25519, ED25519_SIGNATURE_SIZE),
         (SigKeyKind::MlDsa65Ed25519, COMPOSITE_SIGNATURE_SIZE),
     ] {
         assert!(SignatureBytes::from_slice(kind, &vec![0; exact - 1]).is_err());
@@ -142,4 +149,44 @@ fn test_signature_bytes_from_slice_enforces_exact_length() {
         );
         assert!(SignatureBytes::from_slice(kind, &vec![0; exact + 1]).is_err());
     }
+}
+
+/// The identity point: a valid encoding of a small-order Ed25519 key.
+fn small_order_ed25519_point() -> [u8; ED25519_PUBLIC_KEY_SIZE] {
+    let mut point = [0u8; ED25519_PUBLIC_KEY_SIZE];
+    point[0] = 1;
+    point
+}
+
+#[test]
+fn test_sig_public_key_validate_encoding_accepts_derived_keys() {
+    for kind in KINDS {
+        let key = derive_signing_key(&generate_signing_key_seed(kind).unwrap()).unwrap();
+        key.public_key().validate_encoding().unwrap();
+    }
+}
+
+#[test]
+fn test_sig_public_key_validate_encoding_with_small_order_ed25519_key_error() {
+    let key = SigPublicKey::from_slice(SigKeyKind::Ed25519, &small_order_ed25519_point()).unwrap();
+    assert!(key.validate_encoding().is_err());
+}
+
+#[test]
+fn test_sig_public_key_validate_encoding_with_small_order_composite_half_error() {
+    let valid = derive_signing_key(&generate_signing_key_seed(SigKeyKind::MlDsa65Ed25519).unwrap())
+        .unwrap();
+    let mut bytes = valid.public_key().as_slice().to_vec();
+    bytes[MLDSA65_PUBLIC_KEY_SIZE..].copy_from_slice(&small_order_ed25519_point());
+    let key = SigPublicKey::from_slice(SigKeyKind::MlDsa65Ed25519, &bytes).unwrap();
+    assert!(key.validate_encoding().is_err());
+}
+
+#[test]
+fn test_sig_public_key_validate_encoding_with_undecodable_ed25519_point_error() {
+    // y = 2 is not the y coordinate of any curve point.
+    let mut point = [0u8; ED25519_PUBLIC_KEY_SIZE];
+    point[0] = 2;
+    let key = SigPublicKey::from_slice(SigKeyKind::Ed25519, &point).unwrap();
+    assert!(key.validate_encoding().is_err());
 }

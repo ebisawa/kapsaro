@@ -3,7 +3,8 @@
 
 //! Unit tests for trust judgment logic
 
-use crate::crypto::sign::SigPublicKey;
+use crate::crypto::kem::KemKeyKind;
+use crate::crypto::sign::{SigKeyKind, SigPublicKey, MLDSA65_PUBLIC_KEY_SIZE};
 use crate::feature::trust::judgment::{
     enforce_signer_judgment, judge_recipients_trust, judge_signer_trust, ActiveMemberSnapshot,
     CurrentKeyMatch, CurrentMemberMatch, KidSetMatch, KnownKeyCache, SelfTrustSet,
@@ -663,14 +664,36 @@ fn composite_self_key() -> (TempDir, KeystoreAccess, TrustIdentity) {
     let kid = install_active_key_of_kinds(
         temp_dir.path(),
         ALICE_MEMBER_HANDLE,
-        crate::crypto::kem::KemKeyKind::X25519,
-        crate::crypto::sign::SigKeyKind::MlDsa65Ed25519,
+        KemKeyKind::X25519,
+        SigKeyKind::MlDsa65Ed25519,
     );
     let keystore_root = temp_dir.path().join("keys");
     let public_key = load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &kid).unwrap();
     let identity = TrustIdentity::from_public_key(&public_key).unwrap();
     let keystore = KeystoreAccess::open(keystore_root).unwrap();
     (temp_dir, keystore, identity)
+}
+
+/// The normal read path: a signer whose composite key is an approved known key
+/// and the key of an active member is trusted without any self-trust exception.
+#[test]
+fn test_judge_signer_trust_trusted_for_a_composite_signer_that_is_an_approved_active_member() {
+    let (temp_dir, _keystore, identity) = composite_self_key();
+    let kid = identity.kid().to_string();
+    let public_key =
+        load_public_key(&temp_dir.path().join("keys"), ALICE_MEMBER_HANDLE, &kid).unwrap();
+    let active = BTreeMap::from([(kid.clone(), public_key)]);
+    let known = vec![build_known_key(&kid, ALICE_MEMBER_HANDLE, None)];
+
+    let result = judge_signer_trust(
+        &identity,
+        &ActiveMemberSnapshot::new(&active),
+        &KnownKeyCache::new(&known),
+        &SelfTrustSet::default(),
+    )
+    .unwrap();
+
+    assert_eq!(result, TrustJudgment::Trusted);
 }
 
 #[test]
@@ -696,8 +719,8 @@ fn test_self_trust_set_recognises_a_composite_key_held_in_the_local_keystore() {
 fn test_self_trust_set_does_not_accept_an_ed25519_identity_equal_to_the_composite_ed25519_half() {
     let (_temp_dir, keystore, identity) = composite_self_key();
     let half = SigPublicKey::from_slice(
-        crate::crypto::sign::SigKeyKind::Ed25519,
-        &identity.sig_public_key().as_slice()[1952..],
+        SigKeyKind::Ed25519,
+        &identity.sig_public_key().as_slice()[MLDSA65_PUBLIC_KEY_SIZE..],
     )
     .unwrap();
     let half_identity = TrustIdentity::new(ALICE_MEMBER_HANDLE, identity.kid(), half);

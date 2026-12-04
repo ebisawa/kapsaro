@@ -4,6 +4,7 @@
 use super::*;
 use crate::crypto::sign::{
     derive_signing_key, generate_signing_key_seed, SigKeyKind, SigPublicKey,
+    MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE,
 };
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::envelope::key_possession::build_kv_key_possession_proof;
@@ -20,6 +21,7 @@ use crate::model::public_key::{
 };
 use crate::model::signature::ArtifactSignature;
 use crate::model::wire::algorithm;
+use crate::service_test_utils::flip_signature_byte;
 use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -210,13 +212,11 @@ fn sign_kv_with(signing_key: &SigningKey) -> (KvEncDocument, ArtifactSignature) 
 }
 
 fn tamper_signature_byte(signature: &mut ArtifactSignature, index: usize) {
-    let mut bytes = decode_base64url_nopad(&signature.sig, "sig").unwrap();
-    bytes[index] ^= 0x01;
-    signature.sig = encode_base64url_nopad(&bytes);
+    signature.sig = flip_signature_byte(&signature.sig, index);
 }
 
 #[test]
-fn test_kv_signature_round_trips_for_both_kinds() {
+fn test_kv_signature_for_both_kinds_roundtrip() {
     for kind in KINDS {
         let signing_key = generate_signing_key(kind);
         let (document, signature) = sign_kv_with(&signing_key);
@@ -237,7 +237,7 @@ fn test_composite_signature_with_only_the_mldsa_part_tampered_fails() {
 fn test_composite_signature_with_only_the_ed25519_part_tampered_fails() {
     let signing_key = generate_signing_key(SigKeyKind::MlDsa65Ed25519);
     let (document, mut signature) = sign_kv_with(&signing_key);
-    tamper_signature_byte(&mut signature, 3309 + 5);
+    tamper_signature_byte(&mut signature, MLDSA65_SIGNATURE_SIZE + 5);
     assert!(verify_kv_signature(&document, signing_key.public_key(), &signature).is_err());
 }
 
@@ -261,11 +261,14 @@ fn test_ed25519_part_of_a_composite_signature_does_not_verify_as_an_ed25519_sign
     let signing_key = generate_signing_key(SigKeyKind::MlDsa65Ed25519);
     let (document, mut signature) = sign_kv_with(&signing_key);
     let composite_public = signing_key.public_key().as_slice().to_vec();
-    let ed25519_public =
-        SigPublicKey::from_slice(SigKeyKind::Ed25519, &composite_public[1952..]).unwrap();
+    let ed25519_public = SigPublicKey::from_slice(
+        SigKeyKind::Ed25519,
+        &composite_public[MLDSA65_PUBLIC_KEY_SIZE..],
+    )
+    .unwrap();
     let composite_signature = decode_base64url_nopad(&signature.sig, "sig").unwrap();
     signature.alg = SigAlg::Ed25519.as_str().to_string();
-    signature.sig = encode_base64url_nopad(&composite_signature[3309..]);
+    signature.sig = encode_base64url_nopad(&composite_signature[MLDSA65_SIGNATURE_SIZE..]);
 
     assert!(verify_kv_signature(&document, &ed25519_public, &signature).is_err());
 }

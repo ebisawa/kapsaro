@@ -4,7 +4,7 @@ This file provides guidance to coding agents working in this repository. `AGENTS
 
 ## Project Overview
 
-kapsaro は、オフライン優先（offline-first）の暗号ファイル共有 CLI ツールです。HPKE (RFC9180) と Ed25519 署名を用いて、チーム内で `.env` や証明書などの秘密情報を安全に共有します。Git リポジトリをストレージとして使用し、サーバー不要で動作します。
+kapsaro は、オフライン優先（offline-first）の暗号ファイル共有 CLI ツールです。HPKE (RFC9180) と署名（Ed25519、または ML-DSA-65 と Ed25519 の複合署名。署名者の鍵で決まる）を用いて、チーム内で `.env` や証明書などの秘密情報を安全に共有します。Git リポジトリをストレージとして使用し、サーバー不要で動作します。
 
 ## Workspace 構成
 
@@ -106,7 +106,7 @@ production の依存経路は `cli -> api -> service` の一本とする。
   - `context/` — CryptoContext（keystore からの鍵ロード）、env key の復号、鍵期限の処理
 - **`config/`** — 設定の型（`types.rs`）と、固定された local state からの設定ロード（`resolution/`）。`resolution/global.rs` が global config.toml の読み込みと設定キーの正規化を持つ。CLI > env > config > default の優先順は CLI 側の責務で、実体は `src/cli/common/context.rs` にある
 - **`model/`** — 共有ドメインモデル（`file_enc`, `kv_enc`, `public_key`, `private_key`, `signature`, `verified`, `trust_store` 等）
-- **`crypto/`** — 暗号プリミティブ（AEAD, KDF, KEM, Ed25519 署名）
+- **`crypto/`** — 暗号プリミティブ（AEAD, KDF, KEM, 署名。署名は Ed25519 と ML-DSA-65 + Ed25519 複合署名）
 - **`format/`** — ワイヤーフォーマット（JSON 構造、JCS 正規化、トークンエンコーディング）
 - **`io/`** — 外部 I/O
   - `keystore/` — 鍵ストア操作
@@ -123,9 +123,9 @@ production の依存経路は `cli -> api -> service` の一本とする。
 
 ### 暗号化フロー
 
-ファイル暗号化: 平文 → MK 生成 → payload key と MAC key を導出 → XChaCha20-Poly1305 暗号化 → HPKE で MK を各受信者に wrap → key-possession MAC → Ed25519 署名 → JSON エンコード
+ファイル暗号化: 平文 → MK 生成 → payload key と MAC key を導出 → XChaCha20-Poly1305 暗号化 → HPKE で MK を各受信者に wrap → key-possession MAC → 署名（Ed25519 または ML-DSA-65 + Ed25519 複合署名、署名者の鍵で決まる） → JSON エンコード
 
-KV 暗号化: KV マップ → MK 生成 → エントリごとの CEK と MAC key を導出 → XChaCha20-Poly1305 暗号化 → HPKE で MK を各受信者に wrap → key-possession MAC → Ed25519 署名 → line-based text 構築
+KV 暗号化: KV マップ → MK 生成 → エントリごとの CEK と MAC key を導出 → XChaCha20-Poly1305 暗号化 → HPKE で MK を各受信者に wrap → key-possession MAC → 署名（Ed25519 または ML-DSA-65 + Ed25519 複合署名、署名者の鍵で決まる） → line-based text 構築
 
 ### テスト構成
 

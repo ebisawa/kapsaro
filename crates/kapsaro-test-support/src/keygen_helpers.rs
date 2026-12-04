@@ -126,6 +126,19 @@ pub fn keygen_test_with_kinds(
     Ok((private_key, public_key))
 }
 
+/// Return `plaintext` with its signing key replaced by the one of `other`.
+///
+/// The KEM key is kept, so the result pairs with a public key that publishes
+/// the KEM key of `plaintext` but not its signing key.
+fn replace_private_signing_key(
+    plaintext: &PrivateKeyPlaintext,
+    other: &PrivateKeyPlaintext,
+) -> PrivateKeyPlaintext {
+    let mut document = serde_json::to_value(plaintext).expect("serialize private key plaintext");
+    document["keys"]["sig"] = serde_json::to_value(&other.keys.sig).expect("serialize sig key");
+    serde_json::from_value(document).expect("deserialize private key plaintext")
+}
+
 /// Build the Ed25519 signing key a fixed seed derives to.
 pub fn build_ed25519_signing_key(seed: [u8; 32]) -> SigningKey {
     derive_signing_key(&SigningKeySeed::from_ed25519_zeroizing(Zeroizing::new(
@@ -204,6 +217,50 @@ pub fn install_active_key_of_kinds(
     )
     .expect("save test key pair");
     set_active_kid(member_handle, &kid, &keystore_root).expect("activate test key");
+    kid
+}
+
+/// Store a key pair of the given signing kind whose private key holds another
+/// signing key than the public key publishes, and return its key id.
+///
+/// Handle, key id and KEM key agree between the two documents and each document
+/// is valid on its own; only the signing keys differ. The key is not activated.
+pub fn install_key_with_mismatched_signing_key(
+    home: &Path,
+    member_handle: &str,
+    sig_kind: SigKeyKind,
+) -> String {
+    use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
+
+    let ssh_priv = home.join(".ssh").join("test_ed25519");
+    let ssh_pub = std::fs::read_to_string(home.join(".ssh").join("test_ed25519.pub"))
+        .expect("test ssh public key")
+        .trim()
+        .to_string();
+    let generate = || {
+        keygen_test_with_kinds(
+            KemKeyKind::X25519,
+            sig_kind,
+            member_handle,
+            &ssh_priv,
+            &ssh_pub,
+        )
+        .expect("generate test key")
+    };
+    let (plaintext, public_key) = generate();
+    let (other, _) = generate();
+    let swapped = replace_private_signing_key(&plaintext, &other);
+    let kid = public_key.protected.kid.clone();
+    let private_key = build_test_private_key(&swapped, member_handle, &kid, &ssh_priv, &ssh_pub)
+        .expect("protect test private key");
+    save_key_pair_atomic(
+        &home.join("keys"),
+        member_handle,
+        &kid,
+        &private_key,
+        &public_key,
+    )
+    .expect("save test key pair");
     kid
 }
 

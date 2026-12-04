@@ -108,7 +108,7 @@ fn build_test_protected() -> TrustStoreProtected {
 }
 
 #[test]
-fn test_trust_store_signature_round_trips_with_the_algorithm_of_each_kind() {
+fn test_trust_store_signature_with_the_algorithm_of_each_kind_roundtrip() {
     for (kind, alg) in [
         (SigKeyKind::Ed25519, algorithm::SIGNATURE_ED25519),
         (

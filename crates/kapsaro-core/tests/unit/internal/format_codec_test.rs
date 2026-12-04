@@ -8,9 +8,8 @@ use crate::format::codec::base64_public::{
     encode_base64url_nopad,
 };
 use crate::format::codec::base64_secret::{
-    decode_base64url_nopad_secret_32, encode_base64url_nopad_secret_32,
+    decode_base64url_nopad_secret_32, encode_base64url_nopad_secret_slice,
 };
-use crate::support::secret::SecretArray;
 
 #[test]
 fn test_encode_base64url_nopad_roundtrip() {
@@ -93,9 +92,9 @@ fn test_decode_base64_standard_rejects_non_zero_tail_bits() {
 }
 
 #[test]
-fn test_encode_base64url_nopad_secret_32_matches_public_encoding() {
-    let secret = SecretArray::new((0u8..32).collect::<Vec<_>>().try_into().unwrap());
-    let encoded = encode_base64url_nopad_secret_32(&secret);
+fn test_encode_base64url_nopad_secret_slice_matches_public_encoding() {
+    let secret: Vec<u8> = (0u8..32).collect();
+    let encoded = encode_base64url_nopad_secret_slice(&secret);
 
     assert_eq!(
         encoded.as_str(),

@@ -7,7 +7,8 @@ use crate::crypto::sign::composite::{
     build_message_representative, derive_composite_key, sign_composite, verify_composite,
 };
 use crate::crypto::sign::{
-    COMPOSITE_PUBLIC_KEY_SIZE, COMPOSITE_SEED_SIZE, COMPOSITE_SIGNATURE_SIZE,
+    verify_detached_signature, SigKeyKind, SigPublicKey, SignatureBytes, COMPOSITE_PUBLIC_KEY_SIZE,
+    COMPOSITE_SEED_SIZE, COMPOSITE_SIGNATURE_SIZE, MLDSA65_SEED_SIZE,
 };
 use crate::format::codec::base64_public::decode_base64_standard;
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, Seed};
@@ -72,6 +73,23 @@ fn test_verify_composite_rfc_vector_signature_under_the_other_context_fails() {
     let rfc = load_rfc();
     assert!(verify_composite(&rfc.pk, &[], &rfc.message, &rfc.s_with_context).is_err());
     assert!(verify_composite(&rfc.pk, &rfc.ctx, &rfc.message, &rfc.s).is_err());
+}
+
+#[test]
+fn test_verify_detached_signature_accepts_the_rfc_vector_signature_with_empty_context() {
+    let rfc = load_rfc();
+    let key = SigPublicKey::from_slice(SigKeyKind::MlDsa65Ed25519, &rfc.pk).unwrap();
+    let signature = SignatureBytes::from_slice(SigKeyKind::MlDsa65Ed25519, &rfc.s).unwrap();
+    verify_detached_signature(&rfc.message, &key, &signature).unwrap();
+}
+
+#[test]
+fn test_verify_detached_signature_with_the_rfc_vector_context_signature_fails() {
+    let rfc = load_rfc();
+    let key = SigPublicKey::from_slice(SigKeyKind::MlDsa65Ed25519, &rfc.pk).unwrap();
+    let signature =
+        SignatureBytes::from_slice(SigKeyKind::MlDsa65Ed25519, &rfc.s_with_context).unwrap();
+    assert!(verify_detached_signature(&rfc.message, &key, &signature).is_err());
 }
 
 #[test]
@@ -142,7 +160,8 @@ fn test_mldsa65_key_derivation_matches_acvp_key_gen_vectors() {
     let vectors = load_acvp();
     assert!(!vectors.key_gen.is_empty());
     for case in vectors.key_gen {
-        let seed_bytes: [u8; 32] = hex::decode(&case.seed).unwrap().try_into().unwrap();
+        let seed_bytes: [u8; MLDSA65_SEED_SIZE] =
+            hex::decode(&case.seed).unwrap().try_into().unwrap();
         let key = ExpandedSigningKey::<MlDsa65>::from_seed(&Seed::from(seed_bytes));
         assert_eq!(
             hex::encode(key.verifying_key().encode()),

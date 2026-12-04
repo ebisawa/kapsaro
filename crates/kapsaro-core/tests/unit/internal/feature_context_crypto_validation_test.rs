@@ -8,6 +8,7 @@
 use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::crypto::sign::{
     derive_signing_key, generate_signing_key_seed, SigKeyKind, SigPublicKey, SigningKeySeed,
+    COMPOSITE_SEED_SIZE, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SEED_SIZE,
 };
 use crate::feature::context::crypto::{LocalKeyIdentity, PublicKeyMatch};
 use crate::feature::key::material::{
@@ -21,6 +22,14 @@ use crate::test_utils::keygen_helpers::keygen_test_with_kinds;
 use zeroize::Zeroizing;
 
 const SIG_KINDS: [SigKeyKind; 2] = [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519];
+
+fn assert_error_contains<T>(result: crate::Result<T>, fragment: &str) {
+    let message = match result {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("expected an error containing '{fragment}'"),
+    };
+    assert!(message.contains(fragment), "got: {message}");
+}
 
 fn generate_sig_pair(kind: SigKeyKind) -> (SigningKeySeed, SigPublicKey) {
     let seed = generate_signing_key_seed(kind).unwrap();
@@ -54,7 +63,10 @@ fn test_verify_sig_consistency_rejects_mismatched_pair_of_both_kinds() {
 fn test_verify_sig_consistency_rejects_public_key_of_another_kind() {
     let (seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
     let (_, ed25519_public) = generate_sig_pair(SigKeyKind::Ed25519);
-    assert!(verify_sig_consistency(&seed, &ed25519_public).is_err());
+    assert_error_contains(
+        verify_sig_consistency(&seed, &ed25519_public),
+        "key pair inconsistency",
+    );
 }
 
 #[test]
@@ -62,11 +74,14 @@ fn test_verify_sig_consistency_rejects_a_mismatch_in_the_mldsa_half_only() {
     let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
     let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
     // ML-DSA seed of the other key, Ed25519 seed of this key.
-    let mut mixed = [0u8; 64];
-    mixed[..32].copy_from_slice(&other_seed.as_bytes()[..32]);
-    mixed[32..].copy_from_slice(&seed.as_bytes()[32..]);
+    let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
+    mixed[..MLDSA65_SEED_SIZE].copy_from_slice(&other_seed.as_bytes()[..MLDSA65_SEED_SIZE]);
+    mixed[MLDSA65_SEED_SIZE..].copy_from_slice(&seed.as_bytes()[MLDSA65_SEED_SIZE..]);
     let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
-    assert!(verify_sig_consistency(&mixed, &public).is_err());
+    assert_error_contains(
+        verify_sig_consistency(&mixed, &public),
+        "key pair inconsistency",
+    );
 }
 
 #[test]
@@ -74,11 +89,14 @@ fn test_verify_sig_consistency_rejects_a_mismatch_in_the_ed25519_half_only() {
     let (seed, public) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
     let (other_seed, _) = generate_sig_pair(SigKeyKind::MlDsa65Ed25519);
     // ML-DSA seed of this key, Ed25519 seed of the other key.
-    let mut mixed = [0u8; 64];
-    mixed[..32].copy_from_slice(&seed.as_bytes()[..32]);
-    mixed[32..].copy_from_slice(&other_seed.as_bytes()[32..]);
+    let mut mixed = [0u8; COMPOSITE_SEED_SIZE];
+    mixed[..MLDSA65_SEED_SIZE].copy_from_slice(&seed.as_bytes()[..MLDSA65_SEED_SIZE]);
+    mixed[MLDSA65_SEED_SIZE..].copy_from_slice(&other_seed.as_bytes()[MLDSA65_SEED_SIZE..]);
     let mixed = SigningKeySeed::from_composite_zeroizing(Zeroizing::new(mixed));
-    assert!(verify_sig_consistency(&mixed, &public).is_err());
+    assert_error_contains(
+        verify_sig_consistency(&mixed, &public),
+        "key pair inconsistency",
+    );
 }
 
 #[test]
@@ -105,7 +123,10 @@ fn test_verify_kem_consistency_rejects_mismatched_pair_of_both_kinds() {
 fn test_verify_kem_consistency_rejects_public_key_of_another_kind() {
     let (secret, _) = generate_keypair(KemKeyKind::XWing).unwrap();
     let (_, x25519_public) = generate_keypair(KemKeyKind::X25519).unwrap();
-    assert!(verify_kem_consistency(&secret, &x25519_public).is_err());
+    assert_error_contains(
+        verify_kem_consistency(&secret, &x25519_public),
+        "key pair inconsistency",
+    );
 }
 
 fn build_plaintext_with_sig(kem_kind: KemKeyKind, sig_kind: SigKeyKind) -> PrivateKeyPlaintext {
@@ -169,14 +190,20 @@ fn test_verify_private_key_material_rejects_signing_key_with_wrong_identifiers()
         panic!("expected an OKP signing key");
     };
     okp.crv = "P-256".to_string();
-    assert!(verify_private_key_material(&plaintext).is_err());
+    assert_error_contains(
+        verify_private_key_material(&plaintext),
+        "Invalid signature curve",
+    );
 
     let mut plaintext = build_plaintext_with_sig(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
     let JwkSigPrivateKey::Akp(akp) = &mut plaintext.keys.sig else {
         panic!("expected an AKP signing key");
     };
     akp.alg = "MLKEM768-X25519".to_string();
-    assert!(verify_private_key_material(&plaintext).is_err());
+    assert_error_contains(
+        verify_private_key_material(&plaintext),
+        "Invalid signature algorithm",
+    );
 }
 
 #[test]
@@ -207,7 +234,10 @@ fn test_verify_private_key_material_rejects_okp_secret_that_does_not_match_x() {
     };
     target.d = source.d.clone();
 
-    assert!(verify_private_key_material(&plaintext).is_err());
+    assert_error_contains(
+        verify_private_key_material(&plaintext),
+        "key pair inconsistency",
+    );
 }
 
 #[test]
@@ -218,7 +248,10 @@ fn test_verify_private_key_material_rejects_unsupported_akp_algorithm() {
     };
     akp.alg = "MLKEM1024-X448".to_string();
 
-    assert!(verify_private_key_material(&plaintext).is_err());
+    assert_error_contains(
+        verify_private_key_material(&plaintext),
+        "Invalid KEM algorithm",
+    );
 }
 
 const IDENTITY_HANDLE: &str = "alice@example.com";
@@ -284,9 +317,9 @@ fn test_local_key_identity_reports_a_change_in_only_one_half_of_a_composite_key(
     let foreign = decode_sig_public_key_bytes(&other);
 
     let mut mldsa_changed = own.clone();
-    mldsa_changed[..1952].copy_from_slice(&foreign[..1952]);
+    mldsa_changed[..MLDSA65_PUBLIC_KEY_SIZE].copy_from_slice(&foreign[..MLDSA65_PUBLIC_KEY_SIZE]);
     let mut ed25519_changed = own.clone();
-    ed25519_changed[1952..].copy_from_slice(&foreign[1952..]);
+    ed25519_changed[MLDSA65_PUBLIC_KEY_SIZE..].copy_from_slice(&foreign[MLDSA65_PUBLIC_KEY_SIZE..]);
 
     for changed in [mldsa_changed, ed25519_changed] {
         let mut document = public_key.clone();
@@ -306,7 +339,7 @@ fn test_local_key_identity_does_not_match_an_ed25519_key_equal_to_the_composite_
     let identity = identity_of(&public_key);
     let half = SigPublicKey::from_slice(
         SigKeyKind::Ed25519,
-        &decode_sig_public_key_bytes(&public_key)[1952..],
+        &decode_sig_public_key_bytes(&public_key)[MLDSA65_PUBLIC_KEY_SIZE..],
     )
     .unwrap();
     let mut document = public_key.clone();

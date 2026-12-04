@@ -53,7 +53,7 @@ fn test_self_signature_has_the_length_of_its_signing_key_kind() {
 }
 
 #[test]
-fn test_composite_self_signature_with_only_one_part_tampered_is_rejected() {
+fn test_composite_self_signature_with_only_one_part_tampered_error() {
     for index in [0usize, 3309 + 5] {
         let mut public_key = generate_public_key(KemKeyKind::X25519, SigKeyKind::MlDsa65Ed25519);
         flip_signature_byte(&mut public_key, index);
@@ -62,7 +62,7 @@ fn test_composite_self_signature_with_only_one_part_tampered_is_rejected() {
 }
 
 #[test]
-fn test_self_signature_of_the_length_of_the_other_kind_is_rejected() {
+fn test_self_signature_of_the_length_of_the_other_kind_error() {
     let mut ed25519_key = generate_public_key(KemKeyKind::X25519, SigKeyKind::Ed25519);
     ed25519_key.signature = encode_base64url_nopad(&[0u8; 3373]);
     assert!(verify_public_key_with_attestation_context(&ed25519_key, "test").is_err());

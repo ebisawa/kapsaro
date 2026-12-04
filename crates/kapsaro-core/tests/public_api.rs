@@ -986,7 +986,7 @@ mod every_public_name {
         InspectMetadata as _, InspectResult as _, JwkPublicKeyMetadata as _,
         KemPublicKeyMetadata as _, KvEncInspectMetadata as _, KvEntryMetadata as _,
         KvHeaderMetadata as _, KvSummaryMetadata as _, OnlineVerificationMetadata as _,
-        PayloadCiphertextMetadata as _, RemovedRecipientMetadata as _,
+        PayloadCiphertextMetadata as _, RemovedRecipientMetadata as _, SigPublicKeyMetadata as _,
         SignatureVerificationMetadata as _, SignerPublicKeyMetadata as _,
         SignerPublicKeyProtectedMetadata as _, WrapDataMetadata as _, WrapItemMetadata as _,
     };

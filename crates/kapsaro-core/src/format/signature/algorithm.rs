@@ -61,6 +61,11 @@ impl SigAlg {
         }
     }
 
+    /// Whether the algorithm is the post-quantum composite signature.
+    pub(crate) fn is_hybrid(self) -> bool {
+        self == Self::MlDsa65Ed25519
+    }
+
     /// Wire identifier written to `signature.alg`.
     pub(crate) fn as_str(self) -> &'static str {
         match self {

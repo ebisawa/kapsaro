@@ -7,6 +7,7 @@
 use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::verify::SignatureVerificationReport;
 use crate::format::content::EncContent;
+use crate::format::signature::SigAlg;
 use crate::io::verify_online::{VerificationResult, VerificationStatus};
 use crate::model::common::{RemovedRecipient, WrapItem};
 use crate::model::file_enc::FileEncDocument;
@@ -124,6 +125,8 @@ pub struct KvEntryMetadata {
 #[derive(Debug, Clone)]
 pub struct ArtifactSignatureMetadata {
     pub alg: String,
+    /// The signature is the ML-DSA-65 and Ed25519 composite.
+    pub hybrid_signed: bool,
     pub kid: String,
     pub mac: String,
     pub mac_algorithm: String,
@@ -474,6 +477,7 @@ fn build_artifact_signature_metadata(
 ) -> Result<ArtifactSignatureMetadata> {
     Ok(ArtifactSignatureMetadata {
         alg: signature.alg.clone(),
+        hybrid_signed: SigAlg::parse(&signature.alg)?.is_hybrid(),
         kid: signature.kid.clone(),
         mac: signature.mac.as_str().to_string(),
         mac_algorithm: signature.mac.algorithm().as_wire_prefix().to_string(),

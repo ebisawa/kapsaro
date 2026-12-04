@@ -200,9 +200,18 @@ fn build_removed_recipient_lines(removed_recipients: &[RemovedRecipientMetadata]
     lines
 }
 
+fn build_signature_post_quantum_line(signature: &ArtifactSignatureMetadata) -> String {
+    if signature.hybrid_signed {
+        "  Post-quantum: yes".to_string()
+    } else {
+        "  Post-quantum: no (Ed25519 signature)".to_string()
+    }
+}
+
 fn build_signature_lines(signature: &ArtifactSignatureMetadata) -> Vec<String> {
     vec![
         field_line("  Algorithm:   ", &signature.alg),
+        build_signature_post_quantum_line(signature),
         format!(
             "  Kid:         {}",
             format_kid_display_lossy(&signature.kid)

@@ -103,6 +103,7 @@ fn build_wrap_data_view(wrap: &WrapDataMetadata) -> Value {
 fn build_signature_view(signature: &ArtifactSignatureMetadata) -> Value {
     json!({
         "alg": signature.alg,
+        "hybrid_signed": signature.hybrid_signed,
         "kid": signature.kid,
         "mac": signature.mac,
         "signer_pub": build_signer_public_key_view(&signature.signer_public_key),

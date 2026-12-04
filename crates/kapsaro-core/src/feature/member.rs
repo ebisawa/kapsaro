@@ -4,4 +4,5 @@
 //! Member feature - member management.
 
 pub mod add;
+pub mod signing_kinds;
 pub mod verification;

@@ -10,7 +10,9 @@ use crate::cli::common::{
     setup_workspace_with_init_args, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
+use serde_json::Value;
 use std::fs;
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 const NO_PQC: &[&str] = &["--no-pqc"];
@@ -95,6 +97,45 @@ impl Scenario {
         assert_eq!(fs::read(&decrypted).unwrap(), b"file contents");
     }
 
+    /// Encrypts a file into the workspace as `member_handle` and returns its path.
+    fn member_encrypts_into_the_workspace(&self, member_handle: &str, name: &str) -> PathBuf {
+        let plain = self.home.path().join(format!("{name}.txt"));
+        let encrypted = self.workspace.path().join("secrets").join(name);
+        fs::write(&plain, b"file contents").unwrap();
+        encrypt_file_with_member_set_review(
+            self.workspace.path(),
+            self.home.path(),
+            &self.ssh_priv,
+            &plain,
+            &encrypted,
+            member_handle,
+        );
+        encrypted
+    }
+
+    fn member_show_text(&self, member_handle: &str) -> String {
+        let output = cmd()
+            .args(["member", "show", member_handle, "--workspace"])
+            .arg(self.workspace.path())
+            .env("KAPSARO_HOME", self.home.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn doctor_report(&self) -> Value {
+        let output = cmd()
+            .args(["doctor", "--json", "--member-handle", TEST_MEMBER_HANDLE])
+            .arg("--workspace")
+            .arg(self.workspace.path())
+            .env("KAPSARO_HOME", self.home.path())
+            .env("KAPSARO_SSH_IDENTITY", &self.ssh_priv)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
     fn owner_rewraps(&self) {
         let mut command =
             rewrap_std_command(self.workspace.path(), self.home.path(), &self.ssh_priv);
@@ -170,4 +211,95 @@ fn test_workspace_of_no_pqc_keys_runs_end_to_end_e2e() {
 #[test]
 fn test_workspace_mixing_default_and_no_pqc_keys_runs_end_to_end_e2e() {
     run_workspace_scenario(DEFAULT_KEYS, NO_PQC);
+}
+
+fn inspect_text(path: &std::path::Path) -> String {
+    let output = cmd().arg("inspect").arg(path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn inspect_json(path: &std::path::Path) -> Value {
+    let output = cmd()
+        .args(["inspect", "--json"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn doctor_check<'a>(report: &'a Value, id: &str, subject_suffix: Option<&str>) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| {
+            check["id"] == id
+                && subject_suffix.is_none_or(|suffix| check["subject"].to_string().contains(suffix))
+        })
+        .unwrap_or_else(|| panic!("doctor reported no {id} check: {report}"))
+}
+
+#[test]
+fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
+    let (workspace, home, ssh, ssh_priv) = setup_workspace_with_init_args(DEFAULT_KEYS);
+    let scenario = Scenario {
+        workspace,
+        home,
+        _ssh: ssh,
+        ssh_priv,
+    };
+    scenario.owner_set("FIRST_TOKEN", "first-value");
+    scenario.join_second_member(NO_PQC);
+    let composite_signed = scenario
+        .workspace
+        .path()
+        .join("secrets")
+        .join("default.kvenc");
+    let ed25519_signed =
+        scenario.member_encrypts_into_the_workspace(BOB_MEMBER_HANDLE, "bob.txt.encrypted");
+
+    let composite_text = inspect_text(&composite_signed);
+    assert!(composite_text.contains("  Algorithm:   mldsa65-ed25519-sha512\n  Post-quantum: yes\n"));
+    let ed25519_text = inspect_text(&ed25519_signed);
+    assert!(ed25519_text
+        .contains("  Algorithm:   eddsa-ed25519\n  Post-quantum: no (Ed25519 signature)\n"));
+    let composite_json = inspect_json(&composite_signed);
+    assert_eq!(composite_json["signature"]["hybrid_signed"], true);
+    assert_eq!(
+        composite_json["signature"]["signer_pub"]["protected"]["keys"]["sig"]["alg"],
+        "MLDSA65-Ed25519-SHA512"
+    );
+    let ed25519_json = inspect_json(&ed25519_signed);
+    assert_eq!(ed25519_json["signature"]["hybrid_signed"], false);
+    assert_eq!(
+        ed25519_json["signature"]["signer_pub"]["protected"]["keys"]["sig"]["crv"],
+        "Ed25519"
+    );
+
+    assert!(scenario
+        .member_show_text(TEST_MEMBER_HANDLE)
+        .contains("MLKEM768-X25519 + MLDSA65-Ed25519-SHA512"));
+    assert!(scenario
+        .member_show_text(BOB_MEMBER_HANDLE)
+        .contains("X25519 + Ed25519"));
+
+    let report = scenario.doctor_report();
+    let members = doctor_check(&report, "members.active.sig", None);
+    assert_eq!(members["status"], "ok");
+    assert_eq!(
+        members["message"],
+        format!("Verified active members with Ed25519 signing keys: {BOB_MEMBER_HANDLE}")
+    );
+    let composite = doctor_check(&report, "artifact.signature_alg", Some("default.kvenc"));
+    assert_eq!(composite["status"], "ok");
+    assert_eq!(
+        composite["message"],
+        "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
+    );
+    let classical = doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
+    assert_eq!(classical["status"], "ok");
+    assert_eq!(classical["message"], "Signed with Ed25519 (eddsa-ed25519)");
+    assert_ne!(report["status"], "fail", "{report}");
 }

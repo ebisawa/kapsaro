@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 
 use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
 use crate::feature::envelope::suite::WrapSuiteSet;
+use crate::feature::member::signing_kinds::SigKindSet;
 use crate::feature::member::verification::{
     derive_member_handle_from_path, verify_member_public_key_file, VerifiedMemberFile,
 };
@@ -55,10 +56,9 @@ fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
         "members.active.file",
         DoctorCategory::MembersActive,
     );
-    checks.extend(check_active_member_kem(
-        &verified_keys,
-        documents.names().len(),
-    ));
+    let member_count = documents.names().len();
+    checks.extend(check_active_member_kem(&verified_keys, member_count));
+    checks.extend(check_active_member_sig(&verified_keys, member_count));
     checks
 }
 
@@ -72,20 +72,81 @@ fn check_active_member_kem(
     member_count: usize,
 ) -> Option<DoctorCheck> {
     let suites = WrapSuiteSet::from_public_keys(verified_keys.iter()).ok()?;
-    let all_verified = verified_keys.len() == member_count;
-    let x25519 = suites.x25519_recipients();
-    let message = if all_verified && suites.is_fully_hybrid() {
-        "All verified active members use hybrid post-quantum (X-Wing) keys".to_string()
-    } else if !x25519.is_empty() {
+    build_member_key_kind_check(
+        MEMBER_KEM_REPORT,
+        KeyKindCensus {
+            fully_hybrid: suites.is_fully_hybrid(),
+            classical_members: suites.x25519_recipients(),
+        },
+        verified_keys.len() == member_count,
+    )
+}
+
+/// Report which verified active members still hold Ed25519 signing keys; the answer is information only.
+///
+/// It follows the same rule as the KEM report: the whole team is called hybrid
+/// only when every member file verified, and nothing is reported when nothing
+/// can be confirmed.
+fn check_active_member_sig(
+    verified_keys: &[PublicKey],
+    member_count: usize,
+) -> Option<DoctorCheck> {
+    let kinds = SigKindSet::from_public_keys(verified_keys.iter()).ok()?;
+    build_member_key_kind_check(
+        MEMBER_SIG_REPORT,
+        KeyKindCensus {
+            fully_hybrid: kinds.is_fully_hybrid(),
+            classical_members: kinds.ed25519_members(),
+        },
+        verified_keys.len() == member_count,
+    )
+}
+
+/// How the active members split between the hybrid and the classical key kind.
+struct KeyKindCensus {
+    fully_hybrid: bool,
+    /// Handles of the members holding the classical key, in member order.
+    classical_members: Vec<String>,
+}
+
+/// The wording of one informational member key report.
+struct MemberKeyKindReport {
+    id: &'static str,
+    all_hybrid_message: &'static str,
+    classical_message_prefix: &'static str,
+}
+
+const MEMBER_KEM_REPORT: MemberKeyKindReport = MemberKeyKindReport {
+    id: "members.active.kem",
+    all_hybrid_message: "All verified active members use hybrid post-quantum (X-Wing) keys",
+    classical_message_prefix: "Verified active members with X25519 keys",
+};
+
+const MEMBER_SIG_REPORT: MemberKeyKindReport = MemberKeyKindReport {
+    id: "members.active.sig",
+    all_hybrid_message:
+        "All verified active members use hybrid post-quantum (ML-DSA-65 + Ed25519) signing keys",
+    classical_message_prefix: "Verified active members with Ed25519 signing keys",
+};
+
+fn build_member_key_kind_check(
+    report: MemberKeyKindReport,
+    census: KeyKindCensus,
+    all_verified: bool,
+) -> Option<DoctorCheck> {
+    let message = if all_verified && census.fully_hybrid {
+        report.all_hybrid_message.to_string()
+    } else if !census.classical_members.is_empty() {
         format!(
-            "Verified active members with X25519 keys: {}",
-            x25519.join(", ")
+            "{}: {}",
+            report.classical_message_prefix,
+            census.classical_members.join(", ")
         )
     } else {
         return None;
     };
     Some(DoctorCheck::ok(
-        "members.active.kem",
+        report.id,
         DoctorCategory::MembersActive,
         DoctorSubject::General("members/active".to_string()),
         message,
@@ -470,3 +531,7 @@ fn check_duplicate_kid(kid: String, previous: &Path, path: &Path) -> DoctorCheck
 #[cfg(test)]
 #[path = "../../../tests/unit/internal/service_doctor_members_kem_test.rs"]
 mod service_doctor_members_kem_test;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_doctor_members_sig_test.rs"]
+mod service_doctor_members_sig_test;

@@ -6,7 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::feature::artifact::{artifact_recipient_evidence, verify_artifact_signature};
+use crate::feature::artifact::{
+    artifact_recipient_evidence, artifact_signature_alg, verify_artifact_signature,
+};
 use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::trust::judgment::{
     build_active_members_by_kid, ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch,
@@ -15,6 +17,7 @@ use crate::feature::trust::recipient_sets::{
     find_recipient_handle_mismatch, ArtifactRecipientEvidence, RecipientHandleMismatch,
 };
 use crate::format::content::EncContent;
+use crate::format::signature::SigAlg;
 use crate::io::workspace::members::{
     load_active_member_files_at, ACTIVE_DIR_NAME, MEMBERS_DIR_NAME,
 };
@@ -173,9 +176,36 @@ fn check_artifact(artifact: &ArtifactRef, active_members: &ActiveMemberIndex) ->
         checks.extend(check_signer(&proof, active_members_by_kid, &subject));
         checks.extend(check_recipients(&content, active_members_by_kid, &subject));
     }
+    checks.extend(check_signature_alg(&content, &subject));
     checks.extend(check_hpke_suite(&content, &subject));
     checks.extend(check_disclosure_history(&content, &subject));
     checks
+}
+
+/// Report which signature algorithm signed the artifact; the answer is information only.
+///
+/// An artifact whose signature cannot be read has already failed the signature
+/// check, so it has nothing to add here.
+fn check_signature_alg(content: &EncContent, subject: &DoctorSubject) -> Option<DoctorCheck> {
+    let alg = artifact_signature_alg(content).ok()?;
+    Some(build_signature_alg_check(alg, subject))
+}
+
+fn build_signature_alg_check(alg: SigAlg, subject: &DoctorSubject) -> DoctorCheck {
+    let message = if alg.is_hybrid() {
+        format!(
+            "Signed with the hybrid post-quantum signature ({})",
+            alg.as_str()
+        )
+    } else {
+        format!("Signed with Ed25519 ({})", alg.as_str())
+    };
+    DoctorCheck::ok(
+        "artifact.signature_alg",
+        DoctorCategory::Artifacts,
+        subject.clone(),
+        message,
+    )
 }
 
 /// Report which suites protect the artifact; the answer is information only.
@@ -480,3 +510,7 @@ fn removed_recipients(content: &EncContent) -> Result<Vec<RemovedRecipient>> {
 fn load_active_member_index(workspace: &AnchoredDir) -> Result<BTreeMap<String, PublicKey>> {
     build_active_members_by_kid(&load_active_member_files_at(workspace)?)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_doctor_artifacts_sig_test.rs"]
+mod service_doctor_artifacts_sig_test;

@@ -9,7 +9,7 @@ use crate::io::keystore::helpers::{find_member_by_kid, resolve_member_kid_query}
 use crate::io::keystore::paths::get_keystore_root_from_base;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::{
-    Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
+    Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
 };
 use crate::service_test_utils::build_test_private_key_document;
 use crate::test_support::storage::keystore::storage::save_key_pair_atomic;
@@ -32,7 +32,7 @@ fn dummy_public_key(member_handle: &str, kid: &str, created_at: &str) -> PublicK
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: B64URL_32.to_string(),
                 }),
-                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: B64URL_32.to_string(),

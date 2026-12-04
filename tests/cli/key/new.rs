@@ -3,7 +3,10 @@
 
 //! Integration tests for `key new` command
 
-use crate::cli::common::{cmd, generate_temp_ssh_keypair, setup_secret_home, TEST_MEMBER_HANDLE};
+use crate::cli::common::{
+    cmd, generate_temp_ssh_keypair, setup_secret_home, CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY,
+    TEST_MEMBER_HANDLE,
+};
 #[cfg(unix)]
 use crate::cli::common::{kapsaro_std_cmd, run_command_with_pty_script};
 use crate::cli::key::find_kid_in_member_dir;
@@ -496,9 +499,7 @@ fn test_key_new_generates_hybrid_keys_by_default() {
     build_auto_key_new_command(temp_dir.path(), temp_dir.path(), &ssh_priv)
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512",
-        ));
+        .stderr(predicate::str::contains(HYBRID_KEY_SUMMARY));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -514,9 +515,7 @@ fn test_key_new_no_pqc_generates_classical_keys() {
         .arg("--no-pqc")
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: X25519\n  Signature: Ed25519",
-        ));
+        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "OKP");

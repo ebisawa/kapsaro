@@ -9,7 +9,7 @@ use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::io::verify_online::VerifiedGithubIdentity;
 use crate::io::workspace::members::PromotionDestinationState;
 use crate::model::public_key::{
-    Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyParts,
+    Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyParts,
 };
 use crate::model::trust_store::{KnownKey, KnownKeyApprovalVia};
 use crate::service::rewrap::types::{
@@ -38,7 +38,7 @@ fn public_key_for(member_handle: &str) -> PublicKey {
                 crv: "X25519".to_string(),
                 x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
             }),
-            sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+            sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: "Ed25519".to_string(),
                 x: encode_base64url_nopad(&[1u8; 32]),

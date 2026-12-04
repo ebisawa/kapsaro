@@ -14,9 +14,12 @@ use crate::feature::envelope::wrap_set::WrapSet;
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::model::file_enc::VerifiedFileEncDocument;
 use crate::model::identity::{Kid, MemberHandle};
-use crate::model::private_key::{IdentityKeysPrivate, JwkOkpPrivateKey, PrivateKeyPlaintext};
+use crate::model::private_key::{
+    IdentityKeysPrivate, JwkOkpPrivateKey, JwkSigPrivateKey, PrivateKeyPlaintext,
+};
 use crate::model::public_key::{
-    Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected, VerifiedRecipientKey,
+    Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
+    VerifiedRecipientKey,
 };
 use crate::model::verification::{SignatureVerificationProof, VerifyingKeySource};
 use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
@@ -121,7 +124,7 @@ pub(super) fn build_test_public_key(member_handle: &str, kid: &str, kem_pub: &st
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: kem_pub.to_string(),
                 }),
-                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: "dummy_sig_pub".to_string(),
@@ -156,7 +159,7 @@ pub(super) fn build_test_private_key(
                 x: pk_b64,
                 d: sk_b64,
             }),
-            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
+            sig: JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "dummy_sig_pub".to_string(),

@@ -13,6 +13,7 @@ use crate::model::file_enc::{
     FilePayloadHeader,
 };
 use crate::model::wire::algorithm;
+use crate::service_test_utils::other_alg_with_signature_of_its_length;
 use uuid::Uuid;
 
 use crate::crypto::sign::{derive_signing_key, generate_signing_key_seed, SigKeyKind};
@@ -237,11 +238,7 @@ fn test_file_signature_with_the_algorithm_of_the_other_kind_reports_the_rule_err
         let kid = "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD";
         let mut sig =
             sign_file_document(&doc, &mac_key, &sk, kid, build_dummy_public_key(kid)).unwrap();
-        sig.alg = match kind {
-            SigKeyKind::Ed25519 => algorithm::SIGNATURE_MLDSA65_ED25519_SHA512,
-            SigKeyKind::MlDsa65Ed25519 => algorithm::SIGNATURE_ED25519,
-        }
-        .to_string();
+        sig.alg = other_alg_with_signature_of_its_length(kind).0.to_string();
 
         let error = verify_file_signature(&doc, sk.public_key(), &sig).unwrap_err();
 

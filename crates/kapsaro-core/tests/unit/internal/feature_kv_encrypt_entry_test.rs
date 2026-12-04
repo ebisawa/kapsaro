@@ -34,7 +34,7 @@ fn build_dummy_signer_pub(
 ) -> crate::model::public_key::PublicKey {
     use crate::format::codec::base64_public::encode_base64url_nopad;
     use crate::model::public_key::{
-        Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
+        Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
     };
 
     let vk = signing_key.public_key();
@@ -53,7 +53,7 @@ fn build_dummy_signer_pub(
                     crv: "X25519".to_string(),
                     x: b64url(kem_pk.as_slice()),
                 }),
-                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
                     x: b64url(vk.as_slice()),
@@ -78,7 +78,7 @@ fn build_verified_recipient_key_for_test(
 ) -> VerifiedRecipientKey {
     use crate::format::codec::base64_public::encode_base64url_nopad;
     use crate::model::public_key::{
-        Attestation, IdentityKeys, JwkOkpPublicKey, PublicKey, PublicKeyProtected,
+        Attestation, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey, PublicKey, PublicKeyProtected,
     };
     use crate::test_support::domain::public_key::build_unverified_recipient_key;
 
@@ -98,7 +98,7 @@ fn build_verified_recipient_key_for_test(
                     crv: "X25519".to_string(),
                     x: b64url(kem_pk.as_slice()),
                 }),
-                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: "Ed25519".to_string(),
                     x: b64url(vk.as_slice()),

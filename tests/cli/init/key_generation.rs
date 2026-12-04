@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::setup_init_env;
-use crate::cli::common::{cmd, TEST_MEMBER_HANDLE};
+use crate::cli::common::{cmd, CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE};
 use crate::test_utils::EnvGuard;
 use predicates::prelude::*;
 use serde_json::Value;
@@ -188,9 +188,7 @@ fn test_init_generates_hybrid_keys_by_default() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512",
-        ));
+        .stderr(predicate::str::contains(HYBRID_KEY_SUMMARY));
 
     let kem = registered_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -212,9 +210,7 @@ fn test_init_no_pqc_generates_classical_keys() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: X25519\n  Signature: Ed25519",
-        ));
+        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
 
     let kem = registered_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "OKP");

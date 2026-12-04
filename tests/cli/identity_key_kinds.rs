@@ -7,7 +7,7 @@
 use crate::cli::common::{
     approve_member_key, approve_rewrap_with_new_member, assert_member_set_review_success, cmd,
     encrypt_file_with_member_set_review, find_doctor_check, Fixture, BOB_MEMBER_HANDLE,
-    TEST_MEMBER_HANDLE,
+    CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use serde_json::Value;
@@ -16,8 +16,6 @@ use std::path::{Path, PathBuf};
 
 const NO_PQC: &[&str] = &["--no-pqc"];
 const DEFAULT_KEYS: &[&str] = &[];
-const HYBRID_KEY_SUMMARY: &str = "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512";
-const CLASSICAL_KEY_SUMMARY: &str = "  KEM: X25519\n  Signature: Ed25519";
 
 fn get(fixture: &Fixture, member_handle: &str, key: &str) -> String {
     let output = cmd()

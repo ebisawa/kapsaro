@@ -6,7 +6,8 @@
 //! Tests the join command that joins an existing workspace without creating it.
 
 use crate::cli::common::{
-    assert_stderr_order, cmd, generate_temp_ssh_keypair, setup_secret_home, TEST_MEMBER_HANDLE,
+    assert_stderr_order, cmd, generate_temp_ssh_keypair, setup_secret_home, CLASSICAL_KEY_SUMMARY,
+    HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE,
 };
 use predicates::prelude::*;
 use serde_json::Value;
@@ -366,9 +367,7 @@ fn test_join_generates_hybrid_keys_by_default() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512",
-        ));
+        .stderr(predicate::str::contains(HYBRID_KEY_SUMMARY));
 
     let kem = joined_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "AKP");
@@ -392,9 +391,7 @@ fn test_join_no_pqc_generates_classical_keys() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains(
-            "  KEM: X25519\n  Signature: Ed25519",
-        ));
+        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
 
     let kem = joined_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "OKP");

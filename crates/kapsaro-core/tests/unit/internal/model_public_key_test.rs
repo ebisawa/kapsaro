@@ -66,7 +66,7 @@ fn test_public_key_serialization() {
                     crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                     x: "dGVzdGtleQ".to_string(),
                 }),
-                sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+                sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                     kty: "OKP".to_string(),
                     crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                     x: "dGVzdGtleQ".to_string(),
@@ -113,7 +113,7 @@ fn test_public_key_new_preserves_binding_claims() {
                 crv: crate::model::wire::jwk::CURVE_X25519.to_string(),
                 x: "a2VtcHVi".to_string(),
             }),
-            sig: crate::model::public_key::JwkSigPublicKey::Okp(JwkOkpPublicKey {
+            sig: JwkSigPublicKey::Okp(JwkOkpPublicKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "c2lncHVi".to_string(),

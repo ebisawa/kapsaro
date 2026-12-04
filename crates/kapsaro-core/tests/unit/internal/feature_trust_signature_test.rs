@@ -13,6 +13,7 @@ use crate::format::trust_store::build_trust_store_signature_bytes;
 use crate::model::trust_store::TrustStoreProtected;
 use crate::model::wire::algorithm;
 use crate::model::wire::format::LOCAL_TRUST_V1;
+use crate::service_test_utils::other_alg_with_signature_of_its_length;
 use crate::test_utils::keygen_helpers::build_ed25519_signing_key;
 
 /// Build a minimal PublicKey JSON that passes schema + self-signature verification.
@@ -80,16 +81,7 @@ fn test_sign_trust_store_produces_valid_document() {
     let signing_key = build_ed25519_signing_key([5u8; 32]);
     let (_public_key, kid) = build_self_signed_public_key("alice@example.com", &signing_key);
 
-    let protected = TrustStoreProtected {
-        format: LOCAL_TRUST_V1.to_string(),
-        owner_handle: "alice@example.com".to_string(),
-        created_at: "2026-03-29T12:34:56Z".to_string(),
-        updated_at: "2026-03-29T12:34:56Z".to_string(),
-        known_keys: vec![],
-        recipient_sets: Vec::new(),
-    };
-
-    let doc = sign_trust_store(&protected, &signing_key, &kid).unwrap();
+    let doc = sign_trust_store(&build_test_protected(), &signing_key, &kid).unwrap();
     assert_eq!(doc.protected.format, LOCAL_TRUST_V1);
     assert_eq!(doc.signature.kid, kid);
     assert!(!doc.signature.sig.is_empty());
@@ -129,13 +121,7 @@ fn test_trust_store_signature_with_the_algorithm_of_each_kind_roundtrip() {
 
 #[test]
 fn test_trust_store_bytes_with_the_algorithm_of_the_other_kind_carry_the_mismatch_rule() {
-    for (kind, other_alg) in [
-        (
-            SigKeyKind::Ed25519,
-            algorithm::SIGNATURE_MLDSA65_ED25519_SHA512,
-        ),
-        (SigKeyKind::MlDsa65Ed25519, algorithm::SIGNATURE_ED25519),
-    ] {
+    for kind in [SigKeyKind::Ed25519, SigKeyKind::MlDsa65Ed25519] {
         let signing_key = derive_signing_key(&generate_signing_key_seed(kind).unwrap()).unwrap();
         let mut doc = sign_trust_store(
             &build_test_protected(),
@@ -143,7 +129,7 @@ fn test_trust_store_bytes_with_the_algorithm_of_the_other_kind_carry_the_mismatc
             "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD",
         )
         .unwrap();
-        doc.signature.alg = other_alg.to_string();
+        doc.signature.alg = other_alg_with_signature_of_its_length(kind).0.to_string();
         let canonical = build_trust_store_signature_bytes(&doc.protected).unwrap();
 
         let error = verify_trust_store_bytes(&canonical, signing_key.public_key(), &doc.signature)

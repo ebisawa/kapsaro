@@ -10,6 +10,7 @@ use crate::api::trust::{
 };
 use crate::io::trust::paths::get_trust_store_file_path;
 use crate::io::trust::store::fail_next_trust_store_save;
+use crate::model::public_key::{JwkOkpPublicKey, JwkSigPublicKey};
 use crate::service::kv::mutation::{
     authorized_mutation_count, import_kv_command_with_recipient_set_confirmation,
     reevaluate_mutation_write_plan_after_review, reset_authorized_mutation_count,
@@ -934,13 +935,11 @@ fn test_execute_new_set_keeps_post_approval_checks_bound_to_loaded_keystore() {
             .remove(0);
         let mut replacement =
             load_public_key(&keystore_root, ALICE_MEMBER_HANDLE, &alice_kid).unwrap();
-        replacement.protected.keys.sig = crate::model::public_key::JwkSigPublicKey::Okp(
-            crate::model::public_key::JwkOkpPublicKey {
-                kty: "OKP".to_string(),
-                crv: "Ed25519".to_string(),
-                x: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI".to_string(),
-            },
-        );
+        replacement.protected.keys.sig = JwkSigPublicKey::Okp(JwkOkpPublicKey {
+            kty: "OKP".to_string(),
+            crv: "Ed25519".to_string(),
+            x: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI".to_string(),
+        });
         save_public_key(
             &replacement_root,
             ALICE_MEMBER_HANDLE,

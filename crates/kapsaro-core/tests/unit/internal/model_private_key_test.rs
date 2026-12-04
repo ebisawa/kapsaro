@@ -94,7 +94,7 @@ fn test_private_key_plaintext_serialization() {
                 x: "cHVibGlja2V5".to_string(),
                 d: "cHJpdmF0ZWtleQ".to_string(),
             }),
-            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
+            sig: JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "c2lncHVi".to_string(),
@@ -128,7 +128,7 @@ fn test_private_key_plaintext_debug_redacts_secret_material() {
                 x: "public-kem".to_string(),
                 d: "private-kem".to_string(),
             }),
-            sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
+            sig: JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
                 kty: "OKP".to_string(),
                 crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
                 x: "public-sig".to_string(),
@@ -182,7 +182,7 @@ fn test_identity_keys_private_debug_redacts_nested_keys() {
             x: "public-kem".to_string(),
             d: "private-kem".to_string(),
         }),
-        sig: crate::model::private_key::JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
+        sig: JwkSigPrivateKey::Okp(JwkOkpPrivateKey {
             kty: "OKP".to_string(),
             crv: crate::model::wire::jwk::CURVE_ED25519.to_string(),
             x: "public-sig".to_string(),

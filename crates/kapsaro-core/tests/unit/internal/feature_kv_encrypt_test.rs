@@ -97,6 +97,32 @@ fn input_entries(entries: &[(&str, &str)]) -> Vec<KvInputEntry> {
         .collect()
 }
 
+/// An alice-only document with the given entries and alice's crypto context.
+fn build_alice_only_document(
+    entries: &[(&str, &str)],
+) -> (
+    TempDir,
+    KvEncContent,
+    crate::feature::context::crypto::CryptoContext,
+) {
+    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    let keystore_root = temp_dir.path().join("keys");
+    let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
+        .unwrap()
+        .first()
+        .unwrap()
+        .clone();
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
+    let existing_content = KvEncContent::new_unchecked(build_test_kv_enc_content(
+        &temp_dir,
+        &entries
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<std::collections::HashMap<_, _>>(),
+    ));
+    (temp_dir, existing_content, key_ctx)
+}
+
 #[test]
 fn test_list_kv_keys_uses_production_query() {
     for entries in [
@@ -128,23 +154,11 @@ fn test_list_kv_keys_uses_production_query() {
 
 #[test]
 fn test_decrypt_kv_value() {
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    );
-    kv_map.insert("API_KEY".to_string(), "secret123".to_string());
+    let (_temp_dir, encrypted, key_ctx) = build_alice_only_document(&[
+        ("DATABASE_URL", "postgres://localhost"),
+        ("API_KEY", "secret123"),
+    ]);
 
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let encrypted = build_test_kv_enc_content(&temp_dir, &kv_map);
-
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Get value
-    let encrypted = KvEncContent::new_unchecked(encrypted);
     let value =
         decrypt_kv_value(&encrypted, ALICE_MEMBER_HANDLE, &key_ctx, "DATABASE_URL").unwrap();
 
@@ -153,22 +167,9 @@ fn test_decrypt_kv_value() {
 
 #[test]
 fn test_decrypt_kv_value_not_found() {
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    );
+    let (_temp_dir, encrypted, key_ctx) =
+        build_alice_only_document(&[("DATABASE_URL", "postgres://localhost")]);
 
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let encrypted = build_test_kv_enc_content(&temp_dir, &kv_map);
-
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Get non-existent value
-    let encrypted = KvEncContent::new_unchecked(encrypted);
     let result = decrypt_kv_value(&encrypted, ALICE_MEMBER_HANDLE, &key_ctx, "NONEXISTENT");
 
     assert!(result.is_err());
@@ -229,56 +230,24 @@ fn test_set_existing_kv_entries_keeps_the_existing_keys_and_adds_the_new_ones() 
 
 #[test]
 fn test_unset_kv_entry() {
-    // Create existing encrypted content
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    );
-    kv_map.insert("API_KEY".to_string(), "secret123".to_string());
-
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let existing_content = build_test_kv_enc_content(&temp_dir, &kv_map);
-
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Unset context
+    let (_temp_dir, existing_content, key_ctx) = build_alice_only_document(&[
+        ("DATABASE_URL", "postgres://localhost"),
+        ("API_KEY", "secret123"),
+    ]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
-    // Unset key
-    let existing_content = KvEncContent::new_unchecked(existing_content);
     let result = unset_kv_entry(&existing_content, "API_KEY", &ctx).unwrap();
 
-    // Verify result doesn't contain removed key
     assert!(!result.contains("API_KEY"));
     assert!(result.contains("DATABASE_URL"));
 }
 
 #[test]
 fn test_unset_kv_entry_not_found() {
-    // Create existing encrypted content
-    let mut kv_map = std::collections::HashMap::new();
-    kv_map.insert(
-        "DATABASE_URL".to_string(),
-        "postgres://localhost".to_string(),
-    );
-
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let existing_content = build_test_kv_enc_content(&temp_dir, &kv_map);
-
-    let keystore_root = temp_dir.path().join("keys");
-    let kids = list_kids(&keystore_root, ALICE_MEMBER_HANDLE).unwrap();
-    let kid = kids.first().unwrap();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(kid));
-
-    // Unset context
+    let (_temp_dir, existing_content, key_ctx) =
+        build_alice_only_document(&[("DATABASE_URL", "postgres://localhost")]);
     let ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &key_ctx);
 
-    // Unset non-existent key
-    let existing_content = KvEncContent::new_unchecked(existing_content);
     let result = unset_kv_entry(&existing_content, "NONEXISTENT", &ctx);
 
     assert!(result.is_err());
@@ -291,32 +260,6 @@ fn wrap_line(document: &str) -> &str {
         .lines()
         .find(|line| line.starts_with(":WRAP "))
         .expect("document has a WRAP line")
-}
-
-/// An alice-only document with the given entries and alice's crypto context.
-fn build_alice_only_document(
-    entries: &[(&str, &str)],
-) -> (
-    TempDir,
-    KvEncContent,
-    crate::feature::context::crypto::CryptoContext,
-) {
-    let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
-    let keystore_root = temp_dir.path().join("keys");
-    let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
-        .unwrap()
-        .first()
-        .unwrap()
-        .clone();
-    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&kid));
-    let existing_content = KvEncContent::new_unchecked(build_test_kv_enc_content(
-        &temp_dir,
-        &entries
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect::<std::collections::HashMap<_, _>>(),
-    ));
-    (temp_dir, existing_content, key_ctx)
 }
 
 #[test]

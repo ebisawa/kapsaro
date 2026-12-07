@@ -279,8 +279,8 @@ fn test_identity_key_kind_names_the_algorithms_it_generates() {
         IdentityKeyKind::Hybrid.sig_algorithm(),
         "MLDSA65-Ed25519-SHA512"
     );
-    assert_eq!(IdentityKeyKind::Classical.kem_algorithm(), "X25519");
-    assert_eq!(IdentityKeyKind::Classical.sig_algorithm(), "Ed25519");
+    assert_eq!(IdentityKeyKind::Traditional.kem_algorithm(), "X25519");
+    assert_eq!(IdentityKeyKind::Traditional.sig_algorithm(), "Ed25519");
 }
 
 /// The kind the caller names decides both the KEM key and the signing key
@@ -289,7 +289,7 @@ fn test_identity_key_kind_names_the_algorithms_it_generates() {
 fn test_generated_key_has_the_algorithms_of_the_requested_kind() {
     for (key_kind, kem_jwk_type, sig_jwk_type, signature_len) in [
         (IdentityKeyKind::Hybrid, "AKP", "AKP", 4498),
-        (IdentityKeyKind::Classical, "OKP", "OKP", 86),
+        (IdentityKeyKind::Traditional, "OKP", "OKP", 86),
     ] {
         let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
 

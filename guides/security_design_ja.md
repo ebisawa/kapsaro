@@ -1715,7 +1715,7 @@ Kapsaro は秘密の配布を規定する中央集権的なアクセス制御ポ
 
 暗号化前の平文圧縮は意図的に除外されています。これは、圧縮オラクル攻撃（CRIME や BREACH など）に伴うサイドチャネル脆弱性を排除するための設計です。
 
-<a id="quantum-computers-and-remaining-classical-primitives"></a>
+<a id="quantum-computers-and-remaining-traditional-primitives"></a>
 
 #### 8.8.7 量子計算機と従来方式のまま残るプリミティブ
 

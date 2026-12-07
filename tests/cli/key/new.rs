@@ -4,8 +4,8 @@
 //! Integration tests for `key new` command
 
 use crate::cli::common::{
-    cmd, generate_temp_ssh_keypair, setup_secret_home, CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY,
-    TEST_MEMBER_HANDLE,
+    cmd, generate_temp_ssh_keypair, setup_secret_home, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE,
+    TRADITIONAL_KEY_SUMMARY,
 };
 #[cfg(unix)]
 use crate::cli::common::{kapsaro_std_cmd, run_command_with_pty_script};
@@ -507,7 +507,7 @@ fn test_key_new_generates_hybrid_keys_by_default() {
 }
 
 #[test]
-fn test_key_new_no_pqc_generates_classical_keys() {
+fn test_key_new_no_pqc_generates_traditional_keys() {
     let temp_dir = setup_secret_home();
     let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
 
@@ -515,7 +515,7 @@ fn test_key_new_no_pqc_generates_classical_keys() {
         .arg("--no-pqc")
         .assert()
         .success()
-        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
+        .stderr(predicate::str::contains(TRADITIONAL_KEY_SUMMARY));
 
     let kem = load_generated_kem_key(temp_dir.path());
     assert_eq!(kem["kty"], "OKP");

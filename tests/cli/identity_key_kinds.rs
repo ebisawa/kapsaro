@@ -1,13 +1,13 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! E2E coverage for workspaces whose members generated hybrid or classical identity keys.
-//! Runs the everyday commands in workspaces of hybrid members, classical members and a mix.
+//! E2E coverage for workspaces whose members generated hybrid or traditional identity keys.
+//! Runs the everyday commands in workspaces of hybrid members, traditional members and a mix.
 
 use crate::cli::common::{
     approve_member_key, approve_rewrap_with_new_member, assert_member_set_review_success, cmd,
     encrypt_file_with_member_set_review, find_doctor_check, Fixture, BOB_MEMBER_HANDLE,
-    CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE,
+    HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE, TRADITIONAL_KEY_SUMMARY,
 };
 use predicates::prelude::*;
 use serde_json::Value;
@@ -159,7 +159,7 @@ fn run_workspace_scenario(owner_key_args: &[&str], member_key_args: &[&str]) {
     let (replacement_key_args, key_summary) = if owner_key_args == NO_PQC {
         (DEFAULT_KEYS, HYBRID_KEY_SUMMARY)
     } else {
-        (NO_PQC, CLASSICAL_KEY_SUMMARY)
+        (NO_PQC, TRADITIONAL_KEY_SUMMARY)
     };
     owner_replaces_the_key_and_resigns_the_trust_store(&fixture, replacement_key_args, key_summary);
 }
@@ -257,8 +257,12 @@ fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
         composite["message"],
         "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
     );
-    let classical = find_doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
-    assert_eq!(classical["status"], "ok");
-    assert_eq!(classical["message"], "Signed with Ed25519 (eddsa-ed25519)");
+    let traditional =
+        find_doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
+    assert_eq!(traditional["status"], "ok");
+    assert_eq!(
+        traditional["message"],
+        "Signed with Ed25519 (eddsa-ed25519)"
+    );
     assert_ne!(report["status"], "fail", "{report}");
 }

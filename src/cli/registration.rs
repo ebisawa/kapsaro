@@ -139,9 +139,9 @@ fn resolve_registration_command_from_local_state(
     )
 }
 
-/// An existing key keeps its algorithms, so a request for classical keys cannot apply.
+/// An existing key keeps its algorithms, so a request for traditional keys cannot apply.
 fn print_unapplied_no_pqc_notice(key_kind: IdentityKeyKind) {
-    if key_kind == IdentityKeyKind::Classical {
+    if key_kind == IdentityKeyKind::Traditional {
         print_warning_line("Warning: --no-pqc was not applied because an existing key is used");
     }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::setup_init_env;
-use crate::cli::common::{cmd, CLASSICAL_KEY_SUMMARY, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE};
+use crate::cli::common::{cmd, HYBRID_KEY_SUMMARY, TEST_MEMBER_HANDLE, TRADITIONAL_KEY_SUMMARY};
 use crate::test_utils::EnvGuard;
 use predicates::prelude::*;
 use serde_json::Value;
@@ -196,7 +196,7 @@ fn test_init_generates_hybrid_keys_by_default() {
 }
 
 #[test]
-fn test_init_no_pqc_generates_classical_keys() {
+fn test_init_no_pqc_generates_traditional_keys() {
     let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_init_env();
 
     cmd()
@@ -210,7 +210,7 @@ fn test_init_no_pqc_generates_classical_keys() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stderr(predicate::str::contains(CLASSICAL_KEY_SUMMARY));
+        .stderr(predicate::str::contains(TRADITIONAL_KEY_SUMMARY));
 
     let kem = registered_kem_key(workspace_dir.path());
     assert_eq!(kem["kty"], "OKP");

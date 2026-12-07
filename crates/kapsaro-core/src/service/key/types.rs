@@ -15,13 +15,13 @@ pub use crate::service::online::OnlineVerificationStatus;
 /// Which algorithms a generated identity key pair uses for KEM and signing.
 ///
 /// The two algorithms are chosen together so that a member never ends up with
-/// a post-quantum key on one side and a classical key on the other.
+/// a post-quantum key on one side and a traditional key on the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentityKeyKind {
     /// X-Wing (MLKEM768-X25519) KEM key and ML-DSA-65 + Ed25519 composite signing key.
     Hybrid,
     /// X25519 KEM key and Ed25519 signing key.
-    Classical,
+    Traditional,
 }
 
 impl IdentityKeyKind {
@@ -38,14 +38,14 @@ impl IdentityKeyKind {
     pub(crate) fn kem_kind(self) -> KemKeyKind {
         match self {
             Self::Hybrid => KemKeyKind::XWing,
-            Self::Classical => KemKeyKind::X25519,
+            Self::Traditional => KemKeyKind::X25519,
         }
     }
 
     pub(crate) fn sig_kind(self) -> SigKeyKind {
         match self {
             Self::Hybrid => SigKeyKind::MlDsa65Ed25519,
-            Self::Classical => SigKeyKind::Ed25519,
+            Self::Traditional => SigKeyKind::Ed25519,
         }
     }
 }

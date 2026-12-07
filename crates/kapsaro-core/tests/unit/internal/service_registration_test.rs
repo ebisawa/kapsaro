@@ -704,7 +704,7 @@ fn test_resolve_registration_command_rejects_mismatched_active_member_file_for_j
 /// A key generated during registration has the algorithms of the kind the caller requested.
 #[test]
 fn test_generated_registration_key_has_the_requested_key_kind() {
-    for key_kind in [IdentityKeyKind::Hybrid, IdentityKeyKind::Classical] {
+    for key_kind in [IdentityKeyKind::Hybrid, IdentityKeyKind::Traditional] {
         let home_dir = setup_test_keystore_from_fixtures("alice@example.com");
         let workspace_dir = create_test_workspace_dirs();
         let common =

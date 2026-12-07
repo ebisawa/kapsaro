@@ -127,7 +127,7 @@ pub(crate) struct ForceOption {
     pub(crate) force: bool,
 }
 
-/// Selects classical keys (X25519 and Ed25519) instead of the default hybrid post-quantum keys for a newly generated key.
+/// Selects traditional keys (X25519 and Ed25519) instead of the default hybrid post-quantum keys for a newly generated key.
 #[derive(Debug, Clone, Args, Default)]
 pub(crate) struct NoPqcOption {
     /// Generate X25519/Ed25519 keys instead of hybrid PQ keys
@@ -138,7 +138,7 @@ pub(crate) struct NoPqcOption {
 impl NoPqcOption {
     pub(crate) fn key_kind(&self) -> IdentityKeyKind {
         if self.no_pqc {
-            IdentityKeyKind::Classical
+            IdentityKeyKind::Traditional
         } else {
             IdentityKeyKind::Hybrid
         }

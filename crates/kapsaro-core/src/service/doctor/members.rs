@@ -76,7 +76,7 @@ fn check_active_member_kem(
         MEMBER_KEM_REPORT,
         KeyKindCensus {
             fully_hybrid: suites.is_fully_hybrid(),
-            classical_members: suites.x25519_recipients(),
+            traditional_members: suites.x25519_recipients(),
         },
         verified_keys.len() == member_count,
     )
@@ -96,37 +96,37 @@ fn check_active_member_sig(
         MEMBER_SIG_REPORT,
         KeyKindCensus {
             fully_hybrid: kinds.is_fully_hybrid(),
-            classical_members: kinds.ed25519_members(),
+            traditional_members: kinds.ed25519_members(),
         },
         verified_keys.len() == member_count,
     )
 }
 
-/// How the active members split between the hybrid and the classical key kind.
+/// How the active members split between the hybrid and the traditional key kind.
 struct KeyKindCensus {
     fully_hybrid: bool,
-    /// Handles of the members holding the classical key, in member order.
-    classical_members: Vec<String>,
+    /// Handles of the members holding the traditional key, in member order.
+    traditional_members: Vec<String>,
 }
 
 /// The wording of one informational member key report.
 struct MemberKeyKindReport {
     id: &'static str,
     all_hybrid_message: &'static str,
-    classical_message_prefix: &'static str,
+    traditional_message_prefix: &'static str,
 }
 
 const MEMBER_KEM_REPORT: MemberKeyKindReport = MemberKeyKindReport {
     id: "members.active.kem",
     all_hybrid_message: "All verified active members use hybrid post-quantum (X-Wing) keys",
-    classical_message_prefix: "Verified active members with X25519 keys",
+    traditional_message_prefix: "Verified active members with X25519 keys",
 };
 
 const MEMBER_SIG_REPORT: MemberKeyKindReport = MemberKeyKindReport {
     id: "members.active.sig",
     all_hybrid_message:
         "All verified active members use hybrid post-quantum (ML-DSA-65 + Ed25519) signing keys",
-    classical_message_prefix: "Verified active members with Ed25519 signing keys",
+    traditional_message_prefix: "Verified active members with Ed25519 signing keys",
 };
 
 fn build_member_key_kind_check(
@@ -136,11 +136,11 @@ fn build_member_key_kind_check(
 ) -> Option<DoctorCheck> {
     let message = if all_verified && census.fully_hybrid {
         report.all_hybrid_message.to_string()
-    } else if !census.classical_members.is_empty() {
+    } else if !census.traditional_members.is_empty() {
         format!(
             "{}: {}",
-            report.classical_message_prefix,
-            census.classical_members.join(", ")
+            report.traditional_message_prefix,
+            census.traditional_members.join(", ")
         )
     } else {
         return None;

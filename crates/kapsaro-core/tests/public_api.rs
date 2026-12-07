@@ -1161,7 +1161,7 @@ fn key_generation_and_registration_share_one_identity_key_kind_type() {
 
     let kind: RegistrationKind = KeyGenerationKind::Hybrid;
 
-    assert_ne!(kind, KeyGenerationKind::Classical);
+    assert_ne!(kind, KeyGenerationKind::Traditional);
     assert_eq!(kind.kem_algorithm(), "MLKEM768-X25519");
     assert_eq!(kind.sig_algorithm(), "MLDSA65-Ed25519-SHA512");
 }

@@ -63,10 +63,10 @@ fn test_sig_key_view_keeps_the_wire_shape_of_each_key_type() {
 #[test]
 fn test_signature_view_reports_hybrid_signed_next_to_the_algorithm() {
     let hybrid = build_signature_view(&build_signature_metadata(true));
-    let classical = build_signature_view(&build_signature_metadata(false));
+    let traditional = build_signature_view(&build_signature_metadata(false));
 
     assert_eq!(hybrid["alg"], "mldsa65-ed25519-sha512");
     assert_eq!(hybrid["hybrid_signed"], true);
-    assert_eq!(classical["alg"], "eddsa-ed25519");
-    assert_eq!(classical["hybrid_signed"], false);
+    assert_eq!(traditional["alg"], "eddsa-ed25519");
+    assert_eq!(traditional["hybrid_signed"], false);
 }

@@ -20,8 +20,8 @@ pub const TRUST_STORE_STORED_AT: &str = "2026-03-29T12:34:56Z";
 /// Key summary lines the CLI prints for a hybrid (post-quantum) identity key.
 pub const HYBRID_KEY_SUMMARY: &str = "  KEM: MLKEM768-X25519\n  Signature: MLDSA65-Ed25519-SHA512";
 
-/// Key summary lines the CLI prints for a classical identity key.
-pub const CLASSICAL_KEY_SUMMARY: &str = "  KEM: X25519\n  Signature: Ed25519";
+/// Key summary lines the CLI prints for a traditional identity key.
+pub const TRADITIONAL_KEY_SUMMARY: &str = "  KEM: X25519\n  Signature: Ed25519";
 
 pub use artifact::{assert_stderr_order, tamper_kv_signature, zeroed_signature_for_alg};
 #[cfg(unix)]

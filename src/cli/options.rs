@@ -130,7 +130,7 @@ pub(crate) struct ForceOption {
 /// Selects traditional keys (X25519 and Ed25519) instead of the default hybrid post-quantum keys for a newly generated key.
 #[derive(Debug, Clone, Args, Default)]
 pub(crate) struct NoPqcOption {
-    /// Generate X25519/Ed25519 keys instead of hybrid PQ keys
+    /// Generate X/Ed25519 keys instead of hybrid PQ keys
     #[arg(long)]
     pub(crate) no_pqc: bool,
 }

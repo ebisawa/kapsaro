@@ -133,20 +133,13 @@ GitHub-backed online verification checks whether `attestation.pub`, the SSH publ
 
 ### Protection Against Future Quantum Computers
 
-Encrypted files stay in Git history for a long time. Someone could copy them now and try to decrypt them years later with a quantum computer. To reduce this risk, a new key uses MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519, for the public-key encryption that protects each file's content key. The same key signs with a composite of ML-DSA-65 and Ed25519, so that a quantum computer cannot forge the signature of a member on a file.
+Kapsaro uses hybrid post-quantum cryptography to prepare for decryption and signature forgery by future quantum computers. Content keys are encrypted with X-Wing (ML-KEM-768 and X25519), and signatures use a composite of ML-DSA-65 and Ed25519. For the algorithms, the conditions for protection, and the remaining weak points, see [Post-Quantum Cryptography](post_quantum_en.md).
 
-- `key new`, `init`, and `join` create a hybrid key by default, with both the encryption key and the signing key in the new form. Add `--no-pqc` to create a traditional key instead, with X25519 for encryption and Ed25519 for signing. You cannot change only one of the two.
-- Other commands follow the key type each member already has. No configuration value or environment variable switches it.
-- Existing X25519 and Ed25519 keys, and the files encrypted and signed with them, keep working.
-- A file or KV store gets this protection only when the encryption key of every recipient is a hybrid (X-Wing) key. Kapsaro warns you when a write produces a file whose recipients mix hybrid and X25519 keys. A file whose recipients all use X25519 keys gets no warning, so use `kapsaro inspect` to check its protection.
-- The signature method follows the signer's key: a hybrid key signs with the composite signature, and a traditional key signs with Ed25519. A composite signature is valid only when both its ML-DSA-65 part and its Ed25519 part verify, so a flaw found in ML-DSA alone does not weaken it below Ed25519.
-- Signatures resist a quantum computer only when every signing key that a reader accepts is a hybrid key. An attacker with a quantum computer can forge the signature of any member who still has an Ed25519 key in `members/active/`, and of an old Ed25519 key of your own that remains in your local keystore. Kapsaro does not warn about the signing key type when you write, so check it with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor --json`.
-- Some weak points remain. The SSH attestation, the protection of your private key by an SSH signature, and the 160-bit key ID (`kid`) stay traditional. When you approve a new key, compare its key ID with its owner through a channel separate from the repository.
-- The ML-DSA implementation (the RustCrypto `ml-dsa` crate) has not been audited by a third party. The composite limits the effect of a defect in it.
-- A composite signing key makes the signer's public key embedded in each file, and the signature, larger. Compared with an Ed25519 signing key, each file grows by about 11 KB, and each KV store by about 15 KB, regardless of the number of recipients. On top of that, the X-Wing encryption key makes the public key a little larger, and the wrap for each recipient grows too.
-- Kapsaro versions that predate this feature cannot read hybrid keys, files that contain hybrid wraps, or files signed with the composite signature. Upgrade every member and CI runner before anyone creates a hybrid key.
+- `key new`, `init`, and `join` create a hybrid post-quantum key by default. Add `--no-pqc` to create a traditional key with X25519 and Ed25519.
+- Protection holds only when every recipient's key and every signer key that a reader accepts is a hybrid post-quantum key. Check the status with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor --json`.
+- Kapsaro versions that predate this feature cannot read hybrid post-quantum keys or the files encrypted and signed with them. Upgrade every member and CI runner before anyone creates a new key.
 
-See [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) for the procedure.
+See [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) for moving from existing keys.
 
 ### Operational Principles
 
@@ -1263,7 +1256,7 @@ The operation that synchronizes encrypted files' recipients after membership or 
 
 ### Hybrid Post-Quantum Key
 
-A key whose public-key encryption part is MLKEM768-X25519 (X-Wing), a combination of ML-KEM-768 and X25519, and whose signing part is a composite signature of ML-DSA-65 and Ed25519. ML-KEM-768 protects content keys against a future quantum computer, and X25519 keeps classical-strength protection if a weakness is found in ML-KEM. ML-DSA-65 resists forged signatures from a quantum computer, and Ed25519 keeps classical-strength protection if a weakness is found in ML-DSA, because a composite signature is valid only when both parts verify. It is the default for new keys; `--no-pqc` creates a traditional key with X25519 and Ed25519.
+A key whose public-key encryption part is MLKEM768-X25519 (X-Wing) and whose signing part is a composite signature of ML-DSA-65 and Ed25519. It is the default when you create a key; `--no-pqc` creates a traditional key with X25519 and Ed25519. See [Post-Quantum Cryptography](post_quantum_en.md).
 
 ### Member Handle
 

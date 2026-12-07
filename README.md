@@ -13,6 +13,13 @@ No dedicated cloud service, SaaS secret manager, or always-on server is required
 
 This project is currently in beta. Feedback from trials, design reviews, and real-world team workflows is welcome ahead of production adoption.
 
+Start with these guides:
+
+- [Product Brief](guides/product_brief_en.md): what Kapsaro is for and where it fits
+- [User Guide](guides/user_guide_en.md): setup, daily operations, and team workflows
+- [Security Design](guides/security_design_en.md): threat model, cryptographic formats, verification rules, and residual risks
+- [Post-Quantum Cryptography](guides/post_quantum_en.md): adopted algorithms, where they apply, their security, and conditions for protection
+
 ## What You Can Do First
 
 Kapsaro lets you bring these workflows directly into your Git review process:
@@ -55,7 +62,7 @@ The architecture is built around six core principles:
 - **Pre-commit encryption**: Encrypt secrets before storing them in the repository, making it safe to commit sensitive values to shared Git repositories.
 - **Recipient-specific public-key encryption**: Use public-key cryptography to share decryption keys individually with each authorized recipient rather than using a single shared password.
 - **Proven cryptographic standards**: Rely on modern, standards-based cryptographic schemes, including HPKE (RFC 9180) with X25519 or a hybrid ML-KEM-768 + X25519 KEM (specified in an IETF draft), Ed25519 signatures or the ML-DSA-65 + Ed25519 composite signature (RFC 10073), XChaCha20-Poly1305, and HKDF-SHA256.
-- **Hybrid post-quantum keys**: Protect each file's content key with MLKEM768-X25519 (X-Wing), a hybrid of ML-KEM-768 and X25519 that new keys use by default, to reduce the risk that ciphertext stored in Git today is decrypted later by a quantum computer ("harvest now, decrypt later"). New keys also sign with a composite of ML-DSA-65 and Ed25519, which is valid only when both signatures verify. Each hybrid stays at least as strong as its traditional part against classical attacks even if the post-quantum part proves weak. A file gets the encryption protection only when every recipient has an X-Wing encryption key, and signatures resist forgery by a quantum computer only when every signing key a reader accepts is a composite signing key. Existing X25519 and Ed25519 keys keep working, and `--no-pqc` creates a traditional key.
+- **Hybrid post-quantum keys**: Encrypt content keys with X-Wing (ML-KEM-768 + X25519) and sign with an ML-DSA-65 + Ed25519 composite signature to prepare for decryption and signature forgery by future quantum computers. See [Post-Quantum Cryptography](guides/post_quantum_en.md).
 - **Offline-first design**: Require no dedicated server or SaaS platform; encryption, decryption, verification, and recipient updates are all designed to work completely offline.
 - **Strict verification**: Verify cryptographic signatures and recipient information before decrypting or updating any encrypted artifact.
 
@@ -152,6 +159,8 @@ If you want the security model and design details:
 
 - [Security Design (English)](guides/security_design_en.md)
 - [Security Design (Japanese)](guides/security_design_ja.md)
+- [Post-Quantum Cryptography (English)](guides/post_quantum_en.md)
+- [Post-Quantum Cryptography (Japanese)](guides/post_quantum_ja.md)
 
 ## Status
 

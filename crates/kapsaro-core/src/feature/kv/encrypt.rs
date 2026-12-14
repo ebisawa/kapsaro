@@ -9,7 +9,7 @@ use crate::feature::context::crypto::SigningContext;
 use crate::feature::envelope::entry::encrypt_entry;
 use crate::feature::envelope::key_schedule::KvKeySchedule;
 use crate::feature::envelope::wrap::{build_wraps_for_recipients, WrapFormat};
-use crate::format::kv::document::KvDocumentBuilder;
+use crate::format::kv::document::{KvDocumentBuilder, KvDocumentDraft};
 use crate::format::token::TokenCodec;
 use crate::model::kv_enc::entry::KvEntryValue;
 use crate::model::kv_enc::header::{KvFileAlgorithm, KvHeader, KvWrap};
@@ -176,6 +176,30 @@ where
     V: AsRef<str>,
     F: FnOnce(&mut KvWrap) -> Result<()>,
 {
+    let (unsigned, master_key) = encrypt_kv_draft(
+        kv_map,
+        members,
+        token_codec,
+        identity,
+        disclosure,
+        mutate_wrap,
+    )?;
+    super::sign::sign_unsigned_kv_document(unsigned, &master_key, signing)
+}
+
+/// Keep the draft and its fresh key together until all wrap changes are complete.
+pub(crate) fn encrypt_kv_draft<V, F>(
+    kv_map: &HashMap<String, V>,
+    members: &[VerifiedRecipientKey],
+    token_codec: TokenCodec,
+    identity: KvDocumentIdentity<'_>,
+    disclosure: EntryDisclosure<'_>,
+    mutate_wrap: F,
+) -> Result<(KvDocumentDraft, MasterKey)>
+where
+    V: AsRef<str>,
+    F: FnOnce(&mut KvWrap) -> Result<()>,
+{
     let timestamp = crate::support::time::generate_current_timestamp()?;
     let (master_key, head_data, mut wrap_data) =
         build_kv_encryption(members, identity, &timestamp)?;
@@ -187,7 +211,7 @@ where
     let unsigned = KvDocumentBuilder::new(head_data, wrap_data, token_codec)
         .with_entries(encoded)
         .build();
-    super::sign::sign_unsigned_kv_document(unsigned, &master_key, signing)
+    Ok((unsigned, master_key))
 }
 
 #[cfg(test)]

@@ -4,10 +4,12 @@
 //! Identity-bound deletion of one stored local trust store document.
 //! Moves the confirmed document aside and unlinks only what answers as that document.
 
-use crate::support::fs::relative::{
-    remove_file_at, rename_child_noreplace_unsynced_at, sync_directory_at,
-    unique_write_staging_name, DirectoryFd, RemovedEntry,
+use crate::support::fs::relative::{DirectoryFd, RemovedEntry};
+use crate::support::fs::removal::{
+    remove_reviewed_file_at, Mismatch, Restoration, SnapshotRemoval,
 };
+#[cfg(test)]
+pub(crate) use crate::support::fs::removal::{set_post_quarantine_hook, set_pre_quarantine_hook};
 use crate::support::fs::snapshot::RegularFileSnapshot;
 use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
@@ -33,13 +35,25 @@ where
     let Some(confirmed) = confirmed else {
         return Ok(false);
     };
-    if !confirmed.still_holds(locked_trust_dir, file_name)? {
-        return Err(build_confirmation_changed_error(path));
+    match remove_reviewed_file_at(locked_trust_dir, file_name, &confirmed)? {
+        SnapshotRemoval::Changed => Err(build_confirmation_changed_error(path)),
+        SnapshotRemoval::QuarantineFailed(error) => {
+            Err(build_quarantine_failed_error(path, &error))
+        }
+        SnapshotRemoval::Unverified {
+            reason,
+            restoration,
+        } => Err(build_restoration_error(
+            locked_trust_dir,
+            file_name,
+            path,
+            reason,
+            restoration,
+        )),
+        SnapshotRemoval::Unlink { quarantine, result } => {
+            report_quarantined_removal(locked_trust_dir, &quarantine, path, file_name, result)
+        }
     }
-    let quarantine =
-        quarantine_confirmed_trust_store(locked_trust_dir, file_name, &confirmed, path)?;
-    let removal = remove_file_at(locked_trust_dir, &quarantine);
-    report_quarantined_removal(locked_trust_dir, &quarantine, path, file_name, removal)
 }
 
 /// Turn the outcome of the unlink into the answer the reset reports.
@@ -96,87 +110,38 @@ pub(crate) fn format_failure_after_trust_store_removal(
     )
 }
 
-/// Move the confirmed document to a name of this run's own, and prove the move
-/// took the document the confirmation accepted.
-///
-/// The rename is addressed by name and races a concurrent replacement exactly
-/// as the unlink would. What it buys is that taking the wrong entry destroys
-/// nothing: the entry is still there to be identified, and one that is not the
-/// confirmed document goes back under the store's name. The destination is
-/// unique to this run and is created without replacing anything, so whatever
-/// stands under it afterwards is what this rename moved.
-fn quarantine_confirmed_trust_store<D>(
+fn build_restoration_error<D: DirectoryFd>(
     locked_trust_dir: &D,
     file_name: &str,
-    confirmed: &RegularFileSnapshot,
     path: &Path,
-) -> Result<String>
-where
-    D: DirectoryFd,
-{
-    let quarantine = unique_write_staging_name(file_name);
-    run_pre_quarantine_hook();
-    rename_child_noreplace_unsynced_at(locked_trust_dir, file_name, &quarantine)
-        .map_err(|error| build_quarantine_failed_error(path, &error))?;
-    run_post_quarantine_hook();
-    let reason = match confirmed.still_holds(locked_trust_dir, &quarantine) {
-        Ok(true) => return Ok(quarantine),
-        Ok(false) => "another document stood at its name".to_string(),
-        Err(error) => format!(
+    reason: Mismatch,
+    restoration: Restoration,
+) -> Error {
+    let reason = match reason {
+        Mismatch::Replaced => "another document stood at its name".to_string(),
+        Mismatch::Unreadable(error) => format!(
             "what stood at its name could not be identified: {}",
             error.format_user_message()
         ),
     };
-    Err(restore_unconfirmed_entry(
-        locked_trust_dir,
-        file_name,
-        &quarantine,
-        path,
-        &reason,
-    ))
-}
-
-/// Put back an entry the move took that the confirmation never accepted.
-///
-/// The entry holds approvals this run has no mandate to destroy, so it goes
-/// back under the store's own name and the reset ends having deleted nothing. A
-/// restore that cannot land leaves the document under the name it was moved to,
-/// and the report names both names, because that entry is the only copy. The
-/// trust directory goes on working: an entry under a staging name is skipped by
-/// the directory check rather than refused, so later runs read no approvals at
-/// all until an operator renames it back, and `doctor` reports it standing
-/// there.
-fn restore_unconfirmed_entry<D>(
-    locked_trust_dir: &D,
-    file_name: &str,
-    quarantine: &str,
-    path: &Path,
-    reason: &str,
-) -> Error
-where
-    D: DirectoryFd,
-{
-    let replaced = format_removal_target_replaced(path, reason);
-    if let Err(error) = rename_child_noreplace_unsynced_at(locked_trust_dir, quarantine, file_name)
-    {
-        return build_unrestored_entry_error(
+    let replaced = format_removal_target_replaced(path, &reason);
+    match restoration {
+        Restoration::Failed { quarantine, error } => build_unrestored_entry_error(
             locked_trust_dir,
-            quarantine,
+            &quarantine,
             file_name,
             &replaced,
             &error,
-        );
-    }
-    if let Err(error) = sync_directory_at(locked_trust_dir) {
-        return Error::build_io_error(format!(
+        ),
+        Restoration::Unpersisted(error) => Error::build_io_error(format!(
             "{replaced}. The document standing there was put back under that name and nothing was \
              deleted, but the directory entry was not persisted: {}",
             error.format_user_message()
-        ));
+        )),
+        Restoration::Restored => Error::build_invalid_operation_error(format!(
+            "{replaced}. The document standing there was left as it was and nothing was deleted."
+        )),
     }
-    Error::build_invalid_operation_error(format!(
-        "{replaced}. The document standing there was left as it was and nothing was deleted."
-    ))
 }
 
 /// Report a store that could not be moved aside, which leaves it where it is.
@@ -254,59 +219,6 @@ where
         error.format_user_message(),
         format_finding_path(&locked_trust_dir.path().join(quarantine))
     ))
-}
-
-// Fault-injection seams. They bracket the rename that moves the confirmed
-// document aside: the first runs once that document has been matched against
-// its name, which is the window a concurrent replacement has to slip through,
-// and the second runs once the rename has taken whatever stood there, which is
-// the only point from which the name can be occupied again before the restore
-// tries to give it back. Only a call point inside the production flow reaches
-// either window, so the seams live here and compile out of production builds.
-#[cfg(test)]
-thread_local! {
-    static PRE_QUARANTINE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-    static POST_QUARANTINE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-fn run_pre_quarantine_hook() {
-    PRE_QUARANTINE_HOOK.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
-        }
-    });
-}
-
-#[cfg(not(test))]
-fn run_pre_quarantine_hook() {}
-
-#[cfg(test)]
-fn run_post_quarantine_hook() {
-    POST_QUARANTINE_HOOK.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
-        }
-    });
-}
-
-#[cfg(not(test))]
-fn run_post_quarantine_hook() {}
-
-#[cfg(test)]
-pub(crate) fn set_pre_quarantine_hook(hook: impl FnOnce() + 'static) {
-    PRE_QUARANTINE_HOOK.with(|slot| {
-        *slot.borrow_mut() = Some(Box::new(hook));
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn set_post_quarantine_hook(hook: impl FnOnce() + 'static) {
-    POST_QUARANTINE_HOOK.with(|slot| {
-        *slot.borrow_mut() = Some(Box::new(hook));
-    });
 }
 
 #[cfg(test)]

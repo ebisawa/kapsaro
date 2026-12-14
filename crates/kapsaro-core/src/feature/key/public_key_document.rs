@@ -7,7 +7,7 @@ use crate::crypto::sign::{sign_detached_bytes, SigningKey};
 use crate::feature::key::ssh_binding::SshBindingContext;
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::jcs;
-use crate::format::kid::derive_public_key_kid;
+use crate::format::kid::derive_protected_kid;
 use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInput};
 use crate::format::signature::encode_signature;
 use crate::io::ssh::protocol::constants as ssh;
@@ -18,7 +18,7 @@ use crate::model::public_key::{
 };
 use crate::support::kid::format_kid_display;
 use crate::Result;
-use serde::Serialize;
+
 use tracing::debug;
 
 /// Parameters for building a public key.
@@ -32,20 +32,6 @@ pub struct PublicKeyDocumentParams<'a> {
     pub sig_sk: &'a SigningKey,
 }
 
-#[derive(Serialize)]
-#[serde(deny_unknown_fields)]
-struct PublicKeyProtectedWithoutKid {
-    format: String,
-    subject_handle: String,
-    keys: IdentityKeys,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    binding_claims: Option<BindingClaims>,
-    attestation: Attestation,
-    expires_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    created_at: Option<String>,
-}
-
 pub fn build_binding_claims(github_account: Option<GithubAccount>) -> Option<BindingClaims> {
     github_account.map(|github_account| BindingClaims {
         github_account: Some(github_account),
@@ -54,21 +40,9 @@ pub fn build_binding_claims(github_account: Option<GithubAccount>) -> Option<Bin
 
 /// Build public key with self-signature.
 pub fn build_public_key(params: &PublicKeyDocumentParams<'_>) -> Result<PublicKey> {
-    let protected_without_kid = PublicKeyProtectedWithoutKid {
-        format: crate::model::wire::format::PUBLIC_KEY_V1.to_string(),
+    let mut protected = PublicKey::new(PublicKeyParts {
         subject_handle: params.member_handle.to_string(),
-        keys: params.keys.clone(),
-        binding_claims: params.binding_claims.clone(),
-        attestation: params.attestation.clone(),
-        expires_at: params.expires_at.to_string(),
-        created_at: Some(params.created_at.to_string()),
-    };
-    let derived_kid = derive_public_key_kid(
-        &serde_json::to_value(&protected_without_kid).map_err(crate::Error::from)?,
-    )?;
-    let protected = PublicKey::new(PublicKeyParts {
-        subject_handle: params.member_handle.to_string(),
-        kid: derived_kid,
+        kid: String::new(),
         keys: params.keys.clone(),
         binding_claims: params.binding_claims.clone(),
         attestation: params.attestation.clone(),
@@ -77,6 +51,7 @@ pub fn build_public_key(params: &PublicKeyDocumentParams<'_>) -> Result<PublicKe
         signature: String::new(),
     })
     .protected;
+    protected.kid = derive_protected_kid(&protected)?;
 
     let signature = sign_protected_self_signature(&protected, params.sig_sk)?;
 

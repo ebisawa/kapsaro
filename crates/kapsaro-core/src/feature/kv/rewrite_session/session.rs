@@ -7,12 +7,12 @@
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::kv::decrypt::decrypt_kv_document_with_context;
-use crate::feature::kv::encrypt::{EntryDisclosure, KvDocumentIdentity};
+use crate::feature::kv::encrypt::{encrypt_kv_draft, EntryDisclosure, KvDocumentIdentity};
 use crate::feature::kv::query::decode_decrypted_kv_values;
 use crate::feature::recipient::resolve_verified_recipients;
-use crate::feature::verify::kv::signature::verify_kv_content;
+use crate::feature::verify::kv::signature::{verify_kv_content, verify_kv_document};
 use crate::format::content::KvEncContent;
-use crate::format::kv::document::KvDocumentDraft;
+use crate::format::kv::document::{parse_kv_document, KvDocumentDraft};
 use crate::format::token::TokenCodec;
 use crate::model::kv_enc::header::KvHeader;
 use crate::model::kv_enc::verified::VerifiedKvEncDocument;
@@ -22,7 +22,6 @@ use crate::Result;
 use std::collections::HashMap;
 
 use super::super::entry_codec::detect_token_codec;
-use super::encrypt::encrypt_kv_map_with_key_context;
 use super::history::{collect_entry_disclosure, merge_removed_history_from_old};
 use super::unsigned::{
     build_unsigned_from_verified, sign_unsigned_with_key_context, unwrap_master_key_from_verified,
@@ -97,6 +96,19 @@ impl<'a> VerifiedKvRewriteSession<'a> {
         sign_unsigned_with_key_context(unsigned, master_key, self.key_ctx)
     }
 
+    /// Verify the final signature and prove the operator can recover the fresh key
+    /// from the serialized wrap before returning the document.
+    pub(crate) fn sign_rotated(
+        &self,
+        unsigned: KvDocumentDraft,
+        master_key: &MasterKey,
+    ) -> Result<String> {
+        let content = self.sign(unsigned, master_key)?;
+        let verified = verify_kv_document(&parse_kv_document(&content)?)?;
+        unwrap_master_key_from_verified(&verified, self.member_handle, self.key_ctx)?;
+        Ok(content)
+    }
+
     pub(crate) fn unwrap_master_key(&self) -> Result<MasterKey> {
         unwrap_master_key_from_verified(&self.verified, self.member_handle, self.key_ctx)
     }
@@ -112,7 +124,7 @@ impl<'a> VerifiedKvRewriteSession<'a> {
         &self,
         target_members: Option<&[VerifiedRecipientKey]>,
         request: KvRecipientRewriteRequest<'_>,
-    ) -> Result<String> {
+    ) -> Result<(KvDocumentDraft, MasterKey)> {
         let verified_members =
             resolve_verified_recipients(target_members, self.key_ctx, request.new_recipients)?;
         let decrypted_content = self.decrypt_all_values()?;
@@ -123,10 +135,9 @@ impl<'a> VerifiedKvRewriteSession<'a> {
             RewriteDisclosure::KeepPerEntry => EntryDisclosure::PerEntry(&kept_flags),
         };
 
-        encrypt_kv_map_with_key_context(
+        encrypt_kv_draft(
             &decrypted_content,
             &verified_members,
-            self.key_ctx,
             self.token_codec(),
             KvDocumentIdentity::Inherit(&self.document().head),
             disclosure,

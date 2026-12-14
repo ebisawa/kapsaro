@@ -458,13 +458,8 @@ pub mod domain {
 
         /// Recompute a synthetic fixture's key identifier after protected fields change.
         pub fn refresh_public_key_kid(public_key: &mut PublicKey) -> crate::Result<()> {
-            let mut protected_without_kid = serde_json::to_value(&public_key.protected)?;
-            protected_without_kid
-                .as_object_mut()
-                .expect("PublicKeyProtected serializes as an object")
-                .remove("kid");
             public_key.protected.kid =
-                crate::format::kid::derive_public_key_kid(&protected_without_kid)?;
+                crate::format::kid::derive_protected_kid(&public_key.protected)?;
             Ok(())
         }
     }

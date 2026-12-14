@@ -282,6 +282,35 @@ fn test_kv_rewrap_requires_and_uses_authorized_capability() {
 }
 
 #[test]
+fn test_rewrap_discovers_later_approvals_only_with_lazy_trust_access() {
+    let (temp, workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
+    let workspace = WorkspaceAccess::open(&workspace, WorkspaceKind::Regular).unwrap();
+    let alice = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let bob = KeyContext::from_inner(setup_member_key_context(&temp, BOB, None));
+    let command = TrustCommandSession::from_test_parts(temp.path(), member(ALICE), alice).unwrap();
+    let fixed = RewrapSession::from_trust_command(&workspace, &command).unwrap();
+    let open = || {
+        RewrapSession::open(&workspace, Some(temp.path().to_owned()), command.key_ctx()).unwrap()
+    };
+    let lazy = open();
+    assert!(lazy.load_input_evaluator().unwrap().known_keys().is_empty());
+
+    open()
+        .apply_approvals(vec![TrustApproval::known_key_for_test(
+            BOB,
+            bob.kid().as_str(),
+        )])
+        .unwrap();
+
+    assert_eq!(lazy.load_input_evaluator().unwrap().known_keys().len(), 1);
+    assert!(fixed
+        .load_input_evaluator()
+        .unwrap()
+        .known_keys()
+        .is_empty());
+}
+
+#[test]
 fn test_public_rewrap_session_issues_capabilities_for_both_formats() {
     assert_rewrap_session_formats(WorkspaceKind::Regular);
 }

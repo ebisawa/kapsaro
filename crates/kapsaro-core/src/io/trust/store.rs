@@ -116,7 +116,7 @@ where
 
     Ok(Some(TrustStoreLoadResult {
         document,
-        raw_bytes: raw_content_bytes(loaded.raw_content)?,
+        raw_bytes: loaded.raw_content.into_bytes(),
     }))
 }
 
@@ -288,16 +288,6 @@ fn enforce_test_save_allowed() -> Result<()> {
 #[cfg(not(test))]
 fn enforce_test_save_allowed() -> Result<()> {
     Ok(())
-}
-
-/// The trust store loader always retains its source text, so an absent value
-/// means the loader was wired to the wrong entry point.
-fn raw_content_bytes(raw_content: Option<String>) -> Result<Vec<u8>> {
-    raw_content.map(String::into_bytes).ok_or_else(|| {
-        Error::build_io_error(
-            "Trust store was loaded without retaining its serialized bytes".to_string(),
-        )
-    })
 }
 
 fn parse_trust_store(content: &str, path: &Path) -> Result<TrustStoreDocument> {

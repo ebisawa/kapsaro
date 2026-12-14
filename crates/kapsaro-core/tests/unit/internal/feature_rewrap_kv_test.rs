@@ -12,7 +12,9 @@ use crate::feature::kv::encrypt::{
     encrypt_kv_map_with_identity, encrypt_kv_map_with_wrap_mutation, EntryDisclosure,
     KvDocumentIdentity,
 };
-use crate::feature::rewrap::kv::KV_RECIPIENT_ADDITION;
+use crate::feature::kv::mutate::{set_existing_kv_entries, KvWriteContext};
+use crate::feature::kv::types::KvInputEntry;
+use crate::feature::rewrap::kv::KV_MASTER_KEY_RULE;
 use crate::feature::rewrap::{plan_rewrap_for_wraps, rewrap_content, RewrapOptions, RewrapRequest};
 use crate::feature::verify::kv::signature::verify_kv_content;
 use crate::format::content::{EncContent, KvEncContent};
@@ -266,7 +268,7 @@ fn test_rewrap_kv_succeeds_when_only_old_self_wrap_exists() {
         &before,
         result.as_ref().unwrap(),
         &request,
-        MasterKeyContinuity::Kept,
+        MasterKeyContinuity::Rotated,
     );
 
     assert!(
@@ -724,7 +726,7 @@ fn assert_plan_master_key_matches_rewrap(
     let plan = plan_rewrap_for_wraps(
         &wraps,
         &request.target_members,
-        KV_RECIPIENT_ADDITION,
+        KV_MASTER_KEY_RULE,
         &options,
     );
     assert_eq!(plan.master_key(), expected);
@@ -784,6 +786,37 @@ fn test_rewrap_kv_master_key_follows_the_plan() {
         &alice_and_bob,
         false,
         MasterKeyContinuity::Rotated,
+    );
+}
+
+#[test]
+fn test_rewrap_kv_after_a_key_replacement_hides_later_values_from_the_old_master_key() {
+    let (temp_dir, alice_kid, _bob_kid) = setup_two_member_keystore();
+    let old_key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));
+    setup_workspace_members(&temp_dir, ALICE_MEMBER_HANDLE, &alice_kid);
+    let before = encrypt_kv_for_alice(&temp_dir, &alice_kid, &old_key_ctx);
+    let old_master_key = open_master_key(&before, &old_key_ctx);
+    let new_key_ctx = replace_alice_active_key(&temp_dir, &alice_kid);
+    let request = single_rewrap_request(&new_key_ctx, Some(temp_dir.path()), false, false);
+    let rewrapped = rewrap_kv_content(&KvEncContent::new_unchecked(before), &request).unwrap();
+
+    let write_ctx = KvWriteContext::new(ALICE_MEMBER_HANDLE, &new_key_ctx);
+    let updated = set_existing_kv_entries(
+        &KvEncContent::new_unchecked(rewrapped),
+        &[KvInputEntry::new("API_KEY", "added-after-replacement")],
+        &write_ctx,
+    )
+    .unwrap();
+
+    let values = decrypt_kv_values_as(updated.as_str(), ALICE_MEMBER_HANDLE, &new_key_ctx);
+    assert_eq!(
+        values.get("API_KEY").map(String::as_str),
+        Some("added-after-replacement")
+    );
+    assert_ne!(
+        open_master_key(updated.as_str(), &new_key_ctx),
+        old_master_key,
+        "the master key that protects the new value must differ from the one in history"
     );
 }
 

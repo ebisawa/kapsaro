@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Builds the advice that points at the content key rotation command for one artifact.
-//! Shared by the notices that recommend running `kapsaro rewrap --rotate-key`.
+//! Used by the suite notice that recommends running `kapsaro rewrap --rotate-key`.
 
 use std::path::Path;
 

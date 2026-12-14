@@ -176,7 +176,7 @@ A file resists harvest-now-decrypt-later attacks only when every wrap uses X-Win
 
 ### 5.2 Git History: Earlier Versions Stay Unprotected
 
-Git history keeps earlier versions of each file. Adding a file-enc recipient and replacing a key keep the content key, so even after every wrap in a file uses X-Wing, earlier versions may still hold the same content key wrapped with X25519. Running `kapsaro rewrap --rotate-key --target <file>` creates a new content key and protects later versions. Copies of earlier versions that attackers already hold cannot be protected, so after migrating, replace at the issuing service any secret that must not be decrypted by a future quantum computer.
+Git history keeps earlier versions of each file. Adding a file-enc recipient and replacing a key in a file-enc file keep the content key (a kv-enc file regenerates it on both), so even after every wrap in a file-enc file uses X-Wing, earlier versions may still hold the same content key wrapped with X25519. Running `kapsaro rewrap --rotate-key --target <file>` creates a new content key and protects later versions. Copies of earlier versions that attackers already hold cannot be protected, so after migrating, replace at the issuing service any secret that must not be decrypted by a future quantum computer.
 
 ### 5.3 Signatures: Every Accepted Signer Key Is a Composite Key
 

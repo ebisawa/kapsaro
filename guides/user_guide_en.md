@@ -291,11 +291,13 @@ If the workspace already contains active members, init completes only missing st
 
 #### Step 3: Add Your First Secrets
 
-The values below are examples. For real credentials, use [hidden standard input](#secret-input) to keep them out of shell history and process arguments.
+The values below are examples. For real credentials, use the [hidden prompt](#secret-input) to keep them out of shell history and process arguments.
 
 ```bash
-# Add individual entries
-kapsaro set DATABASE_URL "postgres://user:pass@localhost/mydb"
+# Add an entry; the value is typed at a hidden prompt
+kapsaro set DATABASE_URL
+
+# Or pass the value as an argument (it remains in shell history)
 kapsaro set API_KEY "sk-your-api-key"
 
 # Or bulk-import an existing .env file
@@ -418,25 +420,27 @@ If no store is specified, secrets are saved to the `default` store (`.kapsaro/se
 Named stores (such as `dev`, `staging`, or `prod`) organize secrets for one workspace's members. They use the recipient group in `members/active/`; synchronize existing files with `rewrap` after membership changes. `set`, `unset`, and `import` on an existing file that has not been synchronized fail and point to `rewrap`. For a different access group, create a separate workspace with its own members, then select it explicitly:
 
 ```bash
-kapsaro set --workspace .kapsaro-prod -n prod DATABASE_URL --stdin
+kapsaro set --workspace .kapsaro-prod -n prod DATABASE_URL
 kapsaro run --workspace .kapsaro-prod -n prod -- ./my-app
 ```
 
 <a id="secret-input"></a>
 
-Always enter sensitive passwords and tokens via `--stdin` to keep them out of command-line arguments and shell history files. To hide characters while typing in Bash:
+For sensitive tokens and passwords, omit VALUE so that nothing is left in command-line arguments or shell history. On a terminal, kapsaro asks for the value twice at prompts that do not echo what you type.
 
 ```bash
-(
-  set -eu
-  terminal_state=$(stty -g)
-  trap 'stty "$terminal_state"' EXIT
-  stty -echo
-  kapsaro set SECRET_TOKEN --stdin
-)
+kapsaro set SECRET_TOKEN
+Value:
+Confirm value:
 ```
 
-Type or paste the value, press Enter, and then press Ctrl+D to complete the input.
+If the two entries differ or the value is empty, the command fails and saves nothing. Cancelling with Ctrl+C also saves nothing. The value is stored exactly as typed: Backspace deletes the previous character, but other editing keys such as Ctrl+U do not work and are stored as their character codes. The prompt accepts a single-line value. Pass multi-line values (such as a PEM certificate) and file contents with `--stdin`.
+
+```bash
+kapsaro set TLS_CERT --stdin < ./server.pem
+```
+
+Without an interactive terminal, such as when input comes from a pipe or a CI script, omitting both VALUE and `--stdin` fails immediately without waiting for input.
 
 ### Removing Entries
 
@@ -726,10 +730,10 @@ Removing a member and rewrapping every affected file excludes that member from t
 
 1. Identify credentials the departed member could access.
 2. Revoke and reissue tokens, passwords, and certificates at their issuing providers.
-3. Update Kapsaro with the new values via `--stdin`:
+3. Update Kapsaro with the new values using the [hidden prompt](#secret-input):
    ```bash
-   kapsaro set API_KEY --stdin
-   kapsaro set DATABASE_PASSWORD --stdin
+   kapsaro set API_KEY
+   kapsaro set DATABASE_PASSWORD
    ```
 4. After every affected value is replaced and consumers verify the shared updates, optionally clear disclosure metadata:
    ```bash
@@ -1113,8 +1117,8 @@ Assuming a `git merge` stopped with conflicts:
 
 4. Replay missing changes with `set` and `unset`.
    ```bash
-   kapsaro set DATABASE_URL --stdin
-   kapsaro set API_TOKEN --stdin
+   kapsaro set DATABASE_URL
+   kapsaro set API_TOKEN
    kapsaro unset OLD_KEY
    ```
 
@@ -1160,6 +1164,7 @@ Assuming a `git merge` stopped with conflicts:
 | Setup | `kapsaro init [--no-pqc]` | Initialize a new workspace and register first member; `--no-pqc` makes a newly generated key traditional (X25519 and Ed25519) |
 | | `kapsaro join [--no-pqc]` | Submit a request to join an existing workspace; `--no-pqc` makes a newly generated key traditional (X25519 and Ed25519) |
 | KV Store | `kapsaro set <KEY> <VALUE>` | Add or update a secret entry |
+| | `kapsaro set <KEY>` | Enter the value twice at a hidden prompt to add or update an entry |
 | | `kapsaro set <KEY> --stdin` | Read a secret value from standard input |
 | | `kapsaro get <KEY>` | Decrypt and print a specific secret |
 | | `kapsaro get --all` | Decrypt and print all secrets in the store |

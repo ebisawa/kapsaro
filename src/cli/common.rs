@@ -7,6 +7,7 @@ pub(crate) mod command;
 pub(crate) mod context;
 pub(crate) mod env_mode;
 pub(crate) mod file_read;
+pub(crate) mod hidden_input;
 pub(crate) mod key_context;
 pub(crate) mod kv_read;
 pub(crate) mod presentation;

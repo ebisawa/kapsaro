@@ -4,8 +4,10 @@
 //! Integration tests for `set` command
 
 use crate::cli::common::{
-    cmd, kapsaro_std_cmd, run_command_with_pty, set_stdin_with_member_set_review,
-    set_value_with_member_set_review, setup_workspace, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
+    cmd, kapsaro_std_cmd, run_command_with_optional_prompt_pty, run_command_with_pty,
+    run_command_with_pty_script, set_stdin_with_member_set_review,
+    set_value_with_member_set_review, setup_workspace, PtyScript, ALICE_MEMBER_HANDLE,
+    BOB_MEMBER_HANDLE,
 };
 use crate::test_utils::setup_trust_store_for_workspace;
 use kapsaro_test_support::crypto_context::setup_member_key_context;
@@ -349,12 +351,153 @@ fn test_set_stdin_and_value_arg_conflicts() {
 fn test_set_without_stdin_and_without_value_fails() {
     let home_dir = TempDir::new().unwrap();
 
-    // VALUE も --stdin も指定しないとエラー
+    // VALUE も --stdin も指定せず対話端末もないと、--stdin を案内して失敗する
     cmd()
         .arg("set")
         .arg("KEY")
         .env("KAPSARO_HOME", home_dir.path())
         .current_dir("/tmp")
         .assert()
-        .failure();
+        .failure()
+        .stderr(predicate::str::contains("non-interactive mode"))
+        .stderr(predicate::str::contains("--stdin"));
+}
+
+/// Seeds `KEY=old` and returns the pieces a hidden-prompt `set KEY` run needs.
+#[cfg(unix)]
+fn setup_workspace_with_stored_key() -> (TempDir, TempDir, TempDir, std::path::PathBuf) {
+    let (workspace_dir, home_dir, ssh_temp, ssh_priv) = setup_workspace();
+    set_value_with_member_set_review(
+        workspace_dir.path(),
+        home_dir.path(),
+        &ssh_priv,
+        "KEY",
+        "old",
+        None,
+        None,
+    );
+    (workspace_dir, home_dir, ssh_temp, ssh_priv)
+}
+
+#[cfg(unix)]
+fn hidden_prompt_set_command(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    ssh_identity: &std::path::Path,
+) -> std::process::Command {
+    let mut command = kapsaro_std_cmd();
+    command
+        .arg("set")
+        .arg("KEY")
+        .arg("--workspace")
+        .arg(workspace)
+        .env("KAPSARO_HOME", home)
+        .env("KAPSARO_SSH_IDENTITY", ssh_identity);
+    command
+}
+
+#[cfg(unix)]
+fn load_stored_key_value(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    ssh_identity: &std::path::Path,
+) -> String {
+    let output = cmd()
+        .arg("get")
+        .arg("KEY")
+        .arg("--workspace")
+        .arg(workspace)
+        .env("KAPSARO_HOME", home)
+        .env("KAPSARO_SSH_IDENTITY", ssh_identity)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn test_set_hidden_prompt_saves_value_without_echoing_it() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_workspace_with_stored_key();
+    let mut command = hidden_prompt_set_command(workspace_dir.path(), home_dir.path(), &ssh_priv);
+
+    let result = run_command_with_pty_script(
+        &mut command,
+        &[
+            ("Value: ", b"typed-secret-value\r"),
+            ("Confirm value: ", b"typed-secret-value\r"),
+        ],
+    );
+
+    assert!(result.status.success(), "set failed:\n{}", result.output);
+    assert!(!result.output.contains("typed-secret-value"));
+    let stored = load_stored_key_value(workspace_dir.path(), home_dir.path(), &ssh_priv);
+    assert!(stored.contains("typed-secret-value"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_set_hidden_prompt_rejected_entry_fails() {
+    let cases: [(PtyScript, &str); 2] = [
+        (
+            &[("Value: ", b"first\r"), ("Confirm value: ", b"second\r")],
+            "do not match",
+        ),
+        (&[("Value: ", b"partial\x03")], "cancelled"),
+    ];
+    for (script, expected_output) in cases {
+        let (workspace_dir, home_dir, _ssh_temp, ssh_priv) = setup_workspace_with_stored_key();
+        let mut command =
+            hidden_prompt_set_command(workspace_dir.path(), home_dir.path(), &ssh_priv);
+
+        let result = run_command_with_pty_script(&mut command, script);
+
+        assert!(
+            !result.status.success(),
+            "set must fail for script {script:?}"
+        );
+        assert!(
+            result.output.contains(expected_output),
+            "output must contain {expected_output:?} for script {script:?}:\n{}",
+            result.output
+        );
+        assert!(
+            load_stored_key_value(workspace_dir.path(), home_dir.path(), &ssh_priv).contains("old"),
+            "existing value must be kept for script {script:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_set_hidden_prompt_without_workspace_fails_before_value_prompt() {
+    let home_dir = TempDir::new().unwrap();
+    let current_dir = TempDir::new().unwrap();
+    let mut command = kapsaro_std_cmd();
+    command
+        .arg("set")
+        .arg("KEY")
+        .env("KAPSARO_HOME", home_dir.path())
+        .env_remove("KAPSARO_MEMBER_HANDLE")
+        .env_remove("KAPSARO_WORKSPACE")
+        .env_remove("KAPSARO_PRIVATE_KEY")
+        .current_dir(current_dir.path());
+
+    let result = run_command_with_optional_prompt_pty(&mut command, "Value: ", b"typed\r");
+
+    assert!(
+        !result.status.success(),
+        "set must fail:\n{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("workspace not found"),
+        "output must report the missing workspace:\n{}",
+        result.output
+    );
+    assert!(
+        !result.output.contains("Value: "),
+        "value prompt must not appear:\n{}",
+        result.output
+    );
 }

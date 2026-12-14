@@ -106,8 +106,10 @@ If the workspace already exists, `init` does nothing. Use `kapsaro join` to subm
 ### 2. Add secrets
 
 ```bash
-# Add individual entries
-kapsaro set DATABASE_URL "postgres://user:pass@localhost/mydb"
+# Add an entry; the value is typed at a hidden prompt
+kapsaro set DATABASE_URL
+
+# Or pass the value as an argument (it remains in shell history)
 kapsaro set API_KEY "sk-your-api-key"
 
 # Or import an existing .env file

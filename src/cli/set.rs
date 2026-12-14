@@ -12,7 +12,9 @@ use crate::cli::common::command::{
     open_cli_write_session, run_kv_write_command_with_recovery, CliWriteSession, WriteCommandLabels,
 };
 use crate::cli::common::context::CliContext;
+use crate::cli::common::hidden_input::{prompt_hidden_value, HiddenPrompts};
 use crate::cli::common::output::text::print_status;
+use crate::cli::common::presentation::tty;
 use crate::cli::common::trust::confirm_recipient_set_approval;
 use crate::cli::options::{
     AllowExpiredKeyOption, KvStoreNameOption, MemberHandleOption, SigningQuietOptions,
@@ -44,31 +46,63 @@ pub(crate) struct SetArgs {
     /// Key name
     pub key: String,
 
-    /// Value to set (omit when using --stdin)
+    /// Value to set (omit to enter it hidden at a prompt, or use --stdin)
     pub value: Option<String>,
 }
 
-/// Resolve the value from either the positional argument or stdin.
-fn resolve_value(value: Option<String>, from_stdin: bool) -> Result<SecretString> {
-    if from_stdin {
-        let mut buf = Zeroizing::new(String::new());
-        io::stdin().read_to_string(&mut buf)?;
-        // Trim trailing newline that is typically appended by echo/pipe
-        while matches!(buf.chars().last(), Some('\n' | '\r')) {
-            buf.pop();
+const SET_VALUE_PROMPTS: HiddenPrompts = HiddenPrompts {
+    entry: "Value: ",
+    confirmation: "Confirm value: ",
+};
+
+/// Where the value to set comes from, decided before any secret is read.
+pub(crate) enum SetValueSource {
+    Argument(SecretString),
+    Stdin,
+    Prompt,
+}
+
+impl SetValueSource {
+    /// Pick the value source from the arguments and whether a terminal can answer a prompt.
+    pub(crate) fn select(
+        value: Option<String>,
+        from_stdin: bool,
+        interactive: bool,
+    ) -> Result<Self> {
+        match (value, from_stdin) {
+            (Some(v), _) => Ok(Self::Argument(SecretString::new(v))),
+            (None, true) => Ok(Self::Stdin),
+            (None, false) if interactive => Ok(Self::Prompt),
+            (None, false) => Err(Error::build_invalid_operation_error(
+                "VALUE is required in non-interactive mode.\n\
+                 Reason: stdin is not a terminal.\n\
+                 Action: pass VALUE as an argument or use --stdin.",
+            )),
         }
-        Ok(SecretString::from_zeroizing(buf))
-    } else if let Some(v) = value {
-        Ok(SecretString::new(v))
-    } else {
-        Err(Error::build_invalid_argument_error(
-            "VALUE is required; pass it as an argument or use --stdin",
-        ))
+    }
+
+    /// Obtain the value from its source.
+    fn load_value(self) -> Result<SecretString> {
+        match self {
+            Self::Argument(value) => Ok(value),
+            Self::Stdin => load_value_from_stdin(),
+            Self::Prompt => prompt_hidden_value(&SET_VALUE_PROMPTS),
+        }
     }
 }
 
+fn load_value_from_stdin() -> Result<SecretString> {
+    let mut buf = Zeroizing::new(String::new());
+    io::stdin().read_to_string(&mut buf)?;
+    // Trim trailing newline that is typically appended by echo/pipe
+    while matches!(buf.chars().last(), Some('\n' | '\r')) {
+        buf.pop();
+    }
+    Ok(SecretString::from_zeroizing(buf))
+}
+
 pub(crate) fn run(args: SetArgs) -> Result<()> {
-    let value = resolve_value(args.value, args.stdin)?;
+    let source = SetValueSource::select(args.value, args.stdin, tty::is_interactive())?;
     let context = CliContext::resolve(&args.common)?;
     let allow_expired_key = context.allow_expired_key(args.allow_expired_key.allow_expired_key)?;
     let session = open_cli_write_session(
@@ -76,6 +110,7 @@ pub(crate) fn run(args: SetArgs) -> Result<()> {
         args.member.member_handle.clone(),
         allow_expired_key,
     )?;
+    let value = source.load_value()?;
     let store_name = args.store.name.as_deref();
     set_entry(&session, store_name, &args.key, value)?;
     print_status(

@@ -6,9 +6,11 @@
 
 use crate::service::workspace::{WorkspaceAccess, WorkspaceCreationTarget, WorkspaceKind};
 use crate::support::fs::relative::{
-    directory_is_within, open_dir_nofollow, optional_child_type_at, save_bytes_at,
-    save_bytes_restricted_at, ChildType, DirectoryFd, DirectoryScope, OpenDir,
+    directory_is_within, open_dir_nofollow, optional_child_type_at, save_bytes_restricted_at,
+    save_text_at_with_precondition, save_text_noreplace_at, ChildType, DirectoryFd, DirectoryScope,
+    OpenDir,
 };
+use crate::support::fs::snapshot::{load_optional_regular_file_snapshot_at, RegularFileSnapshot};
 use crate::support::path::format_finding_path;
 use crate::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
@@ -18,6 +20,7 @@ pub struct FileOutputTarget {
     parent: OutputParent,
     path: PathBuf,
     name: String,
+    encrypted_overwrite: Option<RegularFileSnapshot>,
 }
 
 enum OutputParent {
@@ -26,7 +29,7 @@ enum OutputParent {
 }
 
 impl FileOutputTarget {
-    /// Select output storage without creating files or missing directories.
+    /// Select output storage without authorizing replacement by encrypted text.
     pub fn open(path: impl AsRef<Path>, global: Option<&WorkspaceCreationTarget>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let name = path
@@ -70,7 +73,29 @@ impl FileOutputTarget {
             }
             Err(error) => return Err(error),
         };
-        Ok(Self { parent, path, name })
+        Ok(Self {
+            parent,
+            path,
+            name,
+            encrypted_overwrite: None,
+        })
+    }
+
+    /// Ask the caller to approve replacement only when a regular file exists.
+    /// An approval applies to the file captured before the callback runs.
+    pub fn open_for_encryption(
+        path: impl AsRef<Path>,
+        global: Option<&WorkspaceCreationTarget>,
+        approve_overwrite: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Self> {
+        let mut target = Self::open(path, global)?;
+        if let OutputParent::Existing(parent) = &target.parent {
+            if let Some(snapshot) = load_optional_regular_file_snapshot_at(parent, &target.name)? {
+                approve_overwrite(target.path())?;
+                target.encrypted_overwrite = Some(snapshot);
+            }
+        }
+        Ok(target)
     }
 
     /// Display path originally selected by the caller.
@@ -78,11 +103,32 @@ impl FileOutputTarget {
         &self.path
     }
 
-    pub(crate) fn save(&self, bytes: &[u8], secret: bool) -> Result<()> {
-        match &self.parent {
-            OutputParent::Existing(parent) => save_output(parent, &self.name, bytes, secret),
+    pub(crate) fn save_encrypted(&self, content: &str) -> Result<()> {
+        let parent = match &self.parent {
+            OutputParent::Existing(parent) => parent,
             OutputParent::Missing(target) => {
-                save_output(target.ensure()?.directory(), &self.name, bytes, secret)
+                return save_text_noreplace_at(target.ensure()?.directory(), &self.name, content);
+            }
+        };
+        let Some(reviewed) = &self.encrypted_overwrite else {
+            return save_text_noreplace_at(parent, &self.name, content);
+        };
+        save_text_at_with_precondition(parent, &self.name, content, || {
+            if reviewed.still_holds(parent, &self.name)? {
+                return Ok(());
+            }
+            Err(Error::build_invalid_operation_error(format!(
+                "Output {} changed since overwrite confirmation. Review it and try again.",
+                format_finding_path(&self.path)
+            )))
+        })
+    }
+
+    pub(crate) fn save_decrypted(&self, bytes: &[u8]) -> Result<()> {
+        match &self.parent {
+            OutputParent::Existing(parent) => save_plaintext(parent, &self.name, bytes),
+            OutputParent::Missing(target) => {
+                save_plaintext(target.ensure()?.directory(), &self.name, bytes)
             }
         }
     }
@@ -119,13 +165,9 @@ fn enforce_output_entry<D: DirectoryFd>(parent: &D, name: &str) -> Result<()> {
     }
 }
 
-fn save_output<D: DirectoryFd>(parent: &D, name: &str, bytes: &[u8], secret: bool) -> Result<()> {
+fn save_plaintext<D: DirectoryFd>(parent: &D, name: &str, bytes: &[u8]) -> Result<()> {
     enforce_output_entry(parent, name)?;
-    if secret {
-        save_bytes_restricted_at(parent, name, bytes)
-    } else {
-        save_bytes_at(parent, name, bytes)
-    }
+    save_bytes_restricted_at(parent, name, bytes)
 }
 
 #[cfg(test)]

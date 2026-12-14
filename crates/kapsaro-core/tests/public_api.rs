@@ -49,7 +49,9 @@ use kapsaro_core::api::key::{
     validate_github_login, KeyContext, KeyContextOptions, Kid, LocalKeyContextRequest,
     LocalKeyStore, MemberHandle, RecipientKeys,
 };
-use kapsaro_core::api::kv::mutation::{resolve_mutation_write_plan, MutationWriteTrustPlan};
+use kapsaro_core::api::kv::mutation::{
+    resolve_mutation_write_plan, KvImport, MutationWriteTrustPlan,
+};
 use kapsaro_core::api::kv::{
     load_import_text, AuthorizedKvMutation, KvDisclosedEntry, KvEncArtifact, KvGetResult,
     KvInputEntry, KvMutationOperation, KvReadOperation, TrustedKvEncArtifact,
@@ -342,11 +344,10 @@ fn artifact_io_helpers_are_available_through_purpose_specific_modules() {
 
     let import_path = temp.path().join("import.env");
     std::fs::write(&import_path, "KEY=value\n").expect("write import fixture");
-    assert_eq!(
-        load_import_text(&FileInputTarget::open(&import_path, None).unwrap())
-            .expect("load import text"),
-        "KEY=value\n"
-    );
+    let text = load_import_text(&FileInputTarget::open(&import_path, None).unwrap())
+        .expect("load import text");
+    assert_eq!(text, "KEY=value\n");
+    KvImport::parse(&text).expect("parse import before opening a write session");
 
     let export_path = temp.path().join("private-key.json");
     save_private_export_text(&export_path, "protected").expect("save private export");
@@ -1001,9 +1002,10 @@ mod every_public_name {
         resolve_encrypt_file_command as _, EncryptFileCommand as _,
     };
     use kapsaro_core::api::file::{
-        load_plaintext_bytes as _, save_decrypted_bytes as _, save_encrypted_text as _,
-        FileEncArtifact as _, FileInputTarget as _, FileOutputTarget as _, FileReadOperation as _,
-        TrustedFileEncArtifact as _, VerifiedFileEncArtifact as _,
+        load_plaintext_bytes as _, load_plaintext_stream as _, save_decrypted_bytes as _,
+        save_encrypted_text as _, FileEncArtifact as _, FileInputTarget as _,
+        FileOutputTarget as _, FileReadOperation as _, TrustedFileEncArtifact as _,
+        VerifiedFileEncArtifact as _,
     };
     use kapsaro_core::api::inspect::{
         inspect_file as _, AeadAlgorithmMetadata as _, AkpPublicKeyMetadata as _,
@@ -1041,7 +1043,8 @@ mod every_public_name {
         import_kv_command_with_recipient_set_confirmation as _,
         reevaluate_mutation_write_plan_after_review as _, resolve_mutation_write_plan as _,
         set_kv_command_with_recipient_set_confirmation as _,
-        unset_kv_command_with_recipient_set_confirmation as _, MutationWriteTrustPlan as _,
+        unset_kv_command_with_recipient_set_confirmation as _, KvImport as _,
+        MutationWriteTrustPlan as _,
     };
     use kapsaro_core::api::kv::{
         is_missing_key_error as _, load_import_text as _, resolve_kv_store_file_name as _,

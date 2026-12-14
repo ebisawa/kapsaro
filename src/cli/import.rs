@@ -4,6 +4,7 @@
 //! import command - import .env file into kv-enc secrets
 
 use clap::Args;
+use zeroize::Zeroizing;
 
 use crate::cli::common::command::{
     open_cli_write_session, run_kv_write_command_with_recovery, CliWriteSession, WriteCommandLabels,
@@ -16,7 +17,9 @@ use crate::cli::options::{
 };
 use kapsaro_core::api::file::FileInputTarget;
 use kapsaro_core::api::kv::load_import_text;
-use kapsaro_core::api::kv::mutation::import_kv_command_with_recipient_set_confirmation;
+use kapsaro_core::api::kv::mutation::{
+    import_kv_command_with_recipient_set_confirmation, KvImport,
+};
 use kapsaro_core::Result;
 
 #[derive(Args)]
@@ -41,14 +44,14 @@ pub(crate) struct ImportArgs {
 pub(crate) fn run(args: ImportArgs) -> Result<()> {
     let context = CliContext::resolve(&args.common)?;
     let input = FileInputTarget::open(&args.filename, context.optional_global_target()?)?;
-    let content = load_import_text(&input)?;
+    let entries = KvImport::parse(&Zeroizing::new(load_import_text(&input)?))?;
     let allow_expired_key = context.allow_expired_key(args.allow_expired_key.allow_expired_key)?;
     let session = open_cli_write_session(
         &context,
         args.member.member_handle.clone(),
         allow_expired_key,
     )?;
-    let entry_count = import_entries(&session, args.store.name.as_deref(), &content)?;
+    let entry_count = import_entries(&session, args.store.name.as_deref(), &entries)?;
 
     print_kv_import_result(
         entry_count,
@@ -61,7 +64,7 @@ pub(crate) fn run(args: ImportArgs) -> Result<()> {
 fn import_entries(
     session: &CliWriteSession,
     store_name: Option<&str>,
-    content: &str,
+    entries: &KvImport,
 ) -> Result<usize> {
     run_kv_write_command_with_recovery(
         session,
@@ -72,7 +75,7 @@ fn import_entries(
             recipient_context: "import recipients",
         },
         |trust_plan| {
-            import_kv_command_with_recipient_set_confirmation(trust_plan, content, |outcome, _| {
+            import_kv_command_with_recipient_set_confirmation(trust_plan, entries, |outcome, _| {
                 confirm_recipient_set_approval(outcome)
             })
         },

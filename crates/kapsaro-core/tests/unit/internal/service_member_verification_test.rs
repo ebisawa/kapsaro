@@ -68,6 +68,16 @@ fn test_select_verification_member_names_returns_requested_active_member() {
 }
 
 #[test]
+fn test_select_verification_member_names_preserves_first_occurrence_order() {
+    let names = [ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE].map(|handle| format!("{handle}.json"));
+    let handles = [BOB_MEMBER_HANDLE, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE].map(str::to_owned);
+
+    let files = select_verification_member_names(&names, &handles).unwrap();
+
+    assert_eq!(files, [names[1].clone(), names[0].clone()]);
+}
+
+#[test]
 fn test_select_verification_member_names_rejects_missing_active_member() {
     let (_temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
 

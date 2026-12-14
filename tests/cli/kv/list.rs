@@ -164,10 +164,13 @@ fn test_list_debug_verifies_key_possession_without_printing_values() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] key possession: verify success",
         ))
         .stdout(predicate::str::contains("postgres://localhost/db").not())
         .stdout(predicate::str::contains("secret123").not())
-        .stdout(predicate::str::contains("token456").not());
+        .stdout(predicate::str::contains("token456").not())
+        .stderr(predicate::str::contains("postgres://localhost/db").not())
+        .stderr(predicate::str::contains("secret123").not())
+        .stderr(predicate::str::contains("token456").not());
 }

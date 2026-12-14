@@ -16,6 +16,16 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Read plaintext from a stream under the same size limit as a file.
+pub fn load_plaintext_stream(mut reader: impl std::io::Read) -> Result<Vec<u8>> {
+    load_capped_bytes(
+        &mut reader,
+        MAX_PLAINTEXT_INPUT_SIZE,
+        "Input stream",
+        "plaintext",
+    )
+}
+
 /// A regular file opened once and retained across all read reviews.
 pub struct FileInputTarget {
     file: Arc<File>,

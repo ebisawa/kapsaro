@@ -297,9 +297,10 @@ fn test_doctor_missing_trust_store_warns_but_exits_zero() {
 fn test_doctor_debug_logs_local_state_without_password_env_name() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
-    cmd()
+    let result = cmd()
         .arg("doctor")
         .arg("--debug")
+        .arg("--json")
         .arg("--workspace")
         .arg(workspace_dir.path())
         .arg("--home")
@@ -309,11 +310,13 @@ fn test_doctor_debug_logs_local_state_without_password_env_name() {
         .env("RUST_LOG", "warn")
         .assert()
         .success()
-        .stdout(predicate::str::contains("[DOCTOR] local state: start"))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains("[DOCTOR] local state: start"))
+        .stderr(predicate::str::contains(
             "[DOCTOR] local state: inspect active key",
         ))
-        .stdout(predicate::str::contains("KAPSARO_KEY_PASSWORD").not());
+        .stderr(predicate::str::contains("KAPSARO_KEY_PASSWORD").not());
+    let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(report["exit_code"], 0);
 }
 
 #[test]

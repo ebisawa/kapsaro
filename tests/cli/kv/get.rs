@@ -210,13 +210,13 @@ fn test_get_all_debug_logs_public_key_verification_contexts() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CLI] command=get"))
-        .stdout(predicate::str::contains("[CTX] paths:"))
-        .stdout(predicate::str::contains("[TRUST] read gate:"))
-        .stdout(predicate::str::contains("(keystore sibling public.json, "))
-        .stdout(predicate::str::contains("(embedded signer_pub, "))
-        .stdout(predicate::str::contains("(active member/read trust, "))
-        .stdout(predicate::str::contains("(workspace active member recipient validation, ").not());
+        .stderr(predicate::str::contains("[CLI] command=get"))
+        .stderr(predicate::str::contains("[CTX] paths:"))
+        .stderr(predicate::str::contains("[TRUST] read gate:"))
+        .stderr(predicate::str::contains("(keystore sibling public.json, "))
+        .stderr(predicate::str::contains("(embedded signer_pub, "))
+        .stderr(predicate::str::contains("(active member/read trust, "))
+        .stderr(predicate::str::contains("(workspace active member recipient validation, ").not());
 }
 
 #[test]
@@ -237,37 +237,37 @@ fn test_get_all_debug_uses_half_kid_for_high_frequency_traces() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains(format!(
+        .stderr(predicate::str::contains(format!(
             "[CRYPTO] load_crypto_context: resolved kid={kid_full}"
         )))
-        .stdout(predicate::str::contains(format!(
+        .stderr(predicate::str::contains(format!(
             "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes (kid: {kid_half})"
         )))
-        .stdout(
+        .stderr(
             predicate::str::contains(format!(
                 "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes (kid: {kid_full})"
             ))
             .not(),
         )
-        .stdout(predicate::str::contains(format!(
+        .stderr(predicate::str::contains(format!(
             "[CRYPTO] HPKE: unwrap_master_key_from_item: open_base (kid: {kid_half})"
         )))
-        .stdout(
+        .stderr(
             predicate::str::contains(format!(
                 "[CRYPTO] HPKE: unwrap_master_key_from_item: open_base (kid: {kid_full})"
             ))
             .not(),
         )
-        .stdout(predicate::str::contains(format!(
+        .stderr(predicate::str::contains(format!(
             "[CRYPTO] SSH: sign_sshsig (kid: {kid_half})"
         )))
-        .stdout(
+        .stderr(
             predicate::str::contains(format!("[CRYPTO] SSH: sign_sshsig (kid: {kid_full})")).not(),
         )
-        .stdout(predicate::str::contains(format!(
+        .stderr(predicate::str::contains(format!(
             "[CRYPTO] HKDF-SHA256: private key enc key derivation (kid: {kid_half})"
         )))
-        .stdout(
+        .stderr(
             predicate::str::contains(format!(
                 "[CRYPTO] HKDF-SHA256: private key enc key derivation (kid: {kid_full})"
             ))
@@ -290,12 +290,12 @@ fn test_get_all_verbose_does_not_log_public_key_verification_contexts() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CLI] command=get").not())
-        .stdout(predicate::str::contains("[CTX] paths:").not())
-        .stdout(predicate::str::contains("[TRUST] read gate:").not())
-        .stdout(predicate::str::contains("(keystore sibling public.json, ").not())
-        .stdout(predicate::str::contains("(embedded signer_pub, ").not())
-        .stdout(predicate::str::contains("(active member/read trust, ").not());
+        .stderr(predicate::str::contains("[CLI] command=get").not())
+        .stderr(predicate::str::contains("[CTX] paths:").not())
+        .stderr(predicate::str::contains("[TRUST] read gate:").not())
+        .stderr(predicate::str::contains("(keystore sibling public.json, ").not())
+        .stderr(predicate::str::contains("(embedded signer_pub, ").not())
+        .stderr(predicate::str::contains("(active member/read trust, ").not());
 }
 
 #[test]

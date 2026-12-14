@@ -157,12 +157,11 @@ fn select_verification_member_names(
         return Ok(names.to_vec());
     }
 
-    member_handles
-        .iter()
+    super::unique_member_handles(member_handles)
         .map(|member_handle| {
             // The handle names one entry of members/active, so it is validated
             // as a handle before it is joined onto that directory.
-            let member_handle = MemberHandle::try_from(member_handle.as_str())?;
+            let member_handle = MemberHandle::try_from(member_handle)?;
             let name = format!("{member_handle}.json");
             names.contains(&name).then_some(name).ok_or_else(|| {
                 Error::build_not_found_error(format!(

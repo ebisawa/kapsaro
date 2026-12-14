@@ -275,8 +275,7 @@ fn select_approval_targets(
             .collect());
     }
 
-    member_handles
-        .iter()
+    super::unique_member_handles(member_handles)
         .map(|member_handle| {
             if member_handle == self_member_handle {
                 return Err(Error::build_invalid_operation_error(format!(

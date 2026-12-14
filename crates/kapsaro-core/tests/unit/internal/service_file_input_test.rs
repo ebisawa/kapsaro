@@ -47,3 +47,18 @@ fn global_file_input_reports_file_permissions_and_retains_selected_bytes() {
         DiagnosticCode::GlobalWorkspacePermissions
     );
 }
+
+#[test]
+fn plaintext_stream_obeys_the_file_limit_and_stops_after_one_extra_byte() {
+    use std::io::Read;
+    let limit = super::MAX_PLAINTEXT_INPUT_SIZE as u64;
+    let exact = std::io::repeat(1).take(limit);
+    assert_eq!(
+        super::load_plaintext_stream(exact).unwrap().len() as u64,
+        limit
+    );
+    let mut oversized = std::io::repeat(1).take(limit + 2);
+    let error = super::load_plaintext_stream(&mut oversized).unwrap_err();
+    assert_eq!(error.kind(), crate::ErrorKind::Parse);
+    assert_eq!(oversized.limit(), 1);
+}

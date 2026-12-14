@@ -39,6 +39,9 @@ fn print_value(key: &str, value: &str, with_key: bool) {
 fn print_escaped_value(value: &str) {
     for ch in value.chars() {
         match ch {
+            '\n' => print!("\\n"),
+            '\r' => print!("\\r"),
+            '\t' => print!("\\t"),
             '\\' => print!("\\\\"),
             '"' => print!("\\\""),
             _ => print!("{ch}"),

@@ -103,6 +103,12 @@ impl PartialEq<String> for MemberHandle {
 pub struct Kid(String);
 
 impl Kid {
+    /// Parse a complete user-supplied key ID, ignoring case and hyphens.
+    /// Use [`Self::new`] for stored values that must already be canonical.
+    pub fn from_user_input(input: &str) -> Result<Self> {
+        normalize_kid(input).map(Self)
+    }
+
     /// Build a `kid` that is already in canonical serialized form.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         Self::from_canonical(value)

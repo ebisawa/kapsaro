@@ -7,7 +7,7 @@
 //! Recipients are always all active workspace members.
 
 use clap::Args;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::cli::common::command::{
@@ -15,7 +15,9 @@ use crate::cli::common::command::{
     WriteCommandLabels,
 };
 use crate::cli::common::context::CliContext;
-use crate::cli::common::output::file::{resolve_encrypted_output_path, save_encrypted_output};
+use crate::cli::common::output::file::{
+    confirm_encrypted_overwrite, resolve_encrypted_output_path, save_encrypted_output,
+};
 use crate::cli::common::trust::{
     confirm_recipient_set_approval, run_with_trust_command_session_reset_recovery,
 };
@@ -23,7 +25,9 @@ use crate::cli::options::{MemberHandleOption, SigningQuietOptions};
 use kapsaro_core::api::file::encrypt::{
     execute_encrypt_file_command_with_recipient_set_confirmation, resolve_encrypt_file_command,
 };
-use kapsaro_core::api::file::{load_plaintext_bytes, FileInputTarget, FileOutputTarget};
+use kapsaro_core::api::file::{
+    load_plaintext_bytes, load_plaintext_stream, FileInputTarget, FileOutputTarget,
+};
 use kapsaro_core::api::workspace::WorkspaceCreationTarget;
 use kapsaro_core::{Error, Result};
 
@@ -58,11 +62,6 @@ pub(crate) struct EncryptArgs {
 
 pub(crate) fn run(args: EncryptArgs) -> Result<()> {
     let context = CliContext::resolve(&args.common)?;
-    let input_bytes = resolve_encrypt_input_bytes(
-        args.input.as_ref(),
-        args.stdin,
-        context.optional_global_target()?,
-    )?;
     let output_path = resolve_encrypted_output_path(
         args.out.as_ref(),
         args.stdout,
@@ -71,8 +70,19 @@ pub(crate) fn run(args: EncryptArgs) -> Result<()> {
     )?;
     let output = output_path
         .as_ref()
-        .map(|path| FileOutputTarget::open(path, context.optional_global_target()?))
+        .map(|path| {
+            FileOutputTarget::open_for_encryption(
+                path,
+                context.optional_global_target()?,
+                confirm_encrypted_overwrite,
+            )
+        })
         .transpose()?;
+    let input_bytes = resolve_encrypt_input_bytes(
+        args.input.as_ref(),
+        args.stdin,
+        context.optional_global_target()?,
+    )?;
     let session = open_cli_write_session(&context, args.member.member_handle.clone(), false)?;
     let encrypted =
         encrypt_under_trust_review(&session, &input_bytes, output.as_ref().map(|o| o.path()))?;
@@ -115,9 +125,7 @@ fn resolve_encrypt_input_bytes(
     global: Option<&WorkspaceCreationTarget>,
 ) -> Result<Vec<u8>> {
     if from_stdin {
-        let mut bytes = Vec::new();
-        io::stdin().read_to_end(&mut bytes)?;
-        return Ok(bytes);
+        return load_plaintext_stream(io::stdin().lock());
     }
 
     input_path

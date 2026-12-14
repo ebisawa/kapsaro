@@ -98,7 +98,7 @@ where
             KvInputEntry::new_secret(key, value.into_inner())
         })
         .collect::<Vec<_>>();
-    set_kv_internal_entries_with_recipient_set_confirmation(plan, entries, confirm_recipient_set)
+    set_kv_internal_entries_with_recipient_set_confirmation(plan, &entries, confirm_recipient_set)
 }
 
 /// Write the entries a caller already holds in the feature's own input form.
@@ -108,7 +108,7 @@ where
 /// stated once for both.
 fn set_kv_internal_entries_with_recipient_set_confirmation<ConfirmRecipientSet>(
     plan: &MutationWriteTrustPlan<'_>,
-    entries: Vec<KvInputEntry>,
+    entries: &[KvInputEntry],
     confirm_recipient_set: ConfirmRecipientSet,
 ) -> Result<()>
 where
@@ -117,13 +117,13 @@ where
     execute_kv_mutation(
         plan,
         |recipients, ctx| {
-            let encrypted = set_new_kv_entries(&entries, recipients, ctx)?;
+            let encrypted = set_new_kv_entries(entries, recipients, ctx)?;
             Ok(encrypted.as_str().to_owned())
         },
         KvMutationOperation::Set,
         |authorized| {
             authorized
-                .set_internal_entries(&entries)
+                .set_internal_entries(entries)
                 .map(|(artifact, _)| artifact.as_str().to_owned())
         },
         confirm_recipient_set,
@@ -155,19 +155,35 @@ where
     )
 }
 
-/// Import a dotenv document and report how many entries it wrote.
+/// Validated dotenv entries shared across attempts to write the same import.
+pub struct KvImport {
+    entries: Vec<KvInputEntry>,
+}
+
+impl KvImport {
+    /// Parse the entire document before opening a write session or reviewing keys.
+    pub fn parse(content: &str) -> Result<Self> {
+        Ok(Self {
+            entries: parse_dotenv_entries(content)?,
+        })
+    }
+}
+
+/// Import a validated dotenv document and report how many entries it wrote.
 pub fn import_kv_command_with_recipient_set_confirmation<ConfirmRecipientSet>(
     plan: &MutationWriteTrustPlan<'_>,
-    dotenv_content: &str,
+    input: &KvImport,
     confirm_recipient_set: ConfirmRecipientSet,
 ) -> Result<usize>
 where
     ConfirmRecipientSet: FnMut(&ArtifactRecipientTrustOutcome, &str) -> Result<bool>,
 {
-    let entries = parse_dotenv_entries(dotenv_content)?;
-    let entry_count = entries.len();
-    set_kv_internal_entries_with_recipient_set_confirmation(plan, entries, confirm_recipient_set)?;
-    Ok(entry_count)
+    set_kv_internal_entries_with_recipient_set_confirmation(
+        plan,
+        &input.entries,
+        confirm_recipient_set,
+    )?;
+    Ok(input.entries.len())
 }
 
 fn execute_kv_mutation<F, AuthorizedOperation>(

@@ -71,14 +71,14 @@ pub fn load_plaintext_bytes(target: &FileInputTarget) -> Result<Vec<u8>> {
     target.load_plaintext()
 }
 
-/// Save serialized encrypted output with ordinary artifact permissions.
+/// Save serialized encrypted output, replacing only an approved, unchanged file.
 pub fn save_encrypted_text(target: &FileOutputTarget, content: &str) -> Result<()> {
-    target.save(content.as_bytes(), false)
+    target.save_encrypted(content)
 }
 
 /// Save decrypted output with owner-only permissions.
 pub fn save_decrypted_bytes(target: &FileOutputTarget, content: &[u8]) -> Result<()> {
-    target.save(content, true)
+    target.save_decrypted(content)
 }
 
 impl FileEncArtifact {

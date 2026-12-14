@@ -5,7 +5,8 @@
 
 use crate::cli::common::{
     cmd, encrypt_file_with_member_set_review, encrypt_stdin_with_member_set_review,
-    setup_workspace, ALICE_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    kapsaro_std_cmd, run_command_with_pty, setup_workspace, ALICE_MEMBER_HANDLE,
+    TEST_MEMBER_HANDLE,
 };
 use kapsaro_core::test_support::domain::wire::format;
 use kapsaro_test_support::fixture::setup_test_workspace;
@@ -50,6 +51,76 @@ fn test_encrypt_default_output_is_encrypted_in_cwd() {
     let content = fs::read_to_string(expected).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
     assert_eq!(parsed["protected"]["format"], format::FILE_ENC_V1);
+}
+
+#[test]
+fn test_encrypt_existing_output_without_terminal_error() {
+    let (workspace, home, _ssh_temp, identity) = setup_workspace();
+    let input = workspace.path().join("data.bin");
+    fs::write(&input, b"data").unwrap();
+    for explicit in [false, true] {
+        let name = if explicit {
+            "custom"
+        } else {
+            "data.bin.encrypted"
+        };
+        let output = home.path().join(name);
+        fs::write(&output, b"original").unwrap();
+        let mut command = cmd();
+        command
+            .arg("encrypt")
+            .arg(&input)
+            .arg("--workspace")
+            .arg(workspace.path())
+            .arg("--member-handle")
+            .arg(TEST_MEMBER_HANDLE)
+            .current_dir(home.path())
+            .env("KAPSARO_HOME", home.path())
+            .env("KAPSARO_SSH_IDENTITY", &identity);
+        if explicit {
+            command.arg("--out").arg(&output);
+        }
+        command
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("already exists").and(predicate::str::contains(name)));
+        assert_eq!(fs::read(&output).unwrap(), b"original");
+    }
+}
+
+#[test]
+fn test_encrypt_existing_output_requires_interactive_approval() {
+    let (workspace, home, _ssh_temp, identity) = setup_workspace();
+    let input = home.path().join("data.bin");
+    let output = home.path().join("custom");
+    fs::write(&input, b"data").unwrap();
+    fs::write(&output, b"original").unwrap();
+    let mut command = kapsaro_std_cmd();
+    command
+        .arg("encrypt")
+        .arg(&input)
+        .arg("--out")
+        .arg(&output)
+        .arg("--workspace")
+        .arg(workspace.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home.path())
+        .env("KAPSARO_SSH_IDENTITY", &identity);
+
+    let declined = run_command_with_pty(&mut command, "Overwrite?", b"n\r");
+    assert!(!declined.status.success(), "{}", declined.output);
+    assert!(declined.output.contains("custom"), "{}", declined.output);
+    assert_eq!(fs::read(&output).unwrap(), b"original");
+
+    let accepted = run_command_with_pty(&mut command, "Overwrite?", b"y\r");
+    assert!(accepted.status.success(), "{}", accepted.output);
+    assert!(
+        accepted.output.contains("Encrypted to:"),
+        "{}",
+        accepted.output
+    );
+    assert_ne!(fs::read(&output).unwrap(), b"original");
 }
 
 #[test]

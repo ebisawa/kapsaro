@@ -8,7 +8,7 @@ use crate::feature::kv::import::parse_dotenv_entries;
 use crate::feature::kv::types::KvInputEntry;
 use crate::ErrorKind;
 
-/// The lenient parser hands back an unordered map, so the entries are sorted by
+/// The parser hands back an unordered map, so the entries are sorted by
 /// key before they are written. Two keys typed in the opposite order state that.
 #[test]
 fn test_parse_dotenv_entries_orders_entries_by_key() {
@@ -32,9 +32,7 @@ fn test_parse_dotenv_entries_accepts_an_export_prefix() {
     assert_eq!(entries, vec![KvInputEntry::new("TOKEN", "secret value")]);
 }
 
-/// The lenient parser drops a line without a separator, which would import
-/// fewer entries than the document names. The import refuses the document
-/// instead, and the message points at the line rather than repeating its body.
+/// The import refuses the entire document and reports the malformed line number.
 #[test]
 fn test_parse_dotenv_entries_rejects_a_line_without_a_separator_error() {
     let error = parse_dotenv_entries("KEY=value\nNOT_AN_ENTRY\n").unwrap_err();

@@ -5,8 +5,8 @@
 //! Re-exports the stable service contract without implementation logic.
 
 pub use crate::service::file::{
-    load_plaintext_bytes, save_decrypted_bytes, save_encrypted_text, FileEncArtifact,
-    FileInputTarget, FileOutputTarget, FileReadOperation, TrustedFileEncArtifact,
+    load_plaintext_bytes, load_plaintext_stream, save_decrypted_bytes, save_encrypted_text,
+    FileEncArtifact, FileInputTarget, FileOutputTarget, FileReadOperation, TrustedFileEncArtifact,
     VerifiedFileEncArtifact,
 };
 

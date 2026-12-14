@@ -112,15 +112,17 @@ fn test_approval_online_verifier_runs_once_per_bound_candidate_only() {
     let (_temp_dir, workspace_dir) =
         setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
     let active_members = load_active_member_files(&workspace_dir).unwrap();
-    let targets = vec![BOB_MEMBER_HANDLE.to_string()];
+    let targets = vec![BOB_MEMBER_HANDLE.to_string(); 2];
     let owner = member_handle(ALICE_MEMBER_HANDLE);
     let call_count = std::cell::Cell::new(0);
 
-    super::verify_approval_targets_with_verifier(&active_members, &targets, &owner, |_| {
-        call_count.set(call_count.get() + 1);
-        unreachable!("an unbound candidate must not invoke online verification")
-    })
-    .unwrap();
+    let results =
+        super::verify_approval_targets_with_verifier(&active_members, &targets, &owner, |_| {
+            call_count.set(call_count.get() + 1);
+            unreachable!("an unbound candidate must not invoke online verification")
+        })
+        .unwrap();
+    assert_eq!(results.len(), 1);
     assert_eq!(call_count.get(), 0);
 
     let mut bound_members = active_members;

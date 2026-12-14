@@ -373,10 +373,10 @@ fn test_member_verify_approve_debug_logs_candidate_verification() {
         .env("KAPSARO_SSH_IDENTITY", fixture_ssh_key_path(&temp_dir))
         .assert()
         .failure()
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[MEMBER] approve: verify candidate public keys",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[VERIFY] PublicKey: verify self-signature",
         ))
         .stderr(predicate::str::contains("interactive confirmation"));
@@ -660,13 +660,13 @@ fn test_member_remove_debug_logs_artifact_scan() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[MEMBER] remove scan: verify artifact",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[VERIFY] MLDSA65-Ed25519-SHA512: verify_artifact_bytes",
         ))
-        .stdout(predicate::str::contains("member remove debug preview").not());
+        .stderr(predicate::str::contains("member remove debug preview").not());
 }
 
 // ============================================================================
@@ -806,4 +806,30 @@ fn test_member_verify_ignores_invalid_incoming_member_when_verifying_all() {
     let stdout = String::from_utf8_lossy(&assert.get_output().stdout);
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert!(parsed["results"].as_array().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_member_verify_approve_reviews_a_repeated_handle_once() {
+    use crate::cli::common::{kapsaro_std_cmd, run_command_with_pty};
+
+    let (home, workspace) = setup_test_workspace(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let mut command = kapsaro_std_cmd();
+    command
+        .args(["member", "verify", "--approve", "--member-handle"])
+        .arg(ALICE_MEMBER_HANDLE)
+        .args([BOB_MEMBER_HANDLE, BOB_MEMBER_HANDLE])
+        .arg("--workspace")
+        .arg(&workspace)
+        .env("KAPSARO_HOME", home.path())
+        .env("KAPSARO_SSH_IDENTITY", fixture_ssh_key_path(&home));
+
+    let result = run_command_with_pty(&mut command, "Approve this key?", b"y\r");
+
+    assert!(result.status.success(), "{}", result.output);
+    assert!(
+        result.output.contains("Approved 1/1 members"),
+        "{}",
+        result.output
+    );
 }

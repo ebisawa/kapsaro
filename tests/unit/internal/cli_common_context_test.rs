@@ -506,3 +506,19 @@ fn test_ssh_keygen_public_identity_invalid_identity_agent_error() {
         "{error}"
     );
 }
+
+#[test]
+#[serial]
+fn test_cli_ssh_identity_expands_tilde_from_initial_home() {
+    let _guard = EnvGuard::new(&["HOME"]);
+    let home = local_state_temp_dir();
+    env::set_var("HOME", home.path());
+    let context = build_ssh_keygen_context(home.path(), "~/identity".into());
+    env::remove_var("HOME");
+    assert_eq!(
+        context
+            .ssh_identity(kapsaro_core::api::ssh::SshSigningMethod::SshKeygen)
+            .unwrap(),
+        Some(home.path().join("identity"))
+    );
+}

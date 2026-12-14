@@ -4,25 +4,25 @@
 //! Turns dotenv text into the KV entries a write takes.
 //! Rejects the whole document when any line is malformed, rather than skipping it.
 
-use std::collections::BTreeMap;
-
 use crate::feature::kv::types::KvInputEntry;
-use crate::format::kv::dotenv::{parse_dotenv, validate_dotenv_strict};
-use crate::Result;
+use crate::format::kv::dotenv::parse_dotenv;
+use crate::{Error, Result};
 
 /// Parse a dotenv document into the entries a KV write takes.
 ///
-/// Strict validation runs first, so a line the lenient parser would drop is
-/// reported instead of leaving the caller with fewer entries than it wrote. The
-/// entries are collected through an ordered map, so the same document always
-/// produces the same sequence of writes.
+/// Imports require at least one entry and apply entries in key order.
 pub fn parse_dotenv_entries(content: &str) -> Result<Vec<KvInputEntry>> {
-    validate_dotenv_strict(content)?;
-    let ordered: BTreeMap<_, _> = parse_dotenv(content)?.into_iter().collect();
-    Ok(ordered
+    let mut entries: Vec<_> = parse_dotenv(content)?
         .into_iter()
         .map(|(key, value)| KvInputEntry::new_secret(key, value))
-        .collect())
+        .collect();
+    if entries.is_empty() {
+        return Err(Error::build_parse_error(
+            "No valid entries found in dotenv file".to_string(),
+        ));
+    }
+    entries.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    Ok(entries)
 }
 
 #[cfg(test)]

@@ -15,6 +15,6 @@ pub mod mutation {
         import_kv_command_with_recipient_set_confirmation,
         reevaluate_mutation_write_plan_after_review, resolve_mutation_write_plan,
         set_kv_command_with_recipient_set_confirmation,
-        unset_kv_command_with_recipient_set_confirmation, MutationWriteTrustPlan,
+        unset_kv_command_with_recipient_set_confirmation, KvImport, MutationWriteTrustPlan,
     };
 }

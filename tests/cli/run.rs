@@ -319,29 +319,29 @@ fn test_run_debug_logs_decryption_without_secret_values() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[KV] env command: decrypt values"))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains("[KV] env command: decrypt values"))
+        .stderr(predicate::str::contains(
             "[CRYPTO] local decryption key: selected active key",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] key possession: verify success",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HKDF-SHA256: key possession: extract artifact key schedule format=kv",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HKDF-SHA256: key possession: expand mac key format=kv",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HMAC-SHA256: key possession: build verification message format=kv",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HMAC-SHA256: key possession: verify tag format=kv",
         ))
-        .stdout(predicate::str::contains("domain=kapsaro:context").not())
-        .stdout(predicate::str::contains("body_bytes_len=").not())
-        .stdout(predicate::str::contains("expected_tag_len=").not())
-        .stdout(predicate::str::contains("run-debug-secret-value").not());
+        .stderr(predicate::str::contains("domain=kapsaro:context").not())
+        .stderr(predicate::str::contains("body_bytes_len=").not())
+        .stderr(predicate::str::contains("expected_tag_len=").not())
+        .stderr(predicate::str::contains("run-debug-secret-value").not());
 }
 
 #[cfg(unix)]

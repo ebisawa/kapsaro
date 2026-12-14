@@ -23,103 +23,67 @@ pub fn is_valid_key_name(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Unquote a value from dotenv format
-pub fn parse_dotenv_value(value: &str) -> SecretString {
-    if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
-        // Double-quoted: unescape \n \r \t \\ \"
-        // Note: Must handle \\ first, before other escape sequences
-        SecretString::new(
-            value[1..value.len() - 1]
-                .replace("\\\\", "\x00") // Temporary placeholder for \\
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t")
-                .replace("\\\"", "\"")
-                .replace("\x00", "\\"),
-        ) // Restore \\ as single \
-    } else if value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2 {
-        // Single-quoted: no escaping
-        SecretString::new(value[1..value.len() - 1].to_string())
+/// Whitespace outside quotes is padding. An unquoted value owns the entire right side.
+fn parse_dotenv_value(value: &str) -> SecretString {
+    let trimmed = value.trim();
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        decode_double_quoted_value(inner)
+    } else if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        SecretString::new(inner.to_owned())
     } else {
-        // Unquoted: use as-is
-        SecretString::new(value.to_string())
+        SecretString::new(value.to_owned())
     }
 }
 
-/// Parse dotenv format and extract KEY=VALUE pairs
+/// Decode each escape once, preserving unknown escapes and literal backslashes.
+fn decode_double_quoted_value(value: &str) -> SecretString {
+    let mut decoded = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            decoded.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => decoded.push('\n'),
+            Some('r') => decoded.push('\r'),
+            Some('t') => decoded.push('\t'),
+            Some(c @ ('\\' | '"')) => decoded.push(c),
+            Some(other) => {
+                decoded.push('\\');
+                decoded.push(other);
+            }
+            None => decoded.push('\\'),
+        }
+    }
+    SecretString::new(decoded)
+}
+
+/// Validate each assignment as it is parsed. The last value for a key wins.
 pub fn parse_dotenv(content: &str) -> Result<HashMap<String, SecretString>> {
     let mut map = HashMap::new();
-
-    for line in content.lines() {
-        let line = line.trim();
-
-        // Skip empty lines and comments
+    for (index, line) in content.lines().enumerate() {
+        let line = line.trim_start();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-
-        // Remove optional "export" prefix
-        let line = line.strip_prefix("export ").unwrap_or(line).trim();
-
-        // Find '=' separator
-        if let Some(eq_pos) = line.find('=') {
-            let key = line[..eq_pos].trim();
-            let value = line[eq_pos + 1..].trim();
-
-            if is_valid_key_name(key) {
-                map.insert(key.to_string(), parse_dotenv_value(value));
-            }
-        }
+        let (key, value) = parse_dotenv_line(line, index + 1)?;
+        map.insert(key.to_owned(), parse_dotenv_value(value));
     }
-
     Ok(map)
 }
 
-// ============================================================================
-// Dotenv Strict Validation
-// ============================================================================
-
-/// Strictly validate dotenv content for import.
-///
-/// Unlike `parse_dotenv` which silently skips invalid lines,
-/// this function returns an error if any non-comment, non-empty line
-/// is malformed (missing `=` separator or invalid key name).
-/// Also returns an error if the content has no valid entries.
-pub fn validate_dotenv_strict(content: &str) -> Result<()> {
-    let mut entry_count = 0;
-
-    for (line_num, line) in content.lines().enumerate() {
-        if validate_dotenv_line(line.trim(), line_num + 1)? {
-            entry_count += 1;
-        }
-    }
-
-    if entry_count == 0 {
-        return Err(Error::build_parse_error(
-            "No valid entries found in dotenv file".to_string(),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Validate one trimmed line, reporting whether it declares an entry.
-fn validate_dotenv_line(line: &str, line_number: usize) -> Result<bool> {
-    // Empty lines and comments carry no entry
-    if line.is_empty() || line.starts_with('#') {
-        return Ok(false);
-    }
-
-    // Remove optional "export" prefix (same as parse_dotenv)
-    let entry = line.strip_prefix("export ").unwrap_or(line).trim();
-
-    // The line body is not included: it may carry a secret value the caller
-    // mistyped without an `=`, and this error text can reach stderr/CI logs.
-    let eq_pos = entry.find('=').ok_or_else(|| {
+fn parse_dotenv_line(line: &str, line_number: usize) -> Result<(&str, &str)> {
+    let entry = line.strip_prefix("export ").unwrap_or(line);
+    // A line missing '=' may contain a secret, so only report its position.
+    let (key, value) = entry.split_once('=').ok_or_else(|| {
         Error::build_parse_error(format!("Line {}: missing '=' separator", line_number))
     })?;
 
-    let key = entry[..eq_pos].trim();
+    let key = key.trim();
     if !is_valid_key_name(key) {
         return Err(Error::build_parse_error(format!(
             "Line {}: invalid key name: '{}'",
@@ -127,7 +91,7 @@ fn validate_dotenv_line(line: &str, line_number: usize) -> Result<bool> {
         )));
     }
 
-    Ok(true)
+    Ok((key, value))
 }
 
 // ============================================================================

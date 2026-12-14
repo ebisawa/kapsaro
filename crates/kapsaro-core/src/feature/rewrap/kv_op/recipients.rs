@@ -5,7 +5,7 @@
 
 use crate::crypto::types::keys::MasterKey;
 use crate::feature::envelope::wrap::build_wrap_item_for_kv;
-use crate::feature::recipient::{build_new_wrap_items, replace_recipient_wrap_items};
+use crate::feature::recipient::build_new_wrap_items;
 use crate::format::kv::enc::canonical::extract_recipients_from_wrap;
 use crate::model::kv_enc::header::KvWrap;
 use crate::model::public_key::VerifiedRecipientKey;
@@ -35,19 +35,4 @@ pub(in crate::feature::rewrap) fn add_kv_recipients(
     wrap_data.wrap.extend(wrap_items);
 
     Ok(())
-}
-
-pub(in crate::feature::rewrap) fn rewrite_kv_recipient_wraps(
-    sid: &Uuid,
-    wrap_data: &mut KvWrap,
-    refreshed_recipients: &[String],
-    master_key: &MasterKey,
-    target_members: &[VerifiedRecipientKey],
-) -> Result<()> {
-    replace_recipient_wrap_items(
-        &mut wrap_data.wrap,
-        refreshed_recipients,
-        target_members,
-        |member| build_wrap_item_for_kv(sid, member, master_key),
-    )
 }

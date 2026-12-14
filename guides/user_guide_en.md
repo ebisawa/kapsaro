@@ -607,7 +607,7 @@ After reviewing a `join` pull request, use this procedure for member additions, 
    ```bash
    kapsaro rewrap --target certs/ca.pem.encrypted
    ```
-   A `rewrap` that adds a recipient to a kv-enc file regenerates the content master key (MK) and re-encrypts every entry. The new member receives only the new MK, so the member cannot decrypt versions from before joining, but can read every entry as of joining. Only `rewrap` adds or removes recipients; `set`, `unset`, and `import` never change them. Running `set`, `unset`, or `import` on a kv-enc file that has not been rewrapped after a member was added fails and points to `rewrap`. A file-enc file keeps its MK when a recipient is added, because the plaintext of a file-enc file cannot change after creation and its past versions hold the same plaintext. For a kv-enc file to which a recipient was added with the MK kept, before kv-enc began regenerating the MK on addition, the earlier MK has already been handed out, so running `--rotate-key` later does not restore the boundary for past versions. If a `rewrap` that only replaces a key under the same handle keeps the MK of a kv-enc file, it prints a note when it finishes (see [Regular Key Rotation Workflow](#regular-key-rotation)).
+   A `rewrap` that changes the set of recipient key IDs (`kid`) of a kv-enc file, whether by adding a recipient or by replacing a key under the same handle, regenerates the content master key (MK) and re-encrypts every entry. The new member receives only the new MK, so the member cannot decrypt versions from before joining, but can read every entry as of joining. Only `rewrap` adds or removes recipients; `set`, `unset`, and `import` never change them. Running `set`, `unset`, or `import` on a kv-enc file that has not been rewrapped after a member was added fails and points to `rewrap`. A file-enc file keeps its MK when a recipient is added, because the plaintext of a file-enc file cannot change after creation and its past versions hold the same plaintext. For a kv-enc file to which a recipient was added with the MK kept, before kv-enc began regenerating the MK on addition, the earlier MK has already been handed out, so running `--rotate-key` later does not restore the boundary for past versions. A file-enc file also keeps its MK when a key is replaced under the same handle. For a kv-enc file, see [Regular Key Rotation Workflow](#regular-key-rotation).
 
 3. Verify signatures and decryption.
    Confirm that all files have the intended recipients, valid signatures, and readable contents:
@@ -750,7 +750,7 @@ Clearing disclosure metadata records your operational decision; it does not revo
 - Protect the Ed25519 SSH key that protects your Kapsaro private key, including with a strong passphrase.
 - Respond to suspected compromise from a trusted workstation. Replace the affected SSH key as well as the Kapsaro key, revoke the old SSH key where registered, and remove compromised key approvals with `kapsaro trust keys remove <kid>` on affected workstations.
 
-The regular workflow below replaces the member key. If that key may have leaked, also ensure the compromised key is absent from both `active` and `incoming`, run `rewrap --rotate-key` on every affected file, and revoke exposed credentials at their issuing services. A `rewrap` that only replaces a key under the same handle keeps the content master key of kv-enc files. Anyone who holds the old private key and the old wraps from Git history can also decrypt entries added after the replacement, so `rewrap` prints a note when it finishes (see [Regular Key Rotation Workflow](#regular-key-rotation)). If the old key may have leaked, run `rewrap --rotate-key` with the command the note shows. Do not retain compromised keys for the routine transition period.
+The regular workflow below replaces the member key. If that key may have leaked, also ensure the compromised key is absent from both `active` and `incoming`, run `rewrap --rotate-key` on every affected file, and revoke exposed credentials at their issuing services. A `rewrap` that replaces a key under the same handle regenerates the content master key of kv-enc files, so the old private key and the old MK in Git history cannot decrypt entries added after the replacement (see [Regular Key Rotation Workflow](#regular-key-rotation)). A file-enc file keeps its MK, but its plaintext never changes after creation, so the old key can read nothing beyond what it could read before. A kv-enc file whose key was replaced by a Kapsaro release that kept the MK on key replacement may still use the same MK as its earlier versions. If the old key may have leaked, run `rewrap --rotate-key` on such a file. Do not retain compromised keys for the routine transition period.
 
 ### Key States
 
@@ -781,13 +781,9 @@ git push
 
 Once merged, follow the [shared completion procedure](#membership-completion) to rewrap secrets and push the completion commit.
 
-A `rewrap` that only replaces a key keeps the content master key (MK). With periodic renewal at expiry, the holder of the old key is still the recipient themselves, so nobody gains new access. Kapsaro cannot tell periodic renewal from a leak, so when a `rewrap` replaces a key under the same handle and keeps the MK of a kv-enc file, it prints the following note on standard error right after it saves that file. The operator decides whether to act on it.
+A `rewrap` that replaces a key under the same handle regenerates the content master key (MK) of a kv-enc file and re-encrypts every entry. Whether the old key was lost with a device or retired by periodic renewal at expiry, the old private key and the old MK in Git history cannot decrypt values added after the replacement. A kv-enc file is small text, so the cost of re-encrypting it is small.
 
-```
-Note: secrets/app.kvenc keeps its content key (MK) although the keys of these recipients were replaced: alice@example.com. Anyone who holds a replaced private key and an earlier version of this file from Git history can also read entries added from now on. If a replaced key may have leaked, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
-```
-
-If the old key may have leaked, run the command in the note. `--quiet` does not suppress the note. It is not printed for file-enc files, and not when the same `rewrap` regenerates the MK through a recipient addition or removal or `--rotate-key`. When the rotation note of [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) applies, such as in a migration from X25519 to X-Wing, only that note is printed. The command names the file by its absolute path.
+A file-enc file keeps its MK when a key is replaced. The plaintext of a file-enc file never changes after creation, and `encrypt` always creates a new MK, so regenerating the MK would protect no additional content.
 
 `key new --no-pqc` creates a traditional key, with X25519 for encryption and Ed25519 for signing. Use it only when some installations cannot be upgraded yet, because older versions cannot read hybrid keys or composite signatures.
 
@@ -799,8 +795,8 @@ Migration is optional. X25519 and Ed25519 keys and the files encrypted and signe
 
 1. Upgrade Kapsaro for every member and CI runner. Older versions cannot read hybrid keys, files that contain hybrid wraps, or files signed with the composite signature, so finish this before anyone creates a new key.
 2. Have each member replace their key with the [regular key rotation workflow](#regular-key-rotation). `key new` creates a hybrid key by default. The other members must approve the new key ID again. Replace the CI member's key the same way and export a new protected private key for CI.
-3. Run `rewrap` to rewrite the files. `rewrap` signs each file with the key of the member who runs it, so a member who has already switched to the new key should run it. When `rewrap` replaces the last X25519 key, every wrap in the files becomes hybrid, and `rewrap` prints a note for each such file that recommends `rewrap --rotate-key --target <file>`.
-4. For files that need post-quantum protection, run the command from the note, `kapsaro rewrap --rotate-key --target <file>`, to generate a new content key for that file. Whether to run it is your decision.
+3. Run `rewrap` to rewrite the files. `rewrap` signs each file with the key of the member who runs it, so a member who has already switched to the new key should run it. For a file-enc file, when `rewrap` replaces the last X25519 key, every wrap in the file becomes hybrid, and `rewrap` prints a note for each such file that recommends `rewrap --rotate-key --target <file>`. A kv-enc file regenerates its MK when a key is replaced, so no note is printed for it.
+4. For file-enc files that need post-quantum protection, run the command from the note, `kapsaro rewrap --rotate-key --target <file>`, to generate a new content key for that file. Whether to run it is your decision.
 5. Have each member run `kapsaro trust resign` to re-sign the local trust store with the new key. Kapsaro also re-signs it at the next update of the trust store.
 6. Remove the old keys. Confirm that no old key remains in `members/active/`, then delete your own old keys from the local keystore with `kapsaro key remove <old_kid>`.
 7. Run `kapsaro doctor --json`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key or an Ed25519 signing key, no X25519 wrap, and no file signed with Ed25519 remains.
@@ -811,12 +807,12 @@ Writes keep working while members are mid-migration. Files signed with Ed25519 a
 Warning: secrets/app.kvenc is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com, carol@example.com
 ```
 
-If a write keeps the content key of a file whose wraps were all hybrid and leaves an X25519 wrap in it, Kapsaro also warns that earlier versions of the file become decryptable through the new X25519 wrap. The MK is kept when a recipient is added to a file-enc file, and when a key replacement switches a recipient to an X25519 key; adding a recipient to a kv-enc file regenerates the MK, so this warning does not appear. The warning is shown even when every recipient now uses an X25519 key and no mixed-recipient warning appears.
+If a write keeps the content key of a file whose wraps were all hybrid and leaves an X25519 wrap in it, Kapsaro also warns that earlier versions of the file become decryptable through the new X25519 wrap. The MK is kept when a recipient is added to a file-enc file, and when a key replacement in a file-enc file switches a recipient to an X25519 key; a kv-enc file regenerates the MK on both a recipient addition and a key replacement, so this warning does not appear. The warning is shown even when every recipient now uses an X25519 key and no mixed-recipient warning appears.
 
 When a `rewrap` leaves a file with no X25519 wrap while keeping its content key, Kapsaro prints this note:
 
 ```
-Note: All recipients of secrets/app.kvenc now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.kvenc'
+Note: All recipients of secrets/app.env.encrypted now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='/home/alice/project/secrets/app.env.encrypted'
 ```
 
 These messages go to standard error, and `--quiet` does not suppress them. `rewrap` prints the note right after it saves the file, so a later interruption in the same batch does not lose it. The command in the note names the file by its absolute path, quoted as a single shell word. `rewrap` takes its workspace from where it runs or from `--workspace` and `--global`, not from `--target`, so run the command in the same workspace as the original `rewrap`: from the same directory, or with the same `--workspace` or `--global` option. If the path cannot be shown safely, the note leaves the command out and asks you to name the file with `--target` yourself.
@@ -872,7 +868,7 @@ The content master key (MK) derives the keys used to encrypt a file or KV entrie
 kapsaro rewrap --rotate-key
 ```
 
-Use `--target` for encrypted files elsewhere and complete the [shared verification and commit procedure](#membership-completion). Recipient removal, and adding a recipient to a kv-enc file, also rotate the MK automatically. Adding a recipient to a kv-enc file rotates it because keeping the MK would let the new member decrypt earlier versions and entries deleted before joining from Git history. Adding a recipient to a file-enc file keeps the MK. After a migration to hybrid keys, rotation is the way to replace a content key that earlier X25519 wraps in Git history can still open (see [Migrating to Hybrid Keys](#migrating-to-hybrid-keys)). Rotation preserves the plaintext values, so it does not replace passwords or tokens at their issuing services.
+Use `--target` for encrypted files elsewhere and complete the [shared verification and commit procedure](#membership-completion). Recipient removal, and any change of the recipient `kid` set of a kv-enc file (a recipient addition or a key replacement under the same handle), also rotate the MK automatically. Adding a recipient to a kv-enc file rotates it because keeping the MK would let the new member decrypt earlier versions and entries deleted before joining from Git history. A key replacement rotates it so that the old private key and the old MK in Git history cannot decrypt values added afterwards. Adding a recipient to a file-enc file, or replacing a key in one, keeps the MK. After a migration to hybrid keys, rotation is the way to replace a content key that earlier X25519 wraps in Git history can still open (see [Migrating to Hybrid Keys](#migrating-to-hybrid-keys)). Rotation preserves the plaintext values, so it does not replace passwords or tokens at their issuing services.
 
 ---
 
@@ -1252,7 +1248,7 @@ In the workspace, `incoming` holds keys awaiting review; `active` holds approved
 
 ### `rewrap`
 
-The operation that synchronizes encrypted files' recipients after membership or key changes and promotes approved `incoming` keys to `active`. Removing recipients, adding recipients to a kv-enc file, or passing `--rotate-key` also generates a new content master key and re-encrypts the contents.
+The operation that synchronizes encrypted files' recipients after membership or key changes and promotes approved `incoming` keys to `active`. Removing recipients, changing the recipient `kid` set of a kv-enc file (adding a recipient or replacing a key), or passing `--rotate-key` also generates a new content master key and re-encrypts the contents.
 
 ### Hybrid Post-Quantum Key
 

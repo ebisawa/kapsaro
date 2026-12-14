@@ -522,3 +522,30 @@ fn test_cli_ssh_identity_expands_tilde_from_initial_home() {
         Some(home.path().join("identity"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn test_member_handle_cli_value_precedes_non_unicode_environment() {
+    use std::os::unix::ffi::OsStrExt;
+    let _guard = EnvGuard::new(&["KAPSARO_MEMBER_HANDLE"]);
+    let home = local_state_temp_dir();
+    env::set_var(
+        "KAPSARO_MEMBER_HANDLE",
+        std::ffi::OsStr::from_bytes(&[0xff]),
+    );
+    let context = build_context(home.path());
+    let explicit = "alice@example.com";
+    assert_eq!(
+        context
+            .member_handle(Some(explicit.into()))
+            .unwrap()
+            .as_deref(),
+        Some(explicit)
+    );
+    assert!(context
+        .member_handle(None)
+        .unwrap_err()
+        .to_string()
+        .contains("invalid UTF-8"));
+}

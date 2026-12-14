@@ -14,7 +14,6 @@ use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, Rewra
 use crate::format::content::EncContent;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::model::common::WrapItem;
-use crate::service::artifact::key_replacement_notice::KeyReplacementNotice;
 use crate::service::artifact::readable_output::ensure_readable_output;
 use crate::service::artifact::suite_notice::assess_recipient_suites;
 use crate::service::artifact::verified::{EncArtifactKind, VerifiedEncArtifact};
@@ -86,7 +85,6 @@ pub struct AuthorizedRewrapInput<'a> {
     key_ctx: &'a KeyContext,
     options: RewrapOptions,
     suite: SuiteNotice,
-    key_replacement: Option<KeyReplacementNotice>,
     publish_target: Option<RewrapPublishTarget>,
 }
 
@@ -262,7 +260,7 @@ fn assess_rewrap_suites(
     let master_key = rewrap_master_key_continuity(
         wrap_items,
         recipients.keys(),
-        kind.recipient_addition(),
+        kind.master_key_rule(),
         options.rotate_key,
     );
     assess_recipient_suites(Some(&before), recipients.keys(), master_key)
@@ -298,20 +296,12 @@ impl<'a> AuthorizedRewrapInput<'a> {
         )?;
         key_ctx.inner().enforce_signing_key_not_expired()?;
         artifact.verify_key_possession(key_ctx)?;
-        let key_replacement = KeyReplacementNotice::assess(
-            A::KIND,
-            artifact.wrap_items(),
-            recipients.keys(),
-            options.rotate_key,
-            &suite,
-        );
         Ok(Self {
             content: artifact.into_enc_content(),
             recipients,
             key_ctx,
             options,
             suite,
-            key_replacement,
             publish_target: None,
         })
     }
@@ -319,11 +309,6 @@ impl<'a> AuthorizedRewrapInput<'a> {
     /// The suites the rewrite leaves on the artifact, known before it is published.
     pub fn suite_notice(&self) -> &SuiteNotice {
         &self.suite
-    }
-
-    /// The advice owed when the rewrite replaces recipient keys under the same content key.
-    pub fn key_replacement_notice(&self) -> Option<&KeyReplacementNotice> {
-        self.key_replacement.as_ref()
     }
 
     /// Rewrite the exact artifact and recipient set authorized by trust policy.

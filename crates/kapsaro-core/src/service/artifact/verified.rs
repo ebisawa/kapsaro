@@ -7,9 +7,9 @@
 use std::borrow::Cow;
 
 use crate::feature::context::crypto::DecryptionKeyInfo;
-use crate::feature::rewrap::file::FILE_RECIPIENT_ADDITION;
-use crate::feature::rewrap::kv::KV_RECIPIENT_ADDITION;
-use crate::feature::rewrap::RecipientAdditionRule;
+use crate::feature::rewrap::file::FILE_MASTER_KEY_RULE;
+use crate::feature::rewrap::kv::KV_MASTER_KEY_RULE;
+use crate::feature::rewrap::MasterKeyRule;
 use crate::format::content::EncContent;
 use crate::model::common::WrapItem;
 use crate::model::verification::SignatureVerificationProof;
@@ -36,11 +36,11 @@ impl EncArtifactKind {
         }
     }
 
-    /// What adding a recipient to an artifact of this kind does to its master key.
-    pub(crate) const fn recipient_addition(self) -> RecipientAdditionRule {
+    /// When an artifact of this kind regenerates its master key.
+    pub(crate) const fn master_key_rule(self) -> MasterKeyRule {
         match self {
-            Self::File => FILE_RECIPIENT_ADDITION,
-            Self::Kv => KV_RECIPIENT_ADDITION,
+            Self::File => FILE_MASTER_KEY_RULE,
+            Self::Kv => KV_MASTER_KEY_RULE,
         }
     }
 

@@ -22,8 +22,8 @@ use crate::support::time;
 use crate::{Error, Result};
 
 use super::{
-    rewrap_document_with_common_skeleton, RecipientAdditionRule, RewrapContext,
-    RewrapDocumentAdapter, RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
+    rewrap_document_with_common_skeleton, MasterKeyRule, RewrapContext, RewrapDocumentAdapter,
+    RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
 };
 
 /// Executor for file-enc rewrap operations.
@@ -45,17 +45,6 @@ impl<'a> RewrapExecutor for FileRewrapExecutor<'a> {
         self.ensure_content_key()?;
         let content_key = self.content_key.as_ref();
         add_file_recipients(
-            &mut self.protected,
-            content_key,
-            recipients,
-            self.ctx.target_members(),
-        )
-    }
-
-    fn rewrite_recipient_wraps(&mut self, recipients: &[String]) -> Result<()> {
-        self.ensure_content_key()?;
-        let content_key = self.content_key.as_ref();
-        rewrite_file_recipient_wraps(
             &mut self.protected,
             content_key,
             recipients,
@@ -123,6 +112,18 @@ impl<'a> RewrapExecutor for FileRewrapExecutor<'a> {
 }
 
 impl<'a> FileRewrapExecutor<'a> {
+    /// Rewrite wrap items for recipients whose target kid changed, keeping the content key.
+    fn rewrite_recipient_wraps(&mut self, recipients: &[String]) -> Result<()> {
+        self.ensure_content_key()?;
+        let content_key = self.content_key.as_ref();
+        rewrite_file_recipient_wraps(
+            &mut self.protected,
+            content_key,
+            recipients,
+            self.ctx.target_members(),
+        )
+    }
+
     fn new(verified: VerifiedFileEncDocument, ctx: &'a RewrapContext<'a>) -> Self {
         let protected = verified.document().protected.clone();
         Self {
@@ -167,9 +168,8 @@ impl FileContentKeyState {
 }
 
 /// The payload of a file-enc document cannot change, so earlier versions are
-/// separate artifacts under their own keys and adding a recipient keeps the key.
-pub(crate) const FILE_RECIPIENT_ADDITION: RecipientAdditionRule =
-    RecipientAdditionRule::KeepsMasterKey;
+/// separate artifacts under their own keys and only a removal regenerates the key.
+pub(crate) const FILE_MASTER_KEY_RULE: MasterKeyRule = MasterKeyRule::RotatesOnRemoval;
 
 struct FileRewrapAdapter;
 
@@ -180,7 +180,7 @@ impl VerifiedRewrapDocument for VerifiedFileEncDocument {
 }
 
 impl RewrapDocumentAdapter for FileRewrapAdapter {
-    const RECIPIENT_ADDITION: RecipientAdditionRule = FILE_RECIPIENT_ADDITION;
+    const MASTER_KEY_RULE: MasterKeyRule = FILE_MASTER_KEY_RULE;
 
     type Content = FileEncContent;
     type Verified = VerifiedFileEncDocument;
@@ -195,6 +195,13 @@ impl RewrapDocumentAdapter for FileRewrapAdapter {
         ctx: &'ctx RewrapContext<'ctx>,
     ) -> Result<Self::Executor<'ctx>> {
         Ok(FileRewrapExecutor::new(verified, ctx))
+    }
+
+    fn rewrite_kept_key_wraps(
+        executor: &mut Self::Executor<'_>,
+        recipients: &[String],
+    ) -> Result<()> {
+        executor.rewrite_recipient_wraps(recipients)
     }
 }
 

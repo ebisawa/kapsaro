@@ -12,15 +12,13 @@ use crate::cli::common::{
 };
 use serde_json::Value;
 use std::fs;
+use std::path::PathBuf;
 use std::process::{Command as StdCommand, Output};
 
 const MIXED_WARNING_TAIL: &str = "is not protected against future quantum attacks because these recipients still use X25519 keys: bob@example.com";
 const ROTATION_NOTE_HEAD: &str = "Note: All recipients of";
 const ROTATION_NOTE_TAIL: &str = "now use hybrid post-quantum (X-Wing) encryption keys. Earlier versions in Git history still hold this content key under X25519 wraps; to replace it, run: kapsaro rewrap --rotate-key --target='";
-const ROTATION_NOTE_END: &str = "default.kvenc'";
-const KEY_REPLACEMENT_NOTE_HEAD: &str =
-    "keeps its content key (MK) although the keys of these recipients were replaced";
-const KEY_REPLACEMENT_NOTE_TAIL: &str = "replaced: bob@example.com.";
+const ROTATION_NOTE_END: &str = "shared.env.encrypted'";
 
 fn replace_bob_key(fixture: &Fixture, key_new_args: &[&str]) {
     cmd()
@@ -54,6 +52,22 @@ fn rewrap_with_promotion(fixture: &Fixture, extra_args: &[&str]) -> String {
     );
     assert!(result.status.success(), "rewrap failed:\n{}", result.output);
     result.output
+}
+
+/// Encrypts a file for every member of the workspace, Bob included.
+fn encrypt_shared_file(fixture: &Fixture) -> PathBuf {
+    let plain = fixture.home.path().join("shared.env");
+    let encrypted = fixture.home.path().join("shared.env.encrypted");
+    fs::write(&plain, b"A=1\n").unwrap();
+    encrypt_file_with_member_set_review(
+        fixture.workspace.path(),
+        fixture.home.path(),
+        &fixture.ssh_priv,
+        &plain,
+        &encrypted,
+        TEST_MEMBER_HANDLE,
+    );
+    encrypted
 }
 
 fn rewrap_reviewed(fixture: &Fixture, extra_args: &[&str]) -> String {
@@ -122,12 +136,14 @@ fn test_set_and_encrypt_warn_about_the_x25519_member_in_a_mixed_workspace_e2e() 
 #[test]
 fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_once_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
+    let shared = encrypt_shared_file(&fixture);
+    let target = ["--target", shared.to_str().unwrap()];
     replace_bob_key(&fixture, &[]);
 
-    let migration_output = rewrap_with_promotion(&fixture, &[]);
+    let migration_output = rewrap_with_promotion(&fixture, &target);
     assert!(
         migration_output.contains(ROTATION_NOTE_HEAD)
-            && migration_output.contains("default.kvenc now use hybrid"),
+            && migration_output.contains("shared.env.encrypted now use hybrid"),
         "{migration_output}"
     );
     assert!(
@@ -144,12 +160,8 @@ fn test_rewrap_after_the_last_x25519_key_is_replaced_prints_the_rotation_note_on
         !migration_output.contains(MIXED_WARNING_TAIL),
         "{migration_output}"
     );
-    assert!(
-        !migration_output.contains(KEY_REPLACEMENT_NOTE_HEAD),
-        "{migration_output}"
-    );
 
-    let rotate_output = rewrap_reviewed(&fixture, &["--rotate-key"]);
+    let rotate_output = rewrap_reviewed(&fixture, &["--rotate-key", "--target", target[1]]);
     assert!(
         !rotate_output.contains(ROTATION_NOTE_HEAD),
         "{rotate_output}"
@@ -176,9 +188,11 @@ fn test_quiet_rewrap_keeps_warnings_and_json_rewrap_keeps_stdout_clean_e2e() {
 #[test]
 fn test_quiet_rewrap_still_prints_the_rotation_note_e2e() {
     let (fixture, _) = setup_workspace_with_x25519_member();
+    let shared = encrypt_shared_file(&fixture);
     replace_bob_key(&fixture, &[]);
 
-    let output = rewrap_with_promotion(&fixture, &["--quiet"]);
+    let output =
+        rewrap_with_promotion(&fixture, &["--quiet", "--target", shared.to_str().unwrap()]);
 
     assert!(output.contains(ROTATION_NOTE_TAIL), "{output}");
     assert!(!output.contains("Rewrapped:"), "{output}");
@@ -400,20 +414,4 @@ fn test_json_import_keeps_stdout_a_single_json_document_e2e() {
     serde_json::from_slice::<Value>(&output.stdout).expect("stdout is one JSON document");
     assert!(stderr.contains(MIXED_WARNING_TAIL), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("quantum"));
-}
-
-#[test]
-fn test_rewrap_after_an_x25519_key_is_replaced_by_x25519_prints_the_key_replacement_note_e2e() {
-    let (fixture, _) = setup_workspace_with_x25519_member();
-    replace_bob_key(&fixture, &["--no-pqc"]);
-
-    let output = rewrap_with_promotion(&fixture, &[]);
-
-    assert_eq!(
-        output.matches(KEY_REPLACEMENT_NOTE_HEAD).count(),
-        1,
-        "{output}"
-    );
-    assert!(output.contains(KEY_REPLACEMENT_NOTE_TAIL), "{output}");
-    assert!(!output.contains(ROTATION_NOTE_HEAD), "{output}");
 }

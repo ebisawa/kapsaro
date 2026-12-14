@@ -9,7 +9,7 @@ use crate::feature::kv::rewrite_session::{
     KvRecipientRewriteRequest, RewriteDisclosure, VerifiedKvRewriteSession,
 };
 use crate::feature::recipient::{check_recipient_exists, validate_not_empty_recipients};
-use crate::feature::rewrap::kv_op::recipients::{add_kv_recipients, rewrite_kv_recipient_wraps};
+use crate::feature::rewrap::kv_op::recipients::add_kv_recipients;
 use crate::feature::verify::kv::signature::verify_kv_content;
 use crate::format::content::KvEncContent;
 use crate::format::kv::document::KvDocumentDraft;
@@ -22,8 +22,8 @@ use crate::{Error, Result};
 use tracing::warn;
 
 use super::{
-    rewrap_document_with_common_skeleton, RecipientAdditionRule, RewrapContext,
-    RewrapDocumentAdapter, RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
+    rewrap_document_with_common_skeleton, MasterKeyRule, RewrapContext, RewrapDocumentAdapter,
+    RewrapExecutor, RewrapOptions, VerifiedRewrapDocument,
 };
 
 /// Executor for kv-enc rewrap operations.
@@ -47,19 +47,6 @@ impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
             self.doc.wrap_mut(),
             recipients,
             master_key,
-            self.ctx.target_members(),
-        )?;
-        self.update_timestamp()
-    }
-
-    fn rewrite_recipient_wraps(&mut self, recipients: &[String]) -> Result<()> {
-        let sid = self.doc.head().sid;
-        let master_key = self.session.unwrap_master_key()?;
-        rewrite_kv_recipient_wraps(
-            &sid,
-            self.doc.wrap_mut(),
-            recipients,
-            &master_key,
             self.ctx.target_members(),
         )?;
         self.update_timestamp()
@@ -159,10 +146,11 @@ impl<'a> KvRewrapExecutor<'a> {
     }
 }
 
-/// A new recipient of a kv-enc document must not be able to read the entries
-/// that earlier versions of it hold, so adding one regenerates the master key.
-pub(crate) const KV_RECIPIENT_ADDITION: RecipientAdditionRule =
-    RecipientAdditionRule::RegeneratesMasterKey;
+/// Earlier versions of a kv-enc document stay readable with their master key,
+/// so any change of the recipient kid set regenerates it. A new recipient
+/// then cannot read earlier versions, and a replaced key cannot read entries
+/// written after the replacement.
+pub(crate) const KV_MASTER_KEY_RULE: MasterKeyRule = MasterKeyRule::RotatesOnKidSetChange;
 
 struct KvRewrapAdapter;
 
@@ -173,7 +161,7 @@ impl VerifiedRewrapDocument for VerifiedKvEncDocument {
 }
 
 impl RewrapDocumentAdapter for KvRewrapAdapter {
-    const RECIPIENT_ADDITION: RecipientAdditionRule = KV_RECIPIENT_ADDITION;
+    const MASTER_KEY_RULE: MasterKeyRule = KV_MASTER_KEY_RULE;
 
     type Content = KvEncContent;
     type Verified = VerifiedKvEncDocument;
@@ -188,6 +176,15 @@ impl RewrapDocumentAdapter for KvRewrapAdapter {
         ctx: &'ctx RewrapContext<'ctx>,
     ) -> Result<Self::Executor<'ctx>> {
         KvRewrapExecutor::new_from_verified(verified, ctx)
+    }
+
+    fn rewrite_kept_key_wraps(
+        _executor: &mut Self::Executor<'_>,
+        _recipients: &[String],
+    ) -> Result<()> {
+        // kv-enc regenerates the master key on any kid set change, so a kept
+        // master key never has stale wraps to rewrite.
+        Ok(())
     }
 }
 

@@ -23,6 +23,7 @@ use crate::format::content::KvEncContent;
 use crate::service::artifact::readable_output::ensure_readable_output;
 use crate::service::artifact::verified::EncArtifactKind;
 use crate::service::key::RecipientKeys;
+use crate::service::kv::core::into_internal_entries;
 use crate::service::kv::{AuthorizedKvMutation, KvEncArtifact, KvMutationOperation};
 use crate::service::trust::review::{
     review_and_save_artifact_recipient_set, review_artifact_recipient_set_output,
@@ -91,13 +92,7 @@ pub fn set_kv_command_with_recipient_set_confirmation<ConfirmRecipientSet>(
 where
     ConfirmRecipientSet: FnMut(&ArtifactRecipientTrustOutcome, &str) -> Result<bool>,
 {
-    let entries = entries
-        .into_iter()
-        .map(|entry| {
-            let (key, value) = entry.into_secret_parts();
-            KvInputEntry::new_secret(key, value.into_inner())
-        })
-        .collect::<Vec<_>>();
+    let entries = into_internal_entries(entries);
     set_kv_internal_entries_with_recipient_set_confirmation(plan, &entries, confirm_recipient_set)
 }
 

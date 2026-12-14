@@ -6,18 +6,15 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use uuid::Uuid;
 
 use crate::error::codes::TRUST_TARGET_CHANGED_RULE;
-use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::read::FileReader;
-use crate::support::fs::relative::{
-    open_child_dir, open_dir_identity, open_optional_child_dir, OpenDir,
-};
+use crate::support::fs::relative::{open_child_dir, open_dir_identity, OpenDir};
 use crate::support::path::format_path_relative_to_cwd;
 use crate::{Error, Result};
 
@@ -35,9 +32,9 @@ use super::trust::recovery::{
     TrustStoreRecoveryToken, TrustStoreResetPlan,
 };
 use super::trust::{
-    ApprovalConflictHandling, CurrentMemberSnapshot, KnownKeyReview, KnownKeyReviewCandidate,
-    LocalTrustStore, NonMemberSignerReview, ReadTrustExceptions, ReadTrustReview, TrustApproval,
-    TrustApprovalOutcome, TrustPolicyEvaluator, TrustReviewRequest,
+    CurrentMemberSnapshot, KnownKeyReview, KnownKeyReviewCandidate, NonMemberSignerReview,
+    ReadTrustExceptions, ReadTrustReview, TrustAccess, TrustApproval, TrustApprovalOutcome,
+    TrustPolicyEvaluator, TrustReviewRequest,
 };
 use super::workspace::WorkspaceAccess;
 
@@ -91,8 +88,7 @@ pub struct ReadAcceptance {
 pub struct WorkspaceReadSession<'a> {
     workspace: AnchoredDir,
     secrets_dir: Arc<OpenDir>,
-    home: Option<AnchoredDir>,
-    trust_dir: OnceLock<Arc<OpenDir>>,
+    trust: TrustAccess<'a>,
     key_ctx: &'a KeyContext,
     options: OperationOptions,
     known_key_review: KnownKeyReview,
@@ -190,8 +186,7 @@ impl<'a> WorkspaceReadSession<'a> {
         Self {
             workspace: directories.workspace,
             secrets_dir: directories.secrets_dir,
-            home: directories.home,
-            trust_dir: OnceLock::new(),
+            trust: TrustAccess::lazy(directories.home),
             key_ctx,
             options,
             known_key_review: KnownKeyReview::Required,
@@ -221,19 +216,7 @@ impl<'a> WorkspaceReadSession<'a> {
 
     /// Persist reviewed recipient key approvals through the fixed trust capability.
     pub fn apply_approvals(&self, approvals: Vec<TrustApproval>) -> Result<TrustApprovalOutcome> {
-        let home = self.home.as_ref().ok_or_else(|| {
-            Error::build_invalid_operation_error(
-                "Local state is required to save trust approvals".to_string(),
-            )
-        })?;
-        let trust_dir = self.ensured_trust_directory()?;
-        LocalTrustStore::open_from_anchored_base(home, self.key_ctx.member_handle().clone())
-            .apply_approvals_with_conflict_handling_at(
-                trust_dir,
-                approvals,
-                self.key_ctx,
-                ApprovalConflictHandling::merge(),
-            )
+        self.trust.apply_approvals(self.key_ctx, approvals)
     }
 
     /// Load a KV artifact through the fixed secrets directory.
@@ -483,35 +466,12 @@ impl<'a> WorkspaceReadSession<'a> {
 
     fn load_evaluator(&self) -> Result<TrustPolicyEvaluator> {
         let members = CurrentMemberSnapshot::load_at(&self.workspace)?;
-        let Some(home) = self.home.as_ref() else {
-            return Ok(TrustPolicyEvaluator::new(members, None));
-        };
-        let Some(trust_dir) = self.opened_trust_directory()? else {
-            return Ok(TrustPolicyEvaluator::new(members, None));
-        };
-        let store =
-            LocalTrustStore::open_from_anchored_base(home, self.key_ctx.member_handle().clone())
-                .load_verified_at(trust_dir, self.key_ctx.inner().local_keystore_access())?
-                .map(|loaded| loaded.into_store());
+        let store = self.trust.load_store(self.key_ctx)?;
         Ok(TrustPolicyEvaluator::new(members, store))
     }
 
-    pub(crate) fn opened_trust_directory(&self) -> Result<Option<&OpenDir>> {
-        if let Some(trust_dir) = self.trust_dir.get() {
-            return Ok(Some(trust_dir.as_ref()));
-        }
-        let Some(home) = self.home.as_ref() else {
-            return Ok(None);
-        };
-        let Some(opened) = open_optional_child_dir(home, TRUST_DIR_NAME)? else {
-            return Ok(None);
-        };
-        let _ = self.trust_dir.set(Arc::new(opened));
-        Ok(self.trust_dir.get().map(Arc::as_ref))
-    }
-
     pub(crate) fn local_state_home(&self) -> Option<&AnchoredDir> {
-        self.home.as_ref()
+        self.trust.home()
     }
 
     pub(crate) fn member_handle(&self) -> &MemberHandle {
@@ -519,22 +479,7 @@ impl<'a> WorkspaceReadSession<'a> {
     }
 
     pub(crate) fn cloned_trust_directory(&self) -> Result<Option<Arc<OpenDir>>> {
-        let _ = self.opened_trust_directory()?;
-        Ok(self.trust_dir.get().cloned())
-    }
-
-    fn ensured_trust_directory(&self) -> Result<&OpenDir> {
-        if let Some(trust_dir) = self.trust_dir.get() {
-            return Ok(trust_dir.as_ref());
-        }
-        let home = self.home.as_ref().ok_or_else(|| {
-            Error::build_invalid_operation_error(
-                "Local state is required to save trust approvals".to_string(),
-            )
-        })?;
-        let opened =
-            crate::support::fs::relative::ensure_child_dir_restricted_at(home, TRUST_DIR_NAME)?;
-        Ok(self.trust_dir.get_or_init(|| Arc::new(opened)).as_ref())
+        Ok(self.trust.open_directory()?.cloned())
     }
 }
 

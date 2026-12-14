@@ -36,7 +36,7 @@ pub(crate) use review::ReviewedTextFile;
 #[derive(Debug, Clone)]
 pub(crate) struct ArtifactRef {
     dir: Arc<OpenDir>,
-    parent_binding: Option<DirectoryParentBinding>,
+    parent_binding: DirectoryParentBinding,
     name: String,
     display_path: PathBuf,
 }
@@ -49,20 +49,20 @@ struct DirectoryParentBinding {
 
 impl ArtifactRef {
     /// A scanned child of a directory the caller already holds open.
-    pub(crate) fn in_open_dir(
+    fn in_open_dir(
         parent: Arc<OpenDir>,
         child_name: &str,
         dir: Arc<OpenDir>,
         name: String,
-    ) -> Result<Self> {
+    ) -> Self {
         let display_path = dir.path().join(&name);
         let parent_binding = DirectoryParentBinding::capture(parent, child_name);
-        Ok(Self {
+        Self {
             dir,
-            parent_binding: Some(parent_binding),
+            parent_binding,
             name,
             display_path,
-        })
+        }
     }
 
     pub(crate) fn directory(&self) -> &Arc<OpenDir> {
@@ -79,11 +79,7 @@ impl ArtifactRef {
     }
 
     pub(crate) fn rewrap_target(&self) -> Result<RewrapTarget> {
-        let binding = self.parent_binding.as_ref().ok_or_else(|| {
-            Error::build_invalid_operation_error(
-                "Artifact target has no fixed parent capability".to_string(),
-            )
-        })?;
+        let binding = &self.parent_binding;
         RewrapTarget::from_capabilities(
             Arc::clone(&binding.parent),
             &binding.child_name,
@@ -180,30 +176,12 @@ fn collect_scanned_artifact(
         ));
         return;
     }
-    push_opened_artifact(parent, dir, &name, decoded, listing);
-}
-
-/// Open one artifact entry and record it, or record why it could not be opened.
-fn push_opened_artifact(
-    parent: &Arc<OpenDir>,
-    dir: &Arc<OpenDir>,
-    name: &ChildName,
-    decoded: &str,
-    listing: &mut WorkspaceArtifactListing,
-) {
-    match ArtifactRef::in_open_dir(
+    listing.artifacts.push(ArtifactRef::in_open_dir(
         Arc::clone(parent),
         SECRETS_DIR_NAME,
         Arc::clone(dir),
         decoded.to_string(),
-    ) {
-        Ok(artifact) => listing.artifacts.push(artifact),
-        Err(error) => listing.warnings.push(build_skipped_entry_warning(
-            dir,
-            name,
-            error.format_user_message(),
-        )),
-    }
+    ));
 }
 
 /// Name one scanned entry, or record why the scan could not judge it.

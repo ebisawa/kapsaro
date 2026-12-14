@@ -449,6 +449,29 @@ fn find_quarantined_member_document(active_dir: &Path) -> std::path::PathBuf {
     quarantined.remove(0)
 }
 
+#[test]
+fn test_member_removal_reports_a_failed_move_when_the_reviewed_name_disappears() {
+    let tmp = TempDir::new().unwrap();
+    let active_dir = tmp.path().join("members/active");
+    fs::create_dir_all(&active_dir).unwrap();
+    let original = active_dir.join("alice.json");
+    fs::write(&original, "reviewed").unwrap();
+    let reviewed = review_active_member_document(&open_workspace(tmp.path()), "alice").unwrap();
+    set_member_pre_quarantine_hook(move || {
+        fs::rename(&original, original.with_extension("moved")).unwrap()
+    });
+
+    let error = reviewed.remove().unwrap_err();
+    assert!(
+        error.to_string().contains("could not be moved aside"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(active_dir.join("alice.moved")).unwrap(),
+        "reviewed"
+    );
+}
+
 /// A writer that replaces the reviewed name after its final comparison must
 /// not have its new member document deleted by the removal.
 #[test]

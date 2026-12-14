@@ -3,6 +3,7 @@
 
 //! Trust operations shared by API callers.
 
+mod access;
 pub(crate) mod command;
 mod core;
 
@@ -10,6 +11,7 @@ pub use crate::config::types::{
     StrictKeyChecking, StrictKeyCheckingResolution, StrictKeyCheckingSource,
 };
 
+pub(crate) use access::TrustAccess;
 pub use command::TrustCommandSession;
 pub use core::{
     ApprovalConflictHandling, CurrentMemberSnapshot, KnownKeyApprovalEvidence, KnownKeyReview,

@@ -16,8 +16,7 @@ use crate::support::fs::anchor::AnchoredDir;
 #[cfg(test)]
 use crate::support::fs::relative::DirectoryScope;
 use crate::support::fs::relative::{
-    ensure_child_dir_restricted_at, open_dir_identity, open_optional_child_dir, DirectoryFd,
-    OpenDir,
+    open_dir_identity, open_optional_child_dir, DirectoryFd, OpenDir,
 };
 use crate::{Error, Result};
 
@@ -117,14 +116,7 @@ impl TrustCommandSession {
     }
 
     pub(crate) fn ensured_trust_directory(&self) -> Result<&Arc<OpenDir>> {
-        if self.trust_dir.get().is_none() {
-            let opened = Arc::new(ensure_child_dir_restricted_at(&self.home, TRUST_DIR_NAME)?);
-            let _ = self.trust_dir.set(opened);
-        }
-        Ok(self
-            .trust_dir
-            .get()
-            .expect("trust directory is fixed after successful creation"))
+        super::access::ensure_trust_directory(&self.home, &self.trust_dir)
     }
 }
 

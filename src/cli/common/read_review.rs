@@ -16,7 +16,7 @@ use kapsaro_core::api::error_codes::{
     RECIPIENT_SET_CHANGED_RULE, RECIPIENT_TRUST_MISSING_RULE, TRUST_RECIPIENT_UNKNOWN_RULE,
     TRUST_REJECTED_RULE, TRUST_TARGET_CHANGED_RULE, TRUST_UNKNOWN_SIGNER_RULE,
 };
-use kapsaro_core::api::key::format_kid_display_lossy;
+use kapsaro_core::api::key::{format_kid_display_lossy, MemberHandle};
 use kapsaro_core::api::online::{GitHubOnlineVerifier, VerifiedGitHubEvidence};
 use kapsaro_core::api::rewrap::{RewrapAcceptance, RewrapReview, RewrapSession};
 use kapsaro_core::api::trust::{
@@ -29,17 +29,7 @@ pub(crate) fn accept_non_member(review: &mut ReadReview) -> Result<ReadAcceptanc
     let signer = review
         .non_member_signer()
         .ok_or_else(|| build_target_changed_error("non-member signer review disappeared"))?;
-    let recipients = signer
-        .recipient_handles()
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    review_non_member_with_confirmation(
-        signer.candidate(),
-        &recipients,
-        verify_github_candidate,
-        || prompt_yes_no("Accept this signed artifact once?", false),
-    )?;
+    confirm_non_member(signer.candidate(), signer.recipient_handles())?;
     review.accept_non_member()
 }
 
@@ -47,18 +37,16 @@ pub(crate) fn accept_rewrap_non_member(review: &mut RewrapReview) -> Result<Rewr
     let signer = review
         .non_member_signer()
         .ok_or_else(|| build_target_changed_error("non-member signer review disappeared"))?;
-    let recipients = signer
-        .recipient_handles()
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    review_non_member_with_confirmation(
-        signer.candidate(),
-        &recipients,
-        verify_github_candidate,
-        || prompt_yes_no("Accept this signed artifact once?", false),
-    )?;
+    confirm_non_member(signer.candidate(), signer.recipient_handles())?;
     review.accept_non_member()
+}
+
+fn confirm_non_member(candidate: &KnownKeyReviewCandidate, handles: &[MemberHandle]) -> Result<()> {
+    let recipients = handles.iter().map(ToString::to_string).collect::<Vec<_>>();
+    review_non_member_with_confirmation(candidate, &recipients, verify_github_candidate, || {
+        prompt_yes_no("Accept this signed artifact once?", false)
+    })?;
+    Ok(())
 }
 
 pub(crate) fn approve_next_rewrap_request(
@@ -93,14 +81,19 @@ fn review_rewrap_known_key(
     let candidate = request.known_key_candidate().ok_or_else(|| {
         build_target_changed_error("rewrap review no longer names a key candidate")
     })?;
+    review_key_candidate(candidate, review.first_request_is_signer(), "signer key")
+}
+
+fn review_key_candidate(
+    candidate: &KnownKeyReviewCandidate,
+    is_signer: bool,
+    context: &str,
+) -> Result<TrustApproval> {
     if !tty::is_interactive() {
-        return Err(build_non_interactive_key_error(
-            candidate,
-            review.first_request_is_signer(),
-        ));
+        return Err(build_non_interactive_key_error(candidate, is_signer));
     }
-    let subject = KnownKeyReviewSubject::from_signer_request(review.first_request_is_signer());
-    let context = subject.review_context("signer key");
+    let subject = KnownKeyReviewSubject::from_signer_request(is_signer);
+    let context = subject.review_context(context);
     review_known_key_with_confirmation(candidate, context, subject, verify_github_candidate, || {
         prompt_yes_no("Approve this key?", false)
     })
@@ -169,21 +162,7 @@ pub(crate) fn approve_next_key(
     let candidate = request
         .known_key_candidate()
         .ok_or_else(|| build_target_changed_error("read review no longer names a key candidate"))?;
-    if !tty::is_interactive() {
-        return Err(build_non_interactive_key_error(
-            candidate,
-            review.first_request_is_signer(),
-        ));
-    }
-    let subject = KnownKeyReviewSubject::from_signer_request(review.first_request_is_signer());
-    let context = subject.review_context(context);
-    let approval = review_known_key_with_confirmation(
-        candidate,
-        context,
-        subject,
-        verify_github_candidate,
-        || prompt_yes_no("Approve this key?", false),
-    )?;
+    let approval = review_key_candidate(candidate, review.first_request_is_signer(), context)?;
     let outcome = session.apply_approvals(vec![approval])?;
     print_local_state_diagnostics(outcome.warnings());
     Ok(true)

@@ -397,6 +397,18 @@ fn test_rewrap_kv_remove_recipient_with_rotate_key_keeps_history() {
 }
 
 #[test]
+fn test_rewrap_kv_rotation_requires_a_wrap_for_the_operator() {
+    let (home, alice_kid, bob_kid) = setup_two_member_keystore();
+    let alice = setup_member_key_context(&home, ALICE_MEMBER_HANDLE, None);
+    let original = encrypt_kv_for_alice_and_bob(&home, &alice_kid, &bob_kid, &alice);
+    setup_workspace_members(&home, BOB_MEMBER_HANDLE, &bob_kid);
+
+    let request = single_rewrap_request(&alice, Some(home.path()), true, false);
+    let error = rewrap_kv_content(&KvEncContent::new_unchecked(original), &request).unwrap_err();
+    assert!(error.to_string().contains("No wrap found"), "{error}");
+}
+
+#[test]
 fn test_rewrap_kv_remove_recipient_updates_wrap_and_history() {
     let (temp_dir, alice_kid, bob_kid) = setup_two_member_keystore();
     let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, Some(&alice_kid));

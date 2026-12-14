@@ -6,13 +6,12 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use crate::error::codes::TRUST_TARGET_CHANGED_RULE;
 use crate::feature::envelope::suite::{SuiteNotice, WrapSuiteSet};
 use crate::feature::rewrap::{rewrap_content, rewrap_master_key_continuity, RewrapRequest};
 use crate::format::content::EncContent;
-use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::model::common::WrapItem;
 use crate::service::artifact::key_replacement_notice::KeyReplacementNotice;
@@ -26,18 +25,17 @@ use crate::service::key::{KeyContext, Kid, MemberHandle, RecipientKeys};
 use crate::service::kv::VerifiedKvEncArtifact;
 use crate::service::operation::OperationOptions;
 use crate::service::trust::{
-    ApprovalConflictHandling, CurrentMemberSnapshot, KnownKeyReview, KnownKeyReviewCandidate,
-    LocalTrustStore, NonMemberSignerReview, RecipientSetSubject, TrustApproval,
-    TrustApprovalOutcome, TrustCommandSession, TrustDecision, TrustPolicyEvaluator,
-    TrustReviewRequest,
+    CurrentMemberSnapshot, KnownKeyReview, KnownKeyReviewCandidate, NonMemberSignerReview,
+    RecipientSetSubject, TrustAccess, TrustApproval, TrustApprovalOutcome, TrustCommandSession,
+    TrustDecision, TrustPolicyEvaluator, TrustReviewRequest,
 };
 use crate::service::workspace::WorkspaceAccess;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::lock;
 use crate::support::fs::relative::{
-    duplicate_open_dir, ensure_child_dir_restricted_at, open_child_dir, open_dir_identity,
-    open_dir_nofollow, open_optional_child_dir, open_os_child_dir_nofollow, regular_file_exists_at,
-    DirectoryFd, DirectoryScope, EntryIdentity, OpenDir,
+    duplicate_open_dir, open_child_dir, open_dir_identity, open_dir_nofollow,
+    open_os_child_dir_nofollow, regular_file_exists_at, DirectoryFd, DirectoryScope, EntryIdentity,
+    OpenDir,
 };
 use crate::support::limits::resolve_encrypted_artifact_read_limit;
 use crate::support::path::format_path_relative_to_cwd;
@@ -118,10 +116,8 @@ pub struct RewrapSession<'a> {
     workspace: AnchoredDir,
     workspace_capability: Arc<OpenDir>,
     secrets_dir: Arc<OpenDir>,
-    home: Option<AnchoredDir>,
-    trust_dir: OnceLock<Arc<OpenDir>>,
+    trust: TrustAccess<'a>,
     key_ctx: &'a KeyContext,
-    trust_session: Option<&'a TrustCommandSession>,
     pre_promotion_members: CurrentMemberSnapshot,
     post_promotion_snapshot: Mutex<Option<super::snapshot::PostPromotionSnapshot>>,
 }
@@ -129,7 +125,6 @@ pub struct RewrapSession<'a> {
 /// Fixed directory capabilities required by one rewrap session.
 pub struct RewrapDirectories {
     workspace: AnchoredDir,
-    workspace_capability: Arc<OpenDir>,
     secrets_dir: Arc<OpenDir>,
     home: Option<AnchoredDir>,
 }
@@ -551,22 +546,6 @@ fn target_changed_error() -> Error {
     )
 }
 
-impl RewrapDirectories {
-    pub(crate) fn from_fixed(
-        workspace: AnchoredDir,
-        secrets_dir: Arc<OpenDir>,
-        home: Option<AnchoredDir>,
-    ) -> Result<Self> {
-        let workspace_capability = Arc::new(duplicate_open_dir(&workspace)?);
-        Ok(Self {
-            workspace,
-            workspace_capability,
-            secrets_dir,
-            home,
-        })
-    }
-}
-
 impl RewrapTargetListing {
     /// Return warnings for artifact-shaped entries that could not be fixed.
     pub fn warnings(&self) -> &[String] {
@@ -616,7 +595,11 @@ impl<'a> RewrapSession<'a> {
             .map(|path| AnchoredDir::open(path, DirectoryScope::LocalState, "local state root"))
             .transpose()?;
         Self::from_directories(
-            RewrapDirectories::from_fixed(workspace, secrets_dir, home)?,
+            RewrapDirectories {
+                workspace,
+                secrets_dir,
+                home,
+            },
             key_ctx,
         )
     }
@@ -628,14 +611,12 @@ impl<'a> RewrapSession<'a> {
     ) -> Result<Self> {
         let workspace = workspace_access.directory().clone();
         let secrets_dir = Arc::new(open_child_dir(&workspace, SECRETS_DIR_NAME)?);
-        let directories = RewrapDirectories::from_fixed(
+        Self::bind(
             workspace,
             secrets_dir,
-            Some(trust_session.home().clone()),
-        )?;
-        let mut session = Self::from_directories(directories, trust_session.key_ctx())?;
-        session.trust_session = Some(trust_session);
-        Ok(session)
+            TrustAccess::Command(trust_session),
+            trust_session.key_ctx(),
+        )
     }
 
     /// Bind already-fixed directory capabilities to one rewrap operation.
@@ -643,15 +624,28 @@ impl<'a> RewrapSession<'a> {
         directories: RewrapDirectories,
         key_ctx: &'a KeyContext,
     ) -> Result<Self> {
-        let pre_promotion_members = CurrentMemberSnapshot::load_at(&directories.workspace)?;
-        Ok(Self {
-            workspace: directories.workspace,
-            workspace_capability: directories.workspace_capability,
-            secrets_dir: directories.secrets_dir,
-            home: directories.home,
-            trust_dir: OnceLock::new(),
+        Self::bind(
+            directories.workspace,
+            directories.secrets_dir,
+            TrustAccess::lazy(directories.home),
             key_ctx,
-            trust_session: None,
+        )
+    }
+
+    fn bind(
+        workspace: AnchoredDir,
+        secrets_dir: Arc<OpenDir>,
+        trust: TrustAccess<'a>,
+        key_ctx: &'a KeyContext,
+    ) -> Result<Self> {
+        let workspace_capability = Arc::new(duplicate_open_dir(&workspace)?);
+        let pre_promotion_members = CurrentMemberSnapshot::load_at(&workspace)?;
+        Ok(Self {
+            workspace,
+            workspace_capability,
+            secrets_dir,
+            trust,
+            key_ctx,
             pre_promotion_members,
             post_promotion_snapshot: Mutex::new(None),
         })
@@ -763,19 +757,7 @@ impl<'a> RewrapSession<'a> {
 
     /// Persist caller-approved trust requests through this session's fixed home.
     pub fn apply_approvals(&self, approvals: Vec<TrustApproval>) -> Result<TrustApprovalOutcome> {
-        let home = self.home.as_ref().ok_or_else(|| {
-            Error::build_invalid_operation_error(
-                "Local state is required to save trust approvals".to_string(),
-            )
-        })?;
-        let trust_dir = self.ensured_trust_directory()?;
-        LocalTrustStore::open_from_anchored_base(home, self.key_ctx.member_handle().clone())
-            .apply_approvals_with_conflict_handling_at(
-                trust_dir,
-                approvals,
-                self.key_ctx,
-                ApprovalConflictHandling::merge(),
-            )
+        self.trust.apply_approvals(self.key_ctx, approvals)
     }
 
     /// Persist one request approval and advance the opaque review to that state.
@@ -1070,7 +1052,7 @@ impl<'a> RewrapSession<'a> {
         let snapshot = self.ensure_post_promotion_snapshot()?;
         let members = snapshot.members().clone();
         let recipients = snapshot.recipients().clone();
-        let store = self.load_store()?;
+        let store = self.trust.load_store(self.key_ctx)?;
         let output = TrustPolicyEvaluator::new(members.clone(), store);
         let input = output.with_members(self.pre_promotion_members.clone());
         Ok(RewrapTrustSnapshot {
@@ -1119,55 +1101,8 @@ impl<'a> RewrapSession<'a> {
     fn load_input_evaluator(&self) -> Result<TrustPolicyEvaluator> {
         Ok(TrustPolicyEvaluator::new(
             self.pre_promotion_members.clone(),
-            self.load_store()?,
+            self.trust.load_store(self.key_ctx)?,
         ))
-    }
-
-    fn load_store(&self) -> Result<Option<crate::service::trust::VerifiedLocalTrustStore>> {
-        let Some(home) = self.home.as_ref() else {
-            return Ok(None);
-        };
-        let Some(trust_dir) = self.opened_trust_directory()? else {
-            return Ok(None);
-        };
-        LocalTrustStore::open_from_anchored_base(home, self.key_ctx.member_handle().clone())
-            .load_verified_at(trust_dir, self.key_ctx.inner().local_keystore_access())
-            .map(|loaded| loaded.map(|loaded| loaded.into_store()))
-    }
-
-    fn opened_trust_directory(&self) -> Result<Option<&OpenDir>> {
-        if let Some(session) = self.trust_session {
-            return Ok(session.trust_dir().map(Arc::as_ref));
-        }
-        if let Some(trust_dir) = self.trust_dir.get() {
-            return Ok(Some(trust_dir.as_ref()));
-        }
-        let Some(home) = self.home.as_ref() else {
-            return Ok(None);
-        };
-        let Some(opened) = open_optional_child_dir(home, TRUST_DIR_NAME)? else {
-            return Ok(None);
-        };
-        let _ = self.trust_dir.set(Arc::new(opened));
-        Ok(self.trust_dir.get().map(Arc::as_ref))
-    }
-
-    fn ensured_trust_directory(&self) -> Result<&OpenDir> {
-        if let Some(session) = self.trust_session {
-            return session
-                .ensured_trust_directory()
-                .map(|directory| directory.as_ref());
-        }
-        if let Some(trust_dir) = self.trust_dir.get() {
-            return Ok(trust_dir.as_ref());
-        }
-        let home = self.home.as_ref().ok_or_else(|| {
-            Error::build_invalid_operation_error(
-                "Local state is required to save trust approvals".to_string(),
-            )
-        })?;
-        let opened = ensure_child_dir_restricted_at(home, TRUST_DIR_NAME)?;
-        Ok(self.trust_dir.get_or_init(|| Arc::new(opened)).as_ref())
     }
 }
 

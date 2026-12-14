@@ -302,11 +302,13 @@ impl CliContext {
     }
 
     fn resolve_member_handle_override(&self, explicit: Option<String>) -> Result<Option<String>> {
-        explicit
-            .or(optional_env(ENV_MEMBER_HANDLE)?)
-            .map(MemberHandle::try_from)
-            .transpose()
-            .map(|handle| handle.map(MemberHandle::into_string))
+        match explicit {
+            Some(value) => Some(value),
+            None => optional_env(ENV_MEMBER_HANDLE)?,
+        }
+        .map(MemberHandle::try_from)
+        .transpose()
+        .map(|handle| handle.map(MemberHandle::into_string))
     }
 
     pub(crate) fn github_user(&self, explicit: Option<String>) -> Result<Option<String>> {

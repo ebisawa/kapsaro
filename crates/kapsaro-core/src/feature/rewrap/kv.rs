@@ -3,6 +3,7 @@
 
 //! Rewrap operations for kv-enc v1 format.
 
+use crate::crypto::types::keys::MasterKey;
 use crate::feature::context::crypto::CryptoContext;
 use crate::feature::kv::rewrite_session::{
     KvRecipientRewriteRequest, RewriteDisclosure, VerifiedKvRewriteSession,
@@ -17,7 +18,7 @@ use crate::model::common::WrapItem;
 use crate::model::kv_enc::verified::VerifiedKvEncDocument;
 use crate::model::public_key::VerifiedRecipientKey;
 use crate::support::time::generate_current_timestamp;
-use crate::Result;
+use crate::{Error, Result};
 use tracing::warn;
 
 use super::{
@@ -30,26 +31,22 @@ struct KvRewrapExecutor<'a> {
     session: VerifiedKvRewriteSession<'a>,
     doc: KvDocumentDraft,
     ctx: &'a RewrapContext<'a>,
-    master_key_state: KvMasterKeyState,
-}
-
-/// Whether the master key still is the one the loaded document was encrypted
-/// with, or a fresh one this rewrap already generated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KvMasterKeyState {
-    Original,
-    Rotated,
+    rotated_key: Option<MasterKey>,
 }
 
 impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
     fn add_recipients(&mut self, recipients: &[String]) -> Result<()> {
         let sid = self.doc.head().sid;
-        let master_key = self.session.unwrap_master_key()?;
+        let master_key = self.rotated_key.as_ref().ok_or_else(|| {
+            Error::build_invalid_operation_error(
+                "Adding KV recipients requires a fresh master key".to_string(),
+            )
+        })?;
         add_kv_recipients(
             &sid,
             self.doc.wrap_mut(),
             recipients,
-            &master_key,
+            master_key,
             self.ctx.target_members(),
         )?;
         self.update_timestamp()
@@ -80,35 +77,18 @@ impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
         }
         current_recipients.retain(|recipient| !recipients.contains(recipient));
         validate_not_empty_recipients(&current_recipients)?;
-        let new_content = self.session.rewrap_kv_with_recipients(
-            Some(self.ctx.target_members()),
-            KvRecipientRewriteRequest {
-                new_recipients: &current_recipients,
-                removed_recipients: recipients,
-                disclosure: RewriteDisclosure::MarkAll,
-            },
-        )?;
-
-        self.rebuild_from_content(&new_content)?;
-        Ok(())
+        self.reencrypt(&current_recipients, recipients, RewriteDisclosure::MarkAll)
     }
 
     fn rotate_key(&mut self) -> Result<()> {
-        if self.master_key_state == KvMasterKeyState::Rotated {
+        if self.rotated_key.is_some() {
             return Ok(());
         }
-        let current_recipients = self.current_recipients();
-        let new_content = self.session.rewrap_kv_with_recipients(
-            Some(self.ctx.target_members()),
-            KvRecipientRewriteRequest {
-                new_recipients: &current_recipients,
-                removed_recipients: &[],
-                disclosure: RewriteDisclosure::KeepPerEntry,
-            },
-        )?;
-
-        self.rebuild_from_content(&new_content)?;
-        Ok(())
+        self.reencrypt(
+            &self.current_recipients(),
+            &[],
+            RewriteDisclosure::KeepPerEntry,
+        )
     }
 
     fn clear_disclosure_history(&mut self) -> Result<()> {
@@ -118,8 +98,12 @@ impl<'a> RewrapExecutor for KvRewrapExecutor<'a> {
 
     fn finalize(mut self) -> Result<String> {
         self.update_timestamp()?;
-        let master_key = self.session.unwrap_master_key()?;
-        self.session.sign(self.doc, &master_key)
+        match self.rotated_key {
+            Some(key) => self.session.sign_rotated(self.doc, &key),
+            None => self
+                .session
+                .sign(self.doc, &self.session.unwrap_master_key()?),
+        }
     }
 }
 
@@ -142,25 +126,26 @@ impl<'a> KvRewrapExecutor<'a> {
             session,
             doc,
             ctx,
-            master_key_state: KvMasterKeyState::Original,
+            rotated_key: None,
         })
     }
 
-    /// Rebuild the document from new kv-enc content (used after remove/rotate).
-    ///
-    /// The content is always the result of a full re-encryption, so the master
-    /// key it carries is a fresh one.
-    fn rebuild_from_content(&mut self, content: &str) -> Result<()> {
-        let kv_content = KvEncContent::new_unchecked(content.to_string());
-        self.session = VerifiedKvRewriteSession::load(
-            &kv_content,
-            self.ctx.member_handle,
-            self.ctx.key_ctx(),
-            self.ctx.options().token_codec,
+    fn reencrypt(
+        &mut self,
+        new_recipients: &[String],
+        removed_recipients: &[String],
+        disclosure: RewriteDisclosure,
+    ) -> Result<()> {
+        let (draft, key) = self.session.rewrap_kv_with_recipients(
+            Some(self.ctx.target_members()),
+            KvRecipientRewriteRequest {
+                new_recipients,
+                removed_recipients,
+                disclosure,
+            },
         )?;
-        let kv_doc = self.session.document();
-        self.doc = self.session.build_unsigned(kv_doc.head().clone())?;
-        self.master_key_state = KvMasterKeyState::Rotated;
+        self.doc = draft;
+        self.rotated_key = Some(key);
         Ok(())
     }
 

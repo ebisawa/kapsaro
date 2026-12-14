@@ -10,7 +10,7 @@ use crate::feature::context::expiry::{
 };
 use crate::format::jcs;
 use crate::format::kem_key::decode_kem_public_key;
-use crate::format::kid::derive_public_key_kid;
+use crate::format::kid::derive_protected_kid;
 use crate::format::public_key::AttestationBodyInput;
 use crate::format::sig_key::decode_sig_public_key;
 use crate::format::signature::SigAlg;
@@ -160,16 +160,7 @@ fn log_public_key_verification(public_key: &PublicKey, context: &str, verificati
 }
 
 fn verify_derived_kid(public_key: &PublicKey) -> Result<()> {
-    let mut protected_without_kid = serde_json::to_value(&public_key.protected)?;
-    let object = protected_without_kid.as_object_mut().ok_or_else(|| {
-        Error::build_verification_error(
-            KID_INVALID_RULE,
-            "PublicKey protected must be a JSON object",
-        )
-    })?;
-    object.remove("kid");
-
-    let derived_kid = derive_public_key_kid(&protected_without_kid)?;
+    let derived_kid = derive_protected_kid(&public_key.protected)?;
     if public_key.protected.kid != derived_kid {
         return Err(Error::build_verification_error(
             KID_INVALID_RULE,

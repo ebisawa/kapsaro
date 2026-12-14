@@ -11,6 +11,7 @@ pub(crate) mod permission;
 pub(crate) mod policy;
 pub(crate) mod read;
 pub(crate) mod relative;
+pub(crate) mod removal;
 pub(crate) mod snapshot;
 #[cfg(test)]
 pub(crate) mod test_umask;

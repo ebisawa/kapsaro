@@ -609,7 +609,7 @@ fn load_optional_public_key_at(
         "PublicKey file",
         |content| parse_public_key_str(content, &format_path_relative_to_cwd(&path)),
     )?;
-    let Some(public_key) = loaded.map(|loaded| loaded.document) else {
+    let Some(public_key) = loaded else {
         return Ok(None);
     };
     ensure_document_states_stored_identity(public_key_identity(&public_key), member, kid, &path)?;

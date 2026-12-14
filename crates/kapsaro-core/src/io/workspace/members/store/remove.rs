@@ -9,9 +9,14 @@ use super::super::paths::{
     open_status_dir_at, MemberStatus,
 };
 use crate::support::fs::lock::with_exclusive_locked_directory;
-use crate::support::fs::relative::{
-    open_dir_identity, remove_file_at, rename_child_noreplace_unsynced_at, sync_directory_at,
-    unique_write_staging_name, DirectoryFd, OpenDir, RemovedEntry,
+use crate::support::fs::relative::{open_dir_identity, DirectoryFd, OpenDir, RemovedEntry};
+use crate::support::fs::removal::{
+    remove_reviewed_file_at, Mismatch, Restoration, SnapshotRemoval,
+};
+#[cfg(test)]
+pub(crate) use crate::support::fs::removal::{
+    set_post_quarantine_hook as set_member_post_quarantine_hook,
+    set_pre_quarantine_hook as set_member_pre_quarantine_hook,
 };
 use crate::support::fs::snapshot::{load_optional_regular_file_snapshot_at, RegularFileSnapshot};
 use crate::support::path::format_finding_path;
@@ -81,72 +86,48 @@ impl ReviewedMemberDocument {
         with_exclusive_locked_directory(self.members_root.as_ref(), |members_dir| {
             let active_dir = open_status_dir_at(members_dir, MemberStatus::Active)?;
             self.ensure_reviewed_active_directory(&active_dir)?;
-            if !self.reviewed.still_holds(&active_dir, &file_name)? {
-                return Err(self.changed_since_review_error());
+            match remove_reviewed_file_at(&active_dir, &file_name, &self.reviewed)? {
+                SnapshotRemoval::Changed => Err(self.changed_since_review_error()),
+                SnapshotRemoval::QuarantineFailed(error) => {
+                    Err(quarantine_failed_error(&active_dir, &file_name, &error))
+                }
+                SnapshotRemoval::Unverified {
+                    reason,
+                    restoration,
+                } => Err(self.restoration_error(&active_dir, &file_name, reason, restoration)),
+                SnapshotRemoval::Unlink { quarantine, result } => {
+                    report_quarantined_member_removal(&active_dir, &file_name, &quarantine, result)
+                }
             }
-            let quarantine = self.quarantine_reviewed_document(&active_dir, &file_name)?;
-            report_quarantined_member_removal(
-                &active_dir,
-                &file_name,
-                &quarantine,
-                remove_file_at(&active_dir, &quarantine),
-            )
         })
     }
 
-    /// Move the named entry aside and verify the move took the reviewed bytes.
-    fn quarantine_reviewed_document(
+    fn restoration_error(
         &self,
         active_dir: &OpenDir,
         file_name: &str,
-    ) -> Result<String> {
-        let quarantine = unique_write_staging_name(file_name);
-        run_member_pre_quarantine_hook();
-        rename_child_noreplace_unsynced_at(active_dir, file_name, &quarantine)
-            .map_err(|error| quarantine_failed_error(active_dir, file_name, &error))?;
-        run_member_post_quarantine_hook();
-        match self.reviewed.still_holds(active_dir, &quarantine) {
-            Ok(true) => Ok(quarantine),
-            Ok(false) => Err(self.restore_unreviewed_document(
-                active_dir,
-                file_name,
-                &quarantine,
-                "another document stood at its name",
-            )),
-            Err(error) => Err(self.restore_unreviewed_document(
-                active_dir,
-                file_name,
-                &quarantine,
-                &format!(
-                    "the moved entry could not be identified: {}",
-                    error.format_user_message()
-                ),
-            )),
-        }
-    }
-
-    /// Restore an entry the review did not authorize this removal to delete.
-    fn restore_unreviewed_document(
-        &self,
-        active_dir: &OpenDir,
-        file_name: &str,
-        quarantine: &str,
-        reason: &str,
+        reason: Mismatch,
+        restoration: Restoration,
     ) -> Error {
+        let reason = match reason {
+            Mismatch::Replaced => "another document stood at its name".to_string(),
+            Mismatch::Unreadable(error) => format!(
+                "the moved entry could not be identified: {}",
+                error.format_user_message()
+            ),
+        };
         let changed = format!(
             "Active member '{}' changed since review and must be reviewed again: {reason}",
             self.member_handle
         );
-        if let Err(error) = rename_child_noreplace_unsynced_at(active_dir, quarantine, file_name) {
-            return unrestored_member_document_error(
-                active_dir, file_name, quarantine, &changed, &error,
-            );
-        }
-        match sync_directory_at(active_dir) {
-            Ok(()) => Error::build_invalid_operation_error(format!(
+        match restoration {
+            Restoration::Failed { quarantine, error } => unrestored_member_document_error(
+                active_dir, file_name, &quarantine, &changed, &error,
+            ),
+            Restoration::Restored => Error::build_invalid_operation_error(format!(
                 "{changed}. The document was restored under its original name and nothing was deleted."
             )),
-            Err(error) => Error::build_io_error(format!(
+            Restoration::Unpersisted(error) => Error::build_io_error(format!(
                 "{changed}. The document was restored under its original name and nothing was deleted, but the directory entry was not persisted: {}",
                 error.format_user_message()
             )),
@@ -246,46 +227,4 @@ fn unpersisted_removal_error(active_dir: &OpenDir, file_name: &str, error: &Erro
 
 fn missing_active_member_error(member_handle: &str) -> Error {
     Error::build_not_found_error(format!("Member '{}' not found in active/", member_handle))
-}
-
-#[cfg(test)]
-thread_local! {
-    static MEMBER_PRE_QUARANTINE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-    static MEMBER_POST_QUARANTINE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-fn run_member_pre_quarantine_hook() {
-    MEMBER_PRE_QUARANTINE_HOOK.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
-        }
-    });
-}
-
-#[cfg(not(test))]
-fn run_member_pre_quarantine_hook() {}
-
-#[cfg(test)]
-fn run_member_post_quarantine_hook() {
-    MEMBER_POST_QUARANTINE_HOOK.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
-        }
-    });
-}
-
-#[cfg(not(test))]
-fn run_member_post_quarantine_hook() {}
-
-#[cfg(test)]
-pub(crate) fn set_member_pre_quarantine_hook(hook: impl FnOnce() + 'static) {
-    MEMBER_PRE_QUARANTINE_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
-}
-
-#[cfg(test)]
-pub(crate) fn set_member_post_quarantine_hook(hook: impl FnOnce() + 'static) {
-    MEMBER_POST_QUARANTINE_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
 }

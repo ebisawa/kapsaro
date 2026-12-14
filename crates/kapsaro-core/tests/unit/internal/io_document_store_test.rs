@@ -37,7 +37,7 @@ fn test_document_store_warns_about_an_insecure_document_and_parses_it() {
 
     let guard = LocalStateWarningGuard::new();
     let loaded =
-        document_store::load_required_at(&home, &path, &[], 1024, "secret document", |content| {
+        document_store::load_optional_at(&home, &path, &[], 1024, "secret document", |content| {
             parser_called.set(true);
             parse_text(content)
         })
@@ -45,7 +45,7 @@ fn test_document_store_warns_about_an_insecure_document_and_parses_it() {
     let warnings = guard.take_reasons();
 
     assert!(parser_called.get());
-    assert_eq!(loaded.document, "loaded");
+    assert_eq!(loaded.as_deref(), Some("loaded"));
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains("Insecure permissions 0644"),
@@ -225,7 +225,7 @@ fn test_document_store_default_load_on_parse_failure_does_not_leak_the_source_te
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
     let error = with_locked_workspace_dir(temp_dir.path(), |dir| {
-        document_store::load_required_at(dir, &path, &[], 1024, "private document", fail_to_parse)
+        document_store::load_optional_at(dir, &path, &[], 1024, "private document", fail_to_parse)
     })
     .unwrap_err();
 
@@ -235,7 +235,7 @@ fn test_document_store_default_load_on_parse_failure_does_not_leak_the_source_te
 
 #[cfg(unix)]
 #[test]
-fn test_document_store_default_load_discards_the_serialized_source_text() {
+fn test_document_store_default_load_returns_the_parsed_value() {
     let temp_dir = TempDir::new().unwrap();
     fs::set_permissions(temp_dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let path = temp_dir.path().join("private.json");
@@ -243,15 +243,13 @@ fn test_document_store_default_load_discards_the_serialized_source_text() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
     let loaded = with_locked_workspace_dir(temp_dir.path(), |dir| {
-        document_store::load_required_at(dir, &path, &[], 1024, "private document", parse_text)
+        document_store::load_optional_at(dir, &path, &[], 1024, "private document", |text| {
+            Ok(text.len())
+        })
     })
     .unwrap();
 
-    assert_eq!(loaded.document, "private-key-material");
-    assert_eq!(
-        loaded.raw_content, None,
-        "key documents must not carry their plaintext past parsing"
-    );
+    assert_eq!(loaded, Some("private-key-material".len()));
 }
 
 #[cfg(unix)]
@@ -264,7 +262,7 @@ fn test_document_store_raw_retaining_load_keeps_the_serialized_source_text() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
     let loaded = with_locked_workspace_dir(temp_dir.path(), |dir| {
-        document_store::load_required_with_raw_at(
+        document_store::load_optional_with_raw_at(
             dir,
             &path,
             &[],
@@ -275,5 +273,5 @@ fn test_document_store_raw_retaining_load_keeps_the_serialized_source_text() {
     })
     .unwrap();
 
-    assert_eq!(loaded.raw_content.as_deref(), Some("reviewed-bytes"));
+    assert_eq!(loaded.unwrap().raw_content, "reviewed-bytes");
 }

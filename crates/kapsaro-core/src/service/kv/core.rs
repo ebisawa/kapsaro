@@ -548,7 +548,7 @@ fn build_kv_write_context(key_ctx: &KeyContext) -> KvWriteContext<'_> {
     KvWriteContext::new(key_ctx.member_handle(), key_ctx.inner())
 }
 
-fn into_internal_entries(entries: Vec<KvInputEntry>) -> Vec<InternalKvInputEntry> {
+pub(super) fn into_internal_entries(entries: Vec<KvInputEntry>) -> Vec<InternalKvInputEntry> {
     entries
         .into_iter()
         .map(KvInputEntry::into_internal)
@@ -567,10 +567,6 @@ impl KvInputEntry {
     /// Return the entry key.
     pub fn key(&self) -> &str {
         &self.key
-    }
-
-    pub(crate) fn into_secret_parts(self) -> (String, SecretString) {
-        (self.key, self.value)
     }
 
     fn into_internal(self) -> InternalKvInputEntry {

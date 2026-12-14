@@ -93,7 +93,7 @@ where
         CONFIG_FILE_SUBJECT,
         |content| parse_toml_table(content, &path),
     )?;
-    Ok(loaded.map(|loaded| loaded.document).unwrap_or_default())
+    Ok(loaded.unwrap_or_default())
 }
 
 fn parse_toml_table(content: &str, path: &Path) -> Result<toml::Table> {

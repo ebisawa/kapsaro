@@ -364,22 +364,22 @@ fn test_decrypt_file_enc_roundtrip_with_out() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HKDF-SHA256: key possession: extract artifact key schedule format=file",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HKDF-SHA256: key possession: expand mac key format=file",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HMAC-SHA256: key possession: build verification message format=file",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[CRYPTO] HMAC-SHA256: key possession: verify tag format=file",
         ))
-        .stdout(predicate::str::contains("domain=kapsaro:context").not())
-        .stdout(predicate::str::contains("body_bytes_len=").not())
-        .stdout(predicate::str::contains("expected_tag_len=").not())
-        .stdout(predicate::str::contains("SECRET_VALUE=hello_world").not())
+        .stderr(predicate::str::contains("domain=kapsaro:context").not())
+        .stderr(predicate::str::contains("body_bytes_len=").not())
+        .stderr(predicate::str::contains("expected_tag_len=").not())
+        .stderr(predicate::str::contains("SECRET_VALUE=hello_world").not())
         .stderr(predicate::str::contains("Decrypted to:"))
         .stderr(predicate::str::contains("decrypted.txt"));
 
@@ -592,6 +592,7 @@ fn test_decrypt_stdin_with_stdout_writes_bytes_to_stdout() {
         .arg("decrypt")
         .arg("--stdin")
         .arg("--stdout")
+        .arg("--debug")
         .arg("--member-handle")
         .arg(TEST_MEMBER_HANDLE)
         .arg("--workspace")
@@ -672,4 +673,27 @@ fn test_decrypt_rejects_input_and_stdin_together() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("--stdin").and(predicate::str::contains("<INPUT>")));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_decrypt_accepts_lowercase_display_kid() {
+    let fixture = setup_unapproved_file_read_fixture();
+    let display_kid = format_kid_display(&fixture.unapproved_kid).unwrap();
+
+    cmd()
+        .arg("decrypt")
+        .arg(&fixture.artifact_path)
+        .arg("--stdout")
+        .arg("--member-handle")
+        .arg(fixture.unapproved_member_handle)
+        .arg("--kid")
+        .arg(display_kid.to_ascii_lowercase())
+        .arg("--workspace")
+        .arg(&fixture.workspace)
+        .env("KAPSARO_HOME", fixture.home.path())
+        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_identity)
+        .assert()
+        .success()
+        .stdout("MUST_NOT_BE_DECRYPTED\n");
 }

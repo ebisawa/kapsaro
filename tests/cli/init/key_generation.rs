@@ -68,7 +68,7 @@ fn test_init_with_debug_option_logs_crypto_trace() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CRYPTO] SSH: sign_sshsig"));
+        .stderr(predicate::str::contains("[CRYPTO] SSH: sign_sshsig"));
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn test_init_with_rust_log_debug_logs_crypto_trace() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CRYPTO] SSH: sign_sshsig"));
+        .stderr(predicate::str::contains("[CRYPTO] SSH: sign_sshsig"));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn test_init_with_verbose_option_does_not_log_crypto_trace() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CRYPTO] SSH: sign_sshsig").not());
+        .stderr(predicate::str::contains("[CRYPTO] SSH: sign_sshsig").not());
 }
 
 #[test]

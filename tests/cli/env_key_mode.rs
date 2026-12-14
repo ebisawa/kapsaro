@@ -444,16 +444,16 @@ fn test_env_key_run_debug_logs_env_key_stages_without_secrets() {
         .env("RUST_LOG", "warn")
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CTX] execution mode=env-key"))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains("[CTX] execution mode=env-key"))
+        .stderr(predicate::str::contains(
             "[ENV_KEY] load private key: start",
         ))
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "[ENV_KEY] cleanup private key environment",
         ))
-        .stdout(predicate::str::contains("env-key-debug-secret-value").not())
-        .stdout(predicate::str::contains(&exported_key).not())
-        .stdout(predicate::str::contains(TEST_PASSWORD).not());
+        .stderr(predicate::str::contains("env-key-debug-secret-value").not())
+        .stderr(predicate::str::contains(&exported_key).not())
+        .stderr(predicate::str::contains(TEST_PASSWORD).not());
 }
 
 // ============================================================================

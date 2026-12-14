@@ -80,7 +80,7 @@ fn local_key_request(
 ) -> Result<LocalKeyContextRequest> {
     let mut request = LocalKeyContextRequest::new(member, context.ssh_signing_inputs()?);
     if let Some(kid) = kid {
-        request = request.with_kid(Kid::try_from(kid.to_string())?);
+        request = request.with_kid(Kid::from_user_input(kid)?);
     }
     Ok(request)
 }

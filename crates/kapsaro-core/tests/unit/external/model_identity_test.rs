@@ -29,6 +29,26 @@ fn test_member_handle_serde_roundtrip() {
 const CANONICAL_KID: &str = "RDKJ8YHMPPJHW7QC3446GPNXHNRTX61N";
 
 #[test]
+fn test_kid_from_user_input_normalizes_complete_ids() {
+    for input in [
+        CANONICAL_KID,
+        "RDKJ-8YHM-PPJH-W7QC-3446-GPNX-HNRT-X61N",
+        "rdkj8yhmppjhw7qc3446gpnxhnrtx61n",
+        "rdkj-8YHM-ppjh-W7QC-3446-gpnx-HNRT-x61n",
+    ] {
+        assert_eq!(Kid::from_user_input(input).unwrap().as_str(), CANONICAL_KID);
+    }
+}
+
+#[test]
+fn test_kid_from_user_input_incomplete_or_invalid_error() {
+    for input in ["RDKJ-8YHM", "RDKJ8YHMPPJHW7QC3446GPNXHNRTX61!"] {
+        let error = Kid::from_user_input(input).unwrap_err();
+        assert_eq!(error.kind(), kapsaro_core::ErrorKind::InvalidArgument);
+    }
+}
+
+#[test]
 fn test_kid_constructors_accept_canonical_form_without_rewriting() {
     let from_new = Kid::new(CANONICAL_KID).unwrap();
     let from_try_from = Kid::try_from(CANONICAL_KID).unwrap();

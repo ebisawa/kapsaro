@@ -16,7 +16,7 @@ use crate::service::kv::mutation::{
     reevaluate_mutation_write_plan_after_review, reset_authorized_mutation_count,
     resolve_mutation_write_plan, set_kv_command_with_recipient_set_confirmation,
     set_post_authorized_mutation_hook, set_post_recipient_approval_hook,
-    unset_kv_command_with_recipient_set_confirmation, MutationWriteTrustPlan,
+    unset_kv_command_with_recipient_set_confirmation, KvImport, MutationWriteTrustPlan,
 };
 use crate::service::trust::management::{remove_known_key_command, remove_recipient_set_command};
 use crate::service::trust::review::{
@@ -299,14 +299,12 @@ fn test_execute_import_uses_recipient_key_approval_saved_by_same_command() {
         set_kv_with_approved_member_set(&initial, vec![kv_input("KEY1", "old")]).unwrap();
         remove_bob_known_key(&options, temp_dir.path());
 
+        let input = KvImport::parse("KEY1=new\nKEY2=added\n").unwrap();
         let plan = evaluate_write_plan(&execution, None, true);
         let plan = approve_recipient_keys_and_reevaluate(plan);
-        let imported = import_kv_command_with_recipient_set_confirmation(
-            &plan,
-            "KEY1=new\nKEY2=added\n",
-            |_, _| Ok(true),
-        )
-        .unwrap();
+        let imported =
+            import_kv_command_with_recipient_set_confirmation(&plan, &input, |_, _| Ok(true))
+                .unwrap();
 
         let values = read_kv_values(&options, KvReadMode::All);
         assert_eq!(imported, 2);
@@ -1300,13 +1298,11 @@ fn test_import_kv_overwrites_existing_key() {
         let initial = evaluate_write_plan(&execution, None, true);
         set_kv_with_approved_member_set(&initial, vec![kv_input("API_KEY", "old_value")]).unwrap();
 
+        let input = KvImport::parse("API_KEY=new_value\n").unwrap();
         let import = evaluate_write_plan(&execution, None, true);
-        let imported = import_kv_command_with_recipient_set_confirmation(
-            &import,
-            "API_KEY=new_value\n",
-            |_, _| Ok(true),
-        )
-        .unwrap();
+        let imported =
+            import_kv_command_with_recipient_set_confirmation(&import, &input, |_, _| Ok(true))
+                .unwrap();
 
         let values = read_kv_values(&options, KvReadMode::Single("API_KEY"));
         assert_eq!(imported, 1);

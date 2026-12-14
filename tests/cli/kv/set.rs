@@ -61,9 +61,9 @@ fn test_set_debug_logs_without_the_secret_value() {
         .env("KAPSARO_SSH_IDENTITY", ssh_priv.to_str().unwrap())
         .assert()
         .success()
-        .stdout(predicate::str::contains("[CLI] command=set"))
-        .stdout(predicate::str::contains("[TRUST] write gate:"))
-        .stdout(predicate::str::contains("do-not-log-this-token").not());
+        .stderr(predicate::str::contains("[CLI] command=set"))
+        .stderr(predicate::str::contains("[TRUST] write gate:"))
+        .stderr(predicate::str::contains("do-not-log-this-token").not());
 }
 
 #[cfg(unix)]

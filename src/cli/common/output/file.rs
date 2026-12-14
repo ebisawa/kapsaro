@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::prompt::confirm_destructive_action;
 use kapsaro_core::api::file::{save_decrypted_bytes, save_encrypted_text, FileOutputTarget};
 use kapsaro_core::{Error, Result};
 
@@ -63,6 +64,17 @@ fn extract_input_filename(input_path: &Path) -> Result<&str> {
         )));
     }
     Ok(input_filename)
+}
+
+pub(crate) fn confirm_encrypted_overwrite(path: &Path) -> Result<()> {
+    let path = format_path_relative_to_cwd(path);
+    confirm_destructive_action(
+        false,
+        &format!("Output {path:?} already exists. Overwrite?"),
+        format!("Output {path:?} already exists. Choose a different path with --out."),
+        "Encryption cancelled.",
+    )?;
+    Ok(())
 }
 
 pub(crate) fn save_encrypted_output(

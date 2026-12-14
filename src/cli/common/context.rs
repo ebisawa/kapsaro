@@ -430,12 +430,20 @@ impl CliContext {
         }
     }
 
+    fn expand_tilde(&self, path: &Path) -> Result<PathBuf> {
+        let Ok(suffix) = path.strip_prefix("~") else {
+            return Ok(path.to_path_buf());
+        };
+        let home = self.resolve_home()?.ok_or_else(home_required_error)?;
+        Ok(home.join(suffix))
+    }
+
     fn ssh_identity(&self, method: SshSigningMethod) -> Result<Option<PathBuf>> {
         if let Some(path) = &self.common.identity {
-            return Ok(Some(path.clone()));
+            return self.expand_tilde(path).map(Some);
         }
         if let Some(path) = optional_env(ENV_SSH_IDENTITY)? {
-            return expand_tilde(&path, self.resolve_home()?).map(Some);
+            return self.expand_tilde(Path::new(&path)).map(Some);
         }
         if let Some(path) = self
             .optional_local_state()?
@@ -443,7 +451,7 @@ impl CliContext {
             .transpose()?
             .and_then(|config| config.get("ssh_identity"))
         {
-            return expand_tilde(path, self.resolve_home()?).map(Some);
+            return self.expand_tilde(Path::new(path)).map(Some);
         }
         match method {
             SshSigningMethod::SshAgent => Ok(None),
@@ -558,8 +566,8 @@ impl CliContext {
             .map(LocalStateSession::load_config)
             .transpose()?
             .and_then(|config| config.get("workspace"))
-            .map(|path| expand_tilde(path, self.resolve_home()?).map(Some))
-            .unwrap_or(Ok(None))
+            .map(|path| self.expand_tilde(Path::new(path)))
+            .transpose()
     }
 
     fn doctor_selection(
@@ -654,16 +662,6 @@ fn optional_env(key: &str) -> Result<Option<String>> {
             "{key} environment variable contains invalid UTF-8"
         ))),
     }
-}
-
-fn expand_tilde(value: &str, home: Option<&Path>) -> Result<PathBuf> {
-    if value == "~" {
-        return home.map(Path::to_path_buf).ok_or_else(home_required_error);
-    }
-    if let Some(suffix) = value.strip_prefix("~/") {
-        return Ok(home.ok_or_else(home_required_error)?.join(suffix));
-    }
-    Ok(PathBuf::from(value))
 }
 
 fn environment_expansion_values() -> BTreeMap<String, String> {

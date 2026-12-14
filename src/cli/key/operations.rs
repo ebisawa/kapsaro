@@ -108,7 +108,7 @@ pub(super) fn run_export_private(args: ExportArgs) -> Result<()> {
     let member_handle =
         resolve_required_cli_member_handle(&context, args.member.member_handle.clone(), false)?;
     let member = MemberHandle::try_from(member_handle.clone())?;
-    let requested_kid = args.kid.clone().map(Kid::try_from).transpose()?;
+    let requested_kid = args.kid.as_deref().map(Kid::from_user_input).transpose()?;
     let store = context.local_state()?.require_key_store(&member)?;
     let ssh_inputs = context.ssh_signing_inputs()?;
     let (selected_kid, ssh_ctx) =

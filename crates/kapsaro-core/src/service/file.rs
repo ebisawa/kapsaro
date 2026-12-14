@@ -5,7 +5,7 @@
 
 mod core;
 mod input;
-pub use input::FileInputTarget;
+pub use input::{load_plaintext_stream, FileInputTarget};
 pub(crate) mod output;
 pub use output::FileOutputTarget;
 

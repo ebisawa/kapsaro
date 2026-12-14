@@ -15,7 +15,7 @@ pub(crate) use execution::{authorized_mutation_count, reset_authorized_mutation_
 pub use execution::{
     import_kv_command_with_recipient_set_confirmation,
     set_kv_command_with_recipient_set_confirmation,
-    unset_kv_command_with_recipient_set_confirmation,
+    unset_kv_command_with_recipient_set_confirmation, KvImport,
 };
 #[cfg(test)]
 pub(crate) use execution::{set_post_authorized_mutation_hook, set_post_recipient_approval_hook};

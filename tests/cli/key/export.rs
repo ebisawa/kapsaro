@@ -184,6 +184,28 @@ fn test_key_export_accepts_display_kid() {
 }
 
 #[test]
+fn test_key_export_private_selects_inactive_key_by_lowercase_display_kid() {
+    let home = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _, _) = generate_temp_ssh_keypair();
+    generate_exportable_private_key(&home, &ssh_priv, TEST_MEMBER_HANDLE);
+    let first_kid = find_kid_in_member_dir(&home.path().join("keys").join(TEST_MEMBER_HANDLE));
+    let display_kid = format_kid_display(&first_kid).unwrap();
+    generate_exportable_private_key(&home, &ssh_priv, TEST_MEMBER_HANDLE);
+
+    cmd()
+        .args(["key", "export", "--private", "--stdout"])
+        .arg(display_kid.to_ascii_lowercase())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv)
+        .write_stdin("strong-password-42-xx\nstrong-password-42-xx\n")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(display_kid));
+}
+
+#[test]
 fn test_key_export_private_rejects_short_password_by_default() {
     let temp_dir = setup_secret_home();
     let (ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();

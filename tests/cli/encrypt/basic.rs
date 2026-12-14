@@ -74,3 +74,17 @@ fn test_encrypt_no_active_members_error() {
         err_msg
     );
 }
+
+#[test]
+fn test_encrypt_validates_destination_before_reading_stdin() {
+    // A directory descriptor makes any premature read fail immediately.
+    let directory = tempfile::tempdir().unwrap();
+    let output = crate::cli::common::kapsaro_std_cmd()
+        .args(["encrypt", "--stdin"])
+        .stdin(fs::File::open(directory.path()).unwrap())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--stdin requires either --out or --stdout"));
+}

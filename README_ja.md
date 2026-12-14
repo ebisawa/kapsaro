@@ -106,8 +106,10 @@ kapsaro init --member-handle alice@example.com
 ### 2. シークレットの追加
 
 ```bash
-# 個別に追加
-kapsaro set DATABASE_URL "postgres://user:pass@localhost/mydb"
+# 個別に追加（値はプロンプトに入力する。入力した文字は表示されない）
+kapsaro set DATABASE_URL
+
+# 値を引数で渡すこともできる（シェル履歴に残る）
 kapsaro set API_KEY "sk-your-api-key"
 
 # または既存の .env ファイルを一括インポート

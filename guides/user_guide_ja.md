@@ -291,11 +291,13 @@ Ready! Commit .kapsaro/ to your repository.
 
 #### ステップ 3: 最初のシークレットを追加
 
-以下の値は例です。実際の資格情報は、シェル履歴やプロセス引数に残さないよう、[画面に表示しない標準入力](#secret-input) から登録してください。
+以下の値は例です。実際の資格情報は、シェル履歴やプロセス引数に残さないよう、[画面に表示しない入力](#secret-input)から登録してください。
 
 ```bash
-# 個別にシークレットを追加
-kapsaro set DATABASE_URL "postgres://user:pass@localhost/mydb"
+# 個別にシークレットを追加（値はプロンプトに入力する。入力した文字は表示されない）
+kapsaro set DATABASE_URL
+
+# 値を引数で渡すこともできる（シェル履歴に残る）
 kapsaro set API_KEY "sk-your-api-key"
 
 # または既存の .env ファイルを一括インポート
@@ -418,25 +420,27 @@ kapsaro set -n prod DATABASE_URL "postgres://user:pass@prod/db"
 名前付きストア（`dev`、`staging`、`prod` など）は、同じワークスペースのメンバー向けに秘密情報を整理するためのものです。受信者には `members/active/` のメンバーを使うため、メンバー変更後は `rewrap` で既存ファイルを同期してください。同期していない既存ファイルへの `set`、`unset`、`import` は失敗し、`rewrap` を案内します。アクセスできる人を分ける場合は、別のメンバー構成を持つワークスペースを作成し、明示的に指定します。
 
 ```bash
-kapsaro set --workspace .kapsaro-prod -n prod DATABASE_URL --stdin
+kapsaro set --workspace .kapsaro-prod -n prod DATABASE_URL
 kapsaro run --workspace .kapsaro-prod -n prod -- ./my-app
 ```
 
 <a id="secret-input"></a>
 
-機密性の高いトークンやパスワードは、コマンド引数とシェル履歴に残さないよう必ず `--stdin` から入力してください。Bash で入力した文字を画面に表示しないようにするには、次を実行します。
+機密性の高いトークンやパスワードは、コマンド引数とシェル履歴に残さないよう、VALUE を省略して実行してください。対話端末では値を 2 回入力するよう求められ、入力した文字は画面に表示されません。
 
 ```bash
-(
-  set -eu
-  terminal_state=$(stty -g)
-  trap 'stty "$terminal_state"' EXIT
-  stty -echo
-  kapsaro set SECRET_TOKEN --stdin
-)
+kapsaro set SECRET_TOKEN
+Value:
+Confirm value:
 ```
 
-値を入力して Enter を押し、Ctrl+D を押すことで入力を完了できます。
+1 回目と 2 回目の入力が一致しない場合や、空の値を入力した場合は、何も保存せずに失敗します。Ctrl+C で入力を中断した場合も、何も保存しません。入力した文字はそのまま値になります。Backspace で直前の 1 文字を消せますが、Ctrl+U などの編集キーは使えず、押すとその文字コードが値に含まれます。プロンプトで入力できるのは 1 行の値です。複数行の値（PEM 形式の証明書など）やファイルの内容は、`--stdin` で渡してください。
+
+```bash
+kapsaro set TLS_CERT --stdin < ./server.pem
+```
+
+パイプで入力を渡す場合や CI のスクリプトなど、対話端末がない環境で VALUE も `--stdin` も省略すると、入力を待たずに失敗します。
 
 ### エントリの削除
 
@@ -727,10 +731,10 @@ kapsaro rewrap
 
 1. 離脱メンバーが閲覧できた資格情報を特定します。
 2. 発行元でトークン、パスワード、証明書を失効・再発行します。
-3. 新しい値を `--stdin` 経由で Kapsaro に反映します。
+3. 新しい値を[画面に表示しない入力](#secret-input)で Kapsaro に反映します。
    ```bash
-   kapsaro set API_KEY --stdin
-   kapsaro set DATABASE_PASSWORD --stdin
+   kapsaro set API_KEY
+   kapsaro set DATABASE_PASSWORD
    ```
 4. 対象の値をすべて更新し、利用者が共有後の更新を確認したら、必要に応じて開示履歴を消去します。
    ```bash
@@ -1122,8 +1126,8 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 
 4. 他方の変更を `set` と `unset` で再適用します。
    ```bash
-   kapsaro set DATABASE_URL --stdin
-   kapsaro set API_TOKEN --stdin
+   kapsaro set DATABASE_URL
+   kapsaro set API_TOKEN
    kapsaro unset OLD_KEY
    ```
 
@@ -1169,6 +1173,7 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 | 初期設定 | `kapsaro init [--no-pqc]` | ワークスペースを初期化し、初期メンバーを登録。`--no-pqc` で新規生成する鍵を従来の方式（X25519 と Ed25519）にする |
 | | `kapsaro join [--no-pqc]` | 既存ワークスペースへの参加申請を作成。`--no-pqc` で新規生成する鍵を従来の方式（X25519 と Ed25519）にする |
 | KV 操作 | `kapsaro set <KEY> <VALUE>` | シークレットを追加または更新 |
+| | `kapsaro set <KEY>` | 値をプロンプトで 2 回入力して追加または更新（入力した文字は表示されない） |
 | | `kapsaro set <KEY> --stdin` | 標準入力からシークレットを入力 |
 | | `kapsaro get <KEY>` | 特定のシークレットを復号して表示 |
 | | `kapsaro get --all` | すべてのシークレットを復号して表示 |

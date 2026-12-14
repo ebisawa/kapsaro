@@ -4,8 +4,8 @@
 //! Integration tests for `key export` command
 
 use crate::cli::common::{
-    cmd, generate_temp_ssh_keypair, setup_secret_home, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
-    TEST_MEMBER_HANDLE,
+    cmd, generate_temp_ssh_keypair, kapsaro_std_cmd, run_command_with_pty_script,
+    setup_secret_home, PtyScript, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
 };
 use crate::cli::key::{find_kid_in_member_dir, install_secondary_member_fixture};
 use console::strip_ansi_codes;
@@ -630,4 +630,85 @@ fn test_key_export_private_warns_about_a_public_key_others_can_read() {
     assert!(export_file.exists());
 
     drop(ssh_temp);
+}
+
+#[cfg(unix)]
+fn build_private_key_export_command(
+    temp_dir: &TempDir,
+    ssh_priv: &std::path::Path,
+    export_file: &std::path::Path,
+) -> std::process::Command {
+    let mut command = kapsaro_std_cmd();
+    command
+        .args(["key", "export", "--private", "--member-handle"])
+        .arg(TEST_MEMBER_HANDLE)
+        .arg("--out")
+        .arg(export_file)
+        .env("KAPSARO_HOME", temp_dir.path())
+        .env("KAPSARO_SSH_IDENTITY", ssh_priv);
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn test_key_export_private_hidden_password_prompt_writes_file() {
+    let long_password: &[u8] = b"a-long-export-password-0123456789\r";
+    let temp_dir = setup_secret_home();
+    let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+    generate_exportable_private_key(&temp_dir, &ssh_priv, TEST_MEMBER_HANDLE);
+    let export_file = temp_dir.path().join("portable-private-key.txt");
+    let mut command = build_private_key_export_command(&temp_dir, &ssh_priv, &export_file);
+
+    let result = run_command_with_pty_script(
+        &mut command,
+        &[
+            ("Enter password for key export: ", long_password),
+            ("Confirm password: ", long_password),
+        ],
+    );
+
+    assert!(result.status.success(), "export failed:\n{}", result.output);
+    assert!(export_file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_key_export_private_hidden_password_prompt_rejected_entry_fails() {
+    let long_password: &[u8] = b"a-long-export-password-0123456789\r";
+    let cases: [(PtyScript, &str); 2] = [
+        (
+            &[
+                ("Enter password for key export: ", long_password),
+                ("Confirm password: ", b"another-password-0123456789\r"),
+            ],
+            "do not match",
+        ),
+        (
+            &[("Enter password for key export: ", b"partial\x03")],
+            "cancelled",
+        ),
+    ];
+    for (script, expected_output) in cases {
+        let temp_dir = setup_secret_home();
+        let (_ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+        generate_exportable_private_key(&temp_dir, &ssh_priv, TEST_MEMBER_HANDLE);
+        let export_file = temp_dir.path().join("portable-private-key.txt");
+        let mut command = build_private_key_export_command(&temp_dir, &ssh_priv, &export_file);
+
+        let result = run_command_with_pty_script(&mut command, script);
+
+        assert!(
+            !result.status.success(),
+            "export must fail for script {script:?}"
+        );
+        assert!(
+            result.output.contains(expected_output),
+            "output must contain {expected_output:?} for script {script:?}:\n{}",
+            result.output
+        );
+        assert!(
+            !export_file.exists(),
+            "export file must not exist for script {script:?}"
+        );
+    }
 }

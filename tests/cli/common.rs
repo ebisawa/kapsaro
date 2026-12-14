@@ -30,7 +30,7 @@ pub use execution::cmd;
 #[cfg(unix)]
 pub use execution::{
     kapsaro_bin, kapsaro_std_cmd, run_command_with_optional_prompt_pty, run_command_with_pty,
-    run_command_with_pty_script, run_command_with_pty_script_at_prompt,
+    run_command_with_pty_script, run_command_with_pty_script_at_prompt, PtyScript,
 };
 pub use kapsaro_test_support::constants::{
     ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE, TEST_MEMBER_HANDLE,

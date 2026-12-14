@@ -178,11 +178,15 @@ pub fn run_command_with_pty_script_at_prompt(
     session.finish()
 }
 
+/// Ordered (prompt, input) pairs answered by a scripted PTY session.
+#[cfg(unix)]
+pub type PtyScript<'a> = &'a [(&'a str, &'a [u8])];
+
 /// Runs a command through a PTY, stepping through multiple (prompt, input) pairs, then waits for exit.
 #[cfg(unix)]
 pub fn run_command_with_pty_script(
     command: &mut StdCommand,
-    prompts: &[(&str, &[u8])],
+    prompts: PtyScript,
 ) -> PtyCommandResult {
     let mut session = PtySession::spawn(command);
     for (prompt, input) in prompts {

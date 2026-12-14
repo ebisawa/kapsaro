@@ -5,6 +5,7 @@
 
 use crate::cli::common::command::resolve_required_cli_member_handle;
 use crate::cli::common::context::CliContext;
+use crate::cli::common::hidden_input::{prompt_hidden_value, HiddenPrompts};
 use crate::cli::common::key_context::load_trust_command_session;
 use crate::cli::common::output::text::key::{
     print_key_activate_summary, print_key_export_summary, print_key_remove_summary,
@@ -178,14 +179,10 @@ fn prompt_export_password() -> Result<SecretString> {
 }
 
 fn prompt_export_password_interactively() -> Result<SecretString> {
-    let password = dialoguer::Password::new()
-        .with_prompt("Enter password for key export")
-        .with_confirmation("Confirm password", "Passwords do not match")
-        .interact()
-        .map_err(|e| {
-            kapsaro_core::Error::build_io_error(format!("Failed to read password: {}", e))
-        })?;
-    Ok(SecretString::new(password))
+    prompt_hidden_value(&HiddenPrompts {
+        entry: "Enter password for key export: ",
+        confirmation: "Confirm password: ",
+    })
 }
 
 /// Load the password and its confirmation from a piped stdin.

@@ -338,6 +338,21 @@ fn test_doctor_action_approves_active_members() {
     assert_action_resolves(&world, &world.reader(BOB), "members_not_approved", &answers);
 }
 
+/// A reader who has a key but has not joined can approve the members already.
+#[test]
+fn test_doctor_action_approves_active_members_before_joining() {
+    let mut world = World::with_secret();
+    world.add_member(CAROL);
+    world.run_as(CAROL, &["key", "new"], &[]);
+    let answers = [APPROVE_KEY];
+    assert_action_resolves(
+        &world,
+        &world.reader(CAROL),
+        "members_not_approved",
+        &answers,
+    );
+}
+
 #[test]
 fn test_doctor_action_rewraps_a_store_a_removed_member_can_read() {
     let world = World::with_removed_recipient();

@@ -21,8 +21,8 @@ use crate::service::config::LocalStateSession;
 use crate::service::doctor::action::{ActionWithheld, DoctorAction, DoctorFingerprint};
 use crate::service::doctor::ci::DoctorCiReadiness;
 use crate::service::doctor::finding::{
-    DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, MemberIssue, SecretIssue,
-    Severity,
+    DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue, MemberIssue,
+    SecretIssue, Severity,
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
@@ -172,6 +172,7 @@ impl Scene {
             member_handle,
             ci,
             selection: DoctorSelection::default(),
+            workspace_creatable: false,
         }
     }
 }
@@ -462,6 +463,36 @@ fn test_key_command_repeats_the_selected_home_and_member() {
     );
 }
 
+/// With neither a key nor a workspace, the reader is offered `kapsaro init`
+/// only where it can create the workspace, which outside a Git repository it
+/// cannot.
+#[test]
+fn test_reader_without_a_key_or_workspace_is_offered_init_where_it_can_create_one() {
+    for (workspace_creatable, expected) in
+        [(true, vec![run(&["kapsaro", "init"])]), (false, vec![])]
+    {
+        let home = TempDir::new().unwrap();
+        let report = execute_doctor_command(DoctorRequest {
+            local_state: LocalStateSession::open(home.path().to_path_buf()),
+            workspaces: vec![DoctorWorkspaceResolution::Missing {
+                path: None,
+                source: DoctorWorkspaceSource::AutoDetect,
+                kind: WorkspaceKind::Regular,
+            }],
+            member_handle: Ok(Some(ALICE.to_string())),
+            ci: DoctorCiReadiness::Inactive,
+            selection: DoctorSelection::default(),
+            workspace_creatable,
+        })
+        .unwrap();
+
+        let issue = find_issue(&report, |kind| {
+            matches!(kind, DoctorIssueKind::Key(KeyIssue::NoKeystore { .. }))
+        });
+        assert_eq!(issue.actions, expected, "creatable: {workspace_creatable}");
+    }
+}
+
 /// A reader whose key neither member list holds is shown how to join the
 /// selected workspace, and is partly ready while a store leaves them out.
 #[test]
@@ -537,6 +568,34 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
     assert_eq!(issue.actions, vec![run(&["kapsaro", "rewrap"])]);
     assert_eq!(report.overall_state(), OverallState::NotReady);
     assert_eq!(report.exit_code(), 1);
+}
+
+/// A store a removed member signed is rewrapped only with --allow-non-member,
+/// so that command is the one offered, on the signer issue. A plain rewrap
+/// would fail until it has run, so the stale recipient offers none.
+#[test]
+fn test_store_signed_by_a_removed_member_offers_only_the_rewrap_that_accepts_the_signer() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(ALICE);
+
+    let signer = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+        )
+    });
+    let rewrap = run(&["kapsaro", "rewrap", "--allow-non-member"]);
+    assert_eq!(signer.actions, vec![rewrap]);
+    let stale = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::StaleRecipients { .. })
+        )
+    });
+    assert_eq!(stale.actions, vec![]);
 }
 
 /// An environment key must read every store; a store it is not a recipient of

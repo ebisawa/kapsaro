@@ -12,6 +12,14 @@ use super::finding::{
 use super::reader::{ReaderRole, WorkspaceView};
 use super::summary::DoctorKeySummary;
 
+/// Takes group and other access away from the path that follows.
+///
+/// `--` comes before the mode because BSD chmod stops reading options at the
+/// mode and would take a later `--` for a file name.
+const RESTRICT_TO_OWNER: [&str; 3] = ["chmod", "--", "go-rwx"];
+
+const ALLOW_NON_MEMBER: &str = "--allow-non-member";
+
 /// What the actions of one issue depend on.
 pub(super) struct RemedyContext<'a> {
     pub(super) reader: &'a DoctorKeySummary,
@@ -19,8 +27,8 @@ pub(super) struct RemedyContext<'a> {
     pub(super) key_usable: bool,
     /// The workspace the issue is about, when it is about one the reader can see.
     pub(super) workspace: Option<&'a WorkspaceView>,
-    /// Whether any workspace was opened, which decides between joining and creating one.
-    pub(super) any_workspace: bool,
+    /// The command that gives the reader a key here, if any does.
+    pub(super) registration: Option<&'static str>,
     /// The options every offered kapsaro command repeats.
     pub(super) options: &'a CommandOptions,
 }
@@ -40,22 +48,17 @@ pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>
 fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
     match issue {
         KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => {
-            let command = if context.any_workspace {
-                "join"
-            } else {
-                "init"
-            };
-            list.run(build_kapsaro(
-                &[command],
-                context.options.for_selected_workspace(),
-            ));
+            if let Some(command) = context.registration {
+                let options = context.options.for_selected_workspace();
+                list.run(build_kapsaro(&[command], options));
+            }
         }
         KeyIssue::NoActiveKey { .. } => {
             let options = context.options.for_local_state();
             list.run(build_kapsaro(&["key", "activate"], options));
         }
         KeyIssue::PrivateKeyExposed { path } => {
-            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
         }
         _ => {}
     }
@@ -127,7 +130,7 @@ fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list:
             derive_rewrap_actions(store, &[], context, workspace, list);
         }
         SecretIssue::SignerNotActive { store, .. } => {
-            derive_rewrap_actions(store, &["--allow-non-member"], context, workspace, list);
+            derive_rewrap_actions(store, &[ALLOW_NON_MEMBER], context, workspace, list);
         }
         SecretIssue::DisclosureHistory { store, .. } => {
             let flag = "--clear-disclosure-history";
@@ -150,6 +153,12 @@ fn derive_rewrap_actions(
     list: &mut ActionList,
 ) {
     let facts = workspace.find_store(store);
+    // A store a non-member signed is rewrapped only with --allow-non-member,
+    // which its signer issue offers; any other rewrap of it fails until then.
+    let signer_left = facts.is_some_and(|facts| !signed_by_active_member(workspace, facts));
+    if signer_left && !flags.contains(&ALLOW_NON_MEMBER) {
+        return;
+    }
     let readable = facts.is_some_and(|facts| reads(context, facts));
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
@@ -200,6 +209,10 @@ fn ask_rewrap(
     }
 }
 
+fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> bool {
+    workspace.roster.find_active(&store.signer.kid).is_some()
+}
+
 fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
     context.reader.kid.as_deref().is_some_and(|kid| {
         store
@@ -212,7 +225,7 @@ fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
 fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
     match issue {
         DeviceIssue::LocalStateExposed { path } => {
-            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {
             list.run(build_path_command(&["rm", "-r", "--"], path));
@@ -223,7 +236,7 @@ fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
 
 fn derive_workspace_actions(issue: &WorkspaceIssue, list: &mut ActionList) {
     if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
-        list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+        list.run(build_path_command(&RESTRICT_TO_OWNER, path));
     }
 }
 

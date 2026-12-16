@@ -65,9 +65,22 @@ pub(super) struct AssemblyInput<'a> {
     pub(super) reader: &'a DoctorKeySummary,
     pub(super) views: &'a [WorkspaceView],
     pub(super) options: &'a CommandOptions,
+    pub(super) workspace_creatable: bool,
 }
 
 impl AssemblyInput<'_> {
+    /// The command that registers the reader's key: joining a workspace that
+    /// was opened, or creating one where `kapsaro init` can.
+    fn registration(&self) -> Option<&'static str> {
+        if !self.views.is_empty() {
+            Some("join")
+        } else if self.workspace_creatable {
+            Some("init")
+        } else {
+            None
+        }
+    }
+
     fn view(&self, workspace: Option<usize>) -> Option<&WorkspaceView> {
         let target = workspace?;
         self.views.iter().find(|view| view.target == target)
@@ -270,7 +283,7 @@ fn number_issues(
                 reader: input.reader,
                 key_usable,
                 workspace: input.view(draft.workspace),
-                any_workspace: !input.views.is_empty(),
+                registration: input.registration(),
                 options: input.options,
             };
             let list = derive_actions(&draft.kind, &context);

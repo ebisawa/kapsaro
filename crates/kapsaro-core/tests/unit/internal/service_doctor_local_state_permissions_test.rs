@@ -241,6 +241,7 @@ fn test_local_state_resolution_failure_preserves_its_reason() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     })
     .unwrap();
     let check = report

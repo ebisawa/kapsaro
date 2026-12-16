@@ -42,6 +42,10 @@ pub struct DoctorRequest {
     pub member_handle: Result<Option<String>>,
     pub ci: ci::DoctorCiReadiness,
     pub selection: DoctorSelection,
+    /// Whether `kapsaro init`, run from the same place with no workspace
+    /// option, finds where to create the workspace. Outside a Git repository
+    /// it does not, so it is not offered there.
+    pub workspace_creatable: bool,
 }
 
 /// The targets the caller named on its command line.
@@ -68,6 +72,7 @@ impl std::fmt::Debug for DoctorRequest {
             .field("member_handle", &self.member_handle)
             .field("ci", &self.ci)
             .field("selection", &self.selection)
+            .field("workspace_creatable", &self.workspace_creatable)
             .finish()
     }
 }
@@ -144,6 +149,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         member_handle,
         ci,
         selection,
+        workspace_creatable,
     } = request;
     let mut merged = merge_workspace_targets(workspaces);
     let local_target = merged.targets.len();
@@ -169,6 +175,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         local_target,
         home: local_state.ok().map(|state| state.base_dir().to_path_buf()),
         options: CommandOptions::derive(&selection),
+        workspace_creatable,
     };
     Ok(assemble_report(log, parts, views, reader))
 }
@@ -203,6 +210,7 @@ struct ReportParts {
     workspaces_opened: usize,
     home: Option<PathBuf>,
     options: CommandOptions,
+    workspace_creatable: bool,
 }
 
 /// Read the collected checks for this reader and sum them up.
@@ -219,6 +227,7 @@ fn assemble_report(
         reader: &reader,
         views: &views,
         options: &parts.options,
+        workspace_creatable: parts.workspace_creatable,
     });
     let state = derive_overall_state(&issues, parts.workspaces_opened, &views, &reader);
     DoctorReport {

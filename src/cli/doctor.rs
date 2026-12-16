@@ -34,6 +34,9 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
     let ci = capture_doctor_ci_readiness(&context);
     let workspaces = context.doctor_workspace_resolutions();
     let selection = text_options.selection.clone();
+    // Asked the way `kapsaro init` asks it, so `init` is offered only where it
+    // would find where to create the workspace.
+    let workspace_creatable = context.registration_workspace_target().is_ok();
     // Environment-variable key mode must not open the local state home just to
     // name an owner: the key names its own member, and only an explicitly
     // given handle stands in when the key cannot be loaded.
@@ -51,6 +54,7 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
         member_handle,
         ci,
         selection,
+        workspace_creatable,
     })?;
     if args.common.json.json {
         print_doctor_report(&report)?;

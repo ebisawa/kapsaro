@@ -545,7 +545,7 @@ fn test_doctor_text_reports_a_damaged_store_and_exposed_keys() {
     assert_eq!(code, 1);
     let status = format!("\u{2717} Not ready   1 problem must be fixed in {workspace}");
     let find = format!("     Find    git log --oneline -- {}", store.display());
-    let run = format!("     Run     chmod go-rwx -- {}", keys.display());
+    let run = format!("     Run     chmod -- go-rwx {}", keys.display());
     let notes = format_workspace_notes(workspace_dir.path());
     assert_eq!(
         text,

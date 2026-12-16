@@ -113,6 +113,7 @@ fn assemble(
         reader: &reader,
         views: &views,
         options: &options,
+        workspace_creatable: false,
     };
     let (issues, _notes) = assemble_issues(&input);
     let state = derive_overall_state(&issues, opened, &views, &reader);

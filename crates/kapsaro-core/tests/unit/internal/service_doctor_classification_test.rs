@@ -63,6 +63,7 @@ use crate::io::verify_online::{VerificationResult, VerifiedGithubIdentity};
 use crate::io::workspace::members::MemberStatus;
 use crate::model::identity::MemberHandle;
 use crate::model::trust_store::{KnownKey, KnownKeyApprovalVia};
+use crate::service::key::EnvironmentKeyIdentity;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::permission::PermissionViolationKind;
 use crate::test_utils::doctor_grade::{grade, Grade};
@@ -1158,9 +1159,17 @@ fn artifact_rows() -> Vec<Row> {
 }
 
 fn active_ci(strict: DoctorStrictKeyChecking, error: Option<&str>) -> Vec<DoctorCheck> {
+    let env_key = match error {
+        Some(error) => Err(error.to_string()),
+        None => Ok(EnvironmentKeyIdentity {
+            member_handle: ALICE_MEMBER_HANDLE.to_string(),
+            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
+            expires_at: "2027-01-01T00:00:00Z".to_string(),
+        }),
+    };
     check_ci_readiness(DoctorCiReadiness::Active {
         strict_key_checking: strict,
-        private_key_error: error.map(ToString::to_string),
+        env_key,
     })
 }
 

@@ -24,6 +24,7 @@ use crate::service::doctor::types::{DoctorCheck, DoctorReason, DoctorSubject};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
+use crate::service::key::EnvironmentKeyIdentity;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::test_support::storage::keystore::active::set_active_kid;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
@@ -199,7 +200,7 @@ fn encrypted_kv_for_mislabeled_bob_recipient(home: &TempDir) -> String {
 fn test_doctor_ci_invalid_env_key_reports_fail_and_strict_warning() {
     let checks = check_ci_readiness(DoctorCiReadiness::active(
         false,
-        Some("invalid environment key".to_string()),
+        Err("invalid environment key".to_string()),
     ));
 
     assert!(
@@ -214,7 +215,11 @@ fn test_doctor_ci_invalid_env_key_reports_fail_and_strict_warning() {
 fn test_doctor_ci_unreadable_strict_key_checking_reports_fail() {
     let checks = check_ci_readiness(DoctorCiReadiness::active_with_invalid_strict_key_checking(
         "Invalid KAPSARO_STRICT_KEY_CHECKING value 'maybe'. Expected 'yes' or 'no'.".to_string(),
-        None,
+        Ok(EnvironmentKeyIdentity {
+            member_handle: ALICE_MEMBER_HANDLE.to_string(),
+            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
+            expires_at: "2027-01-01T00:00:00Z".to_string(),
+        }),
     ));
 
     let check = find_check(&checks, "ci.strict_key_checking", Grade::MustFix);
@@ -1077,7 +1082,7 @@ fn test_doctor_env_key_without_explicit_member_preserves_missing_home() {
         }],
         local_state: LocalStateSession::open(missing_home.clone()),
         member_handle: Ok(None),
-        ci: DoctorCiReadiness::active(true, Some("invalid test key".to_string())),
+        ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1097,7 +1102,7 @@ fn test_doctor_env_key_without_explicit_member_skips_local_owner_fallback() {
         }],
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(None),
-        ci: DoctorCiReadiness::active(true, Some("invalid test key".to_string())),
+        ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1120,7 +1125,7 @@ fn test_doctor_env_key_respects_explicit_member() {
         }],
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some(ALICE_MEMBER_HANDLE.to_string())),
-        ci: DoctorCiReadiness::active(true, Some("invalid test key".to_string())),
+        ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();

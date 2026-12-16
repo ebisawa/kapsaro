@@ -3,8 +3,9 @@
 
 use crate::cli::common::output::text::doctor::format_doctor_report;
 use kapsaro_core::api::doctor::types::{
-    DeviceIssue, DoctorArea, DoctorCheck, DoctorNoteKind, DoctorReport, DoctorSubject,
-    DoctorTarget, DoctorTargetKind, SecretIssue,
+    DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorIssue, DoctorIssueKind,
+    DoctorNoteKind, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind, OverallState,
+    SecretIssue,
 };
 
 fn local_state_target() -> DoctorTarget {
@@ -17,7 +18,6 @@ fn local_state_target() -> DoctorTarget {
 
 #[test]
 fn test_doctor_text_output_lists_findings_after_status_and_targets() {
-    let mut report = DoctorReport::new(vec![local_state_target()], 1);
     let mut finding = DoctorCheck::issue(
         "local_state.write_residue",
         DeviceIssue::WriteResidue {
@@ -28,7 +28,12 @@ fn test_doctor_text_output_lists_findings_after_status_and_targets() {
     )
     .with_reason("an interrupted write left it behind");
     finding.target = Some(0);
-    report.extend([finding]);
+    let report = DoctorReport::for_test(
+        vec![local_state_target()],
+        vec![finding],
+        Vec::new(),
+        OverallState::ReadyWithActions(1),
+    );
 
     let output = format_doctor_report(&report, false);
 
@@ -44,12 +49,12 @@ fn test_doctor_text_output_lists_findings_after_status_and_targets() {
 
 #[test]
 fn test_doctor_text_output_labels_each_kind_of_finding() {
-    let mut report = DoctorReport::new(vec![local_state_target()], 1);
-    report.extend([
+    let checks = vec![
         DoctorCheck::issue(
             "artifact.signature",
             SecretIssue::StoreDamaged {
                 store: "default.kvenc".into(),
+                path: "secrets/default.kvenc".into(),
             },
             DoctorSubject::Path("secrets/default.kvenc".into()),
             "Artifact signature verification failed",
@@ -57,7 +62,7 @@ fn test_doctor_text_output_labels_each_kind_of_finding() {
         DoctorCheck::note(
             "github.verify",
             DoctorNoteKind::GithubUnbound {
-                member: "alice".into(),
+                members: vec!["alice".into()],
             },
             DoctorSubject::Member("alice".into()),
             "GitHub binding is not configured",
@@ -74,7 +79,13 @@ fn test_doctor_text_output_labels_each_kind_of_finding() {
             DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".into()),
             "Environment-variable key mode is not active",
         ),
-    ]);
+    ];
+    let report = DoctorReport::for_test(
+        vec![local_state_target()],
+        checks,
+        Vec::new(),
+        OverallState::NotReady,
+    );
 
     let output = format_doctor_report(&report, false);
 
@@ -97,15 +108,12 @@ fn test_doctor_text_output_keeps_long_messages_and_paths_inline() {
         "recipient hash {} could not be matched to current members",
         "abcdef0123456789".repeat(8)
     );
-    let mut report = DoctorReport::new(
-        vec![DoctorTarget {
-            kind: DoctorTargetKind::Workspace,
-            path: Some(workspace),
-            sources: Vec::new(),
-        }],
-        1,
-    );
-    report.extend([DoctorCheck::issue(
+    let target = DoctorTarget {
+        kind: DoctorTargetKind::Workspace,
+        path: Some(workspace),
+        sources: Vec::new(),
+    };
+    let checks = vec![DoctorCheck::issue(
         "artifact.recipient_handle",
         SecretIssue::RecipientHandleConflict {
             store: "default.kvenc".into(),
@@ -116,7 +124,8 @@ fn test_doctor_text_output_keeps_long_messages_and_paths_inline() {
         DoctorSubject::Path(subject),
         message,
     )
-    .with_reason(reason)]);
+    .with_reason(reason)];
+    let report = DoctorReport::for_test(vec![target], checks, Vec::new(), OverallState::NotReady);
 
     let output = format_doctor_report(&report, true);
 
@@ -124,4 +133,34 @@ fn test_doctor_text_output_keeps_long_messages_and_paths_inline() {
     assert!(output.contains("alice.release.engineering."));
     assert!(output.contains("abcdef0123456789"));
     assert!(output.contains("secrets/long-path-segment"));
+}
+
+#[test]
+fn test_doctor_text_output_lists_numbered_issues_with_their_actions() {
+    let issue = DoctorIssue {
+        number: 1,
+        kind: DoctorIssueKind::Secrets(SecretIssue::StaleRecipients {
+            store: "default.kvenc".into(),
+            recipients: Vec::new(),
+        }),
+        workspace: Some(0),
+        actions: vec![DoctorAction::Run {
+            argv: vec!["kapsaro".into(), "rewrap".into()],
+        }],
+        withheld: None,
+        checks: Vec::new(),
+    };
+    let report = DoctorReport::for_test(
+        vec![local_state_target()],
+        Vec::new(),
+        vec![issue],
+        OverallState::NotReady,
+    );
+
+    let output = format_doctor_report(&report, false);
+
+    let heading = output.find("\nIssues\n").unwrap();
+    let issue = output.find("1  MustFix  Secrets(StaleRecipients").unwrap();
+    let action = output.find("      Run: kapsaro rewrap\n").unwrap();
+    assert!(heading < issue && issue < action, "{output}");
 }

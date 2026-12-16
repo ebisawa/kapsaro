@@ -7,8 +7,8 @@ use kapsaro_core::api::diagnostics::{
     LocalStateDiagnostic,
 };
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorStrictKeyChecking,
-    DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorSelection,
+    DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
     ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
@@ -149,6 +149,11 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
         workspaces: vec![workspace],
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection {
+            home: Some(root.path().join("local")),
+            member_handle: Some("alice".to_string()),
+            workspace: None,
+        },
     };
     let _execute: fn(DoctorRequest) -> Result<kapsaro_core::api::doctor::types::DoctorReport> =
         execute_doctor_command;
@@ -171,13 +176,16 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
     ];
 }
 
-/// A caller grades a check from the public outcome alone: an issue's severity
-/// and area come from its kind, and the report derives its state and exit code.
+/// A caller grades a finding from the public kind alone: an issue's severity,
+/// area and stage come from its kind, and a report answers its numbered
+/// issues, notes, summaries, state and exit code.
 #[test]
 fn test_doctor_outcome_model_is_public() {
     use kapsaro_core::api::doctor::types::{
-        CheckOutcome, DoctorArea, DoctorCheck, DoctorFinding, DoctorIssueKind, DoctorNoteKind,
-        DoctorReport, DoctorSubject, KeyIssue, OverallState, Severity,
+        ActionWithheld, DoctorAction, DoctorArea, DoctorDeviceSummary, DoctorFinding,
+        DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeySummary, DoctorNote,
+        DoctorNoteKind, DoctorReport, DoctorWorkspaceSummary, IssueStage, KeyIssue, MemberIssue,
+        OverallState, ReaderRole, Severity,
     };
 
     let kind = DoctorIssueKind::from(KeyIssue::NoKeystore {
@@ -185,20 +193,31 @@ fn test_doctor_outcome_model_is_public() {
     });
     assert_eq!(kind.severity(), Severity::MustFix);
     assert_eq!(kind.area(), DoctorArea::Key);
+    assert_eq!(kind.stage(), IssueStage::Key);
+    let waiting = DoctorIssueKind::from(MemberIssue::AwaitingApproval {
+        member: "bob".to_string(),
+    });
+    assert_eq!(waiting.severity(), Severity::Waiting);
     let note = DoctorFinding::Note(DoctorNoteKind::CiTrustUnproven);
     assert_eq!(note.area(), DoctorArea::Device);
-    let mut report = DoctorReport::new(Vec::new(), 1);
-    report.extend([DoctorCheck::issue(
-        "keystore.root",
-        kind,
-        DoctorSubject::General("keys".to_string()),
-        "Keystore root does not exist",
-    )]);
-    let check = &report.checks()[0];
-    assert_eq!(check.outcome.severity(), Some(Severity::MustFix));
-    assert!(matches!(check.outcome, CheckOutcome::Finding(_)));
-    assert_eq!(report.overall_state(), OverallState::NotReady);
-    assert_eq!(report.exit_code(), 1);
+    let _actions = [
+        DoctorAction::Run { argv: Vec::new() },
+        DoctorAction::Share {
+            value: DoctorFingerprint {
+                member_handle: "bob".to_string(),
+                fingerprint: "SHA256:x".to_string(),
+            },
+        },
+    ];
+    let _withheld = ActionWithheld::ControlCharacters;
+    let _roles = [ReaderRole::Active, ReaderRole::Ci];
+    let _issues: fn(&DoctorReport) -> &[DoctorIssue] = DoctorReport::issues;
+    let _notes: fn(&DoctorReport) -> &[DoctorNote] = DoctorReport::notes;
+    let _key: fn(&DoctorReport) -> &DoctorKeySummary = DoctorReport::key;
+    let _device: fn(&DoctorReport) -> &DoctorDeviceSummary = DoctorReport::device;
+    let _workspaces: fn(&DoctorReport) -> &[DoctorWorkspaceSummary] = DoctorReport::workspaces;
+    let _state: fn(&DoctorReport) -> OverallState = DoctorReport::overall_state;
+    let _exit_code: fn(&DoctorReport) -> i32 = DoctorReport::exit_code;
 }
 
 #[test]
@@ -210,7 +229,11 @@ fn test_doctor_strict_key_checking_states_are_public() {
     ];
     let _readiness = DoctorCiReadiness::Active {
         strict_key_checking: DoctorStrictKeyChecking::Enabled,
-        private_key_error: None,
+        env_key: Ok(kapsaro_core::api::key::EnvironmentKeyIdentity {
+            member_handle: "alice".to_string(),
+            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
+            expires_at: "2027-01-01T00:00:00Z".to_string(),
+        }),
     };
 }
 
@@ -1011,15 +1034,20 @@ mod every_public_name {
         DiagnosticCompleteness as _, DiagnosticTruncation as _, LocalStateDiagnostic as _,
     };
     use kapsaro_core::api::doctor::types::{
-        CheckOutcome as _, DeviceIssue as _, DoctorArea as _, DoctorCheck as _, DoctorFinding as _,
-        DoctorIssueKind as _, DoctorMemberKey as _, DoctorNoteKind as _, DoctorReason as _,
-        DoctorReport as _, DoctorSubject as _, KeyIssue as _, MemberIssue as _, OverallState as _,
-        SecretIssue as _, Severity as _, TrustStoreFault as _, UnsafeEntryReason as _,
-        WorkspaceIssue as _,
+        ActionWithheld as _, CheckOutcome as _, DeviceIssue as _, DoctorAction as _,
+        DoctorArea as _, DoctorCheck as _, DoctorDeviceSummary as _, DoctorFinding as _,
+        DoctorFingerprint as _, DoctorIssue as _, DoctorIssueKind as _, DoctorKeyExpiry as _,
+        DoctorKeySource as _, DoctorKeySummary as _, DoctorMemberKey as _, DoctorNote as _,
+        DoctorNoteKind as _, DoctorReason as _, DoctorReport as _, DoctorSecretsSummary as _,
+        DoctorStoreReaders as _, DoctorSubject as _, DoctorWorkspaceSummary as _,
+        EnvKeyRefusedStore as _, IssueStage as _, KeyIssue as _, MemberIssue as _,
+        MemberRoster as _, OverallState as _, ReaderRole as _, RosterMember as _, SecretIssue as _,
+        Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,
-        DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
+        DoctorSelection as _, DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _,
+        DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,
@@ -1060,8 +1088,9 @@ mod every_public_name {
         build_missing_member_handle_error as _, format_kid_display as _,
         format_kid_display_lossy as _, load_environment_key as _,
         parse_relative_duration_days as _, save_private_export_text as _,
-        validate_github_login as _, KeyContext as _, KeyContextOptions as _, Kid as _,
-        LocalKeyContextRequest as _, LocalKeyStore as _, MemberHandle as _, RecipientKeys as _,
+        validate_github_login as _, EnvironmentKeyIdentity as _, KeyContext as _,
+        KeyContextOptions as _, Kid as _, LocalKeyContextRequest as _, LocalKeyStore as _,
+        MemberHandle as _, RecipientKeys as _,
     };
     use kapsaro_core::api::kv::mutation::{
         import_kv_command_with_recipient_set_confirmation as _,

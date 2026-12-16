@@ -14,7 +14,7 @@ use super::artifacts::{
     build_signature_alg_check, build_signer_active_check, build_skipped_entry_check,
     build_uninspectable_recipients_check, build_unjudged_member_checks,
     build_unreadable_active_members_check, build_unreadable_artifact_check, check_artifact_format,
-    check_valid_artifact_signature,
+    check_valid_artifact_signature, StoreUnderCheck,
 };
 use super::build_inspection_failure;
 use super::ci::{check_ci_readiness, DoctorCiReadiness, DoctorStrictKeyChecking};
@@ -63,6 +63,7 @@ use crate::io::verify_online::{VerificationResult, VerifiedGithubIdentity};
 use crate::io::workspace::members::MemberStatus;
 use crate::model::identity::MemberHandle;
 use crate::model::trust_store::{KnownKey, KnownKeyApprovalVia};
+use crate::service::key::EnvironmentKeyIdentity;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::permission::PermissionViolationKind;
 use crate::test_utils::doctor_grade::{grade, Grade};
@@ -113,6 +114,14 @@ fn path(value: &str) -> PathBuf {
 
 fn subject() -> DoctorSubject {
     DoctorSubject::Artifact("secrets/default.kvenc".to_string())
+}
+
+fn store_under_check() -> StoreUnderCheck<'static> {
+    StoreUnderCheck {
+        name: "default.kvenc".to_string(),
+        path: Path::new("secrets/default.kvenc"),
+        subject: subject(),
+    }
 }
 
 fn io_error(recovery: Option<&'static str>) -> Error {
@@ -380,7 +389,11 @@ fn local_state_rows() -> Vec<Row> {
             ToDo,
             DEVICE,
             "local_state.permissions: entry reachable by others",
-            build_permission_check(PermissionViolationKind::InsecureMode, subject(), "mode"),
+            build_permission_check(
+                PermissionViolationKind::InsecureMode,
+                Path::new("secrets/default.kvenc"),
+                "mode",
+            ),
         ),
         row(
             ToDo,
@@ -388,7 +401,7 @@ fn local_state_rows() -> Vec<Row> {
             "local_state.permissions: ancestor writable by others",
             build_permission_check(
                 PermissionViolationKind::InsecureAncestor,
-                subject(),
+                Path::new("secrets/default.kvenc"),
                 "ancestor",
             ),
         ),
@@ -396,7 +409,11 @@ fn local_state_rows() -> Vec<Row> {
             MustFix,
             DEVICE,
             "local_state.permissions: entry owned by another user",
-            build_permission_check(PermissionViolationKind::ForeignOwner, subject(), "owner"),
+            build_permission_check(
+                PermissionViolationKind::ForeignOwner,
+                Path::new("secrets/default.kvenc"),
+                "owner",
+            ),
         ),
         row(
             NotChecked,
@@ -408,13 +425,21 @@ fn local_state_rows() -> Vec<Row> {
             MustFix,
             DEVICE,
             "local_state.permissions: entry unreadable",
-            build_permission_check(PermissionViolationKind::Unreadable, subject(), "unreadable"),
+            build_permission_check(
+                PermissionViolationKind::Unreadable,
+                Path::new("secrets/default.kvenc"),
+                "unreadable",
+            ),
         ),
         row(
             MustFix,
             DEVICE,
             "local_state.permissions: undecodable entry name",
-            build_permission_check(PermissionViolationKind::UndecodableName, subject(), "name"),
+            build_permission_check(
+                PermissionViolationKind::UndecodableName,
+                Path::new("secrets/default.kvenc"),
+                "name",
+            ),
         ),
         row(
             MustFix,
@@ -422,7 +447,7 @@ fn local_state_rows() -> Vec<Row> {
             "local_state.permissions: unexpected entry type",
             build_permission_check(
                 PermissionViolationKind::UnexpectedEntryType,
-                subject(),
+                Path::new("secrets/default.kvenc"),
                 "type",
             ),
         ),
@@ -432,7 +457,7 @@ fn local_state_rows() -> Vec<Row> {
             "local_state.permissions: entry replaced during scan",
             build_permission_check(
                 PermissionViolationKind::ReplacedEntry,
-                subject(),
+                Path::new("secrets/default.kvenc"),
                 "replaced",
             ),
         ),
@@ -442,7 +467,7 @@ fn local_state_rows() -> Vec<Row> {
             "local_state.permissions: ancestor unreadable",
             build_permission_check(
                 PermissionViolationKind::UnreadableAncestor,
-                subject(),
+                Path::new("secrets/default.kvenc"),
                 "ancestor",
             ),
         ),
@@ -452,7 +477,7 @@ fn local_state_rows() -> Vec<Row> {
             "local_state.permissions: ancestry unresolvable",
             build_permission_check(
                 PermissionViolationKind::UnresolvableAncestry,
-                subject(),
+                Path::new("secrets/default.kvenc"),
                 "ancestry",
             ),
         ),
@@ -460,7 +485,11 @@ fn local_state_rows() -> Vec<Row> {
             NotChecked,
             DEVICE,
             "local_state.permissions: scan stopped at its bounds",
-            build_permission_check(PermissionViolationKind::IncompleteScan, subject(), "bounds"),
+            build_permission_check(
+                PermissionViolationKind::IncompleteScan,
+                Path::new("secrets/default.kvenc"),
+                "bounds",
+            ),
         ),
         row(
             Grade::Ok,
@@ -751,7 +780,7 @@ fn fixture_member_checks() -> Vec<DoctorCheck> {
     let (_home, workspace) =
         setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
     let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
-    check_members(access.directory()).unwrap()
+    check_members(access.directory()).unwrap().checks
 }
 
 /// A workspace whose `status` directory holds alice's document under another
@@ -766,7 +795,7 @@ fn renamed_member_checks(status: &str) -> Vec<DoctorCheck> {
     )
     .unwrap();
     let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
-    check_members(access.directory()).unwrap()
+    check_members(access.directory()).unwrap().checks
 }
 
 fn members_rows() -> Vec<Row> {
@@ -1009,7 +1038,7 @@ fn artifact_rows() -> Vec<Row> {
             MustFix,
             SECRETS,
             "artifacts.read: unreadable or unparsable",
-            build_unreadable_artifact_check(store, &subject(), &io_error(None)),
+            build_unreadable_artifact_check(&store_under_check(), &io_error(None)),
         ),
         row(
             Grade::Ok,
@@ -1027,7 +1056,7 @@ fn artifact_rows() -> Vec<Row> {
             MustFix,
             SECRETS,
             "artifact.signature: damaged",
-            build_damaged_artifact_check(store, &subject(), &io_error(None)),
+            build_damaged_artifact_check(&store_under_check(), &io_error(None)),
         ),
         row(
             Grade::Ok,
@@ -1158,9 +1187,17 @@ fn artifact_rows() -> Vec<Row> {
 }
 
 fn active_ci(strict: DoctorStrictKeyChecking, error: Option<&str>) -> Vec<DoctorCheck> {
+    let env_key = match error {
+        Some(error) => Err(error.to_string()),
+        None => Ok(EnvironmentKeyIdentity {
+            member_handle: ALICE_MEMBER_HANDLE.to_string(),
+            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
+            expires_at: "2027-01-01T00:00:00Z".to_string(),
+        }),
+    };
     check_ci_readiness(DoctorCiReadiness::Active {
         strict_key_checking: strict,
-        private_key_error: error.map(ToString::to_string),
+        env_key,
     })
 }
 

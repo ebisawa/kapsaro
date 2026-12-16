@@ -4,7 +4,8 @@
 use crate::service::config::LocalStateSession;
 use crate::service::doctor::ci::DoctorCiReadiness;
 use crate::service::doctor::{
-    execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::test_utils::doctor_grade::{grade, Grade};
@@ -36,6 +37,7 @@ fn test_doctor_distinguishes_global_permissions_from_unsafe_entries() {
         local_state: LocalStateSession::open(local.path()),
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     let checks: Vec<_> = report
@@ -97,6 +99,7 @@ fn test_doctor_reports_both_workspace_targets_and_common_state_once() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some("alice@example.com".to_string())),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     assert_eq!(report.targets().len(), 3);
@@ -144,6 +147,7 @@ fn test_doctor_merges_alias_targets_and_retains_global_kind_and_sources() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     assert_eq!(report.targets().len(), 2);
@@ -179,6 +183,7 @@ fn test_doctor_continues_workspace_checks_after_local_and_global_resolution_fail
             "invalid owner configuration",
         )),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     assert_eq!(report.exit_code(), 1);
@@ -212,6 +217,7 @@ fn test_doctor_keeps_selected_root_after_path_replacement() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     assert!(report
@@ -234,6 +240,7 @@ fn test_doctor_keeps_local_state_selected_before_path_replacement() {
         workspaces: Vec::new(),
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     assert!(report
@@ -273,6 +280,7 @@ fn test_doctor_reports_selected_workspace_structure_failure() {
             local_state: LocalStateSession::open(home.path().to_path_buf()),
             member_handle: Ok(Some("alice@example.com".to_string())),
             ci: DoctorCiReadiness::Inactive,
+            selection: DoctorSelection::default(),
         })
         .unwrap();
         assert!(
@@ -312,6 +320,7 @@ fn test_doctor_reports_empty_incoming_as_ok() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some("alice@example.com".to_string())),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
 
@@ -337,6 +346,7 @@ fn test_doctor_reports_auto_detected_workspace_source() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some("alice@example.com".to_string())),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
 
@@ -364,6 +374,7 @@ fn test_doctor_uses_unresolved_workspace_and_continues_diagnostics() {
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some("alice@example.com".to_string())),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
 
@@ -392,6 +403,7 @@ fn test_doctor_reports_workspace_resolution_failure_and_continues_diagnostics() 
         local_state: LocalStateSession::open(home.path().to_path_buf()),
         member_handle: Ok(Some("alice@example.com".to_string())),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
 

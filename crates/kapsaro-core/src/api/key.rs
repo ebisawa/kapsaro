@@ -7,8 +7,8 @@
 pub use crate::service::key::{
     build_missing_member_handle_error, format_kid_display, format_kid_display_lossy,
     load_environment_key, parse_relative_duration_days, save_private_export_text,
-    validate_github_login, KeyContext, KeyContextOptions, Kid, LocalKeyContextRequest,
-    LocalKeyStore, MemberHandle, RecipientKeys,
+    validate_github_login, EnvironmentKeyIdentity, KeyContext, KeyContextOptions, Kid,
+    LocalKeyContextRequest, LocalKeyStore, MemberHandle, RecipientKeys,
 };
 
 pub mod generate {

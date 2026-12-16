@@ -5,9 +5,10 @@
 
 use crate::cli::common::context::CliContext;
 use crate::cli::CommandCapability;
+use kapsaro_core::api::doctor::DoctorCiReadiness;
+use kapsaro_core::api::key::{load_environment_key, EnvironmentKeyIdentity};
 use kapsaro_core::api::secret::SecretString;
 use kapsaro_core::api::trust::StrictKeyChecking;
-use kapsaro_core::api::{doctor::DoctorCiReadiness, key::load_environment_key};
 use kapsaro_core::Result;
 use tracing::debug;
 
@@ -41,22 +42,20 @@ pub(crate) fn capture_doctor_ci_readiness(context: &CliContext) -> DoctorCiReadi
     }
     let _cleanup = EnvironmentKeyCleanup;
     let strict_key_checking = context.strict_key_checking();
-    let private_key_error = validate_environment_from_cli()
-        .err()
-        .map(|error| error.format_user_message().to_string());
+    let env_key =
+        validate_environment_from_cli().map_err(|error| error.format_user_message().to_string());
     match strict_key_checking {
-        Ok(resolution) => DoctorCiReadiness::active(
-            matches!(resolution.mode, StrictKeyChecking::Yes),
-            private_key_error,
-        ),
+        Ok(resolution) => {
+            DoctorCiReadiness::active(matches!(resolution.mode, StrictKeyChecking::Yes), env_key)
+        }
         Err(error) => DoctorCiReadiness::active_with_invalid_strict_key_checking(
             error.format_user_message().to_string(),
-            private_key_error,
+            env_key,
         ),
     }
 }
 
-fn validate_environment_from_cli() -> Result<()> {
+fn validate_environment_from_cli() -> Result<EnvironmentKeyIdentity> {
     let encoded = load_secret_environment("KAPSARO_PRIVATE_KEY", false)?;
     let password = load_secret_environment("KAPSARO_KEY_PASSWORD", true)?;
     load_environment_key(encoded, password)

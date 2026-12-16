@@ -6,6 +6,10 @@
 
 use super::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, KeyIssue};
 use super::types::{DoctorCheck, DoctorSubject};
+use crate::service::key::EnvironmentKeyIdentity;
+
+/// The key KAPSARO_PRIVATE_KEY holds, or why it could not be loaded.
+pub type DoctorEnvironmentKey = std::result::Result<EnvironmentKeyIdentity, String>;
 
 /// Strict key checking as the caller read it before diagnostics began.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,13 +26,13 @@ pub enum DoctorCiReadiness {
     Inactive,
     Active {
         strict_key_checking: DoctorStrictKeyChecking,
-        private_key_error: Option<String>,
+        env_key: DoctorEnvironmentKey,
     },
 }
 
 impl DoctorCiReadiness {
     /// Environment-variable key mode with a strict key checking value that parsed.
-    pub fn active(strict_key_checking_enabled: bool, private_key_error: Option<String>) -> Self {
+    pub fn active(strict_key_checking_enabled: bool, env_key: DoctorEnvironmentKey) -> Self {
         let strict_key_checking = if strict_key_checking_enabled {
             DoctorStrictKeyChecking::Enabled
         } else {
@@ -36,18 +40,18 @@ impl DoctorCiReadiness {
         };
         Self::Active {
             strict_key_checking,
-            private_key_error,
+            env_key,
         }
     }
 
     /// Environment-variable key mode where the strict key checking value did not parse.
     pub fn active_with_invalid_strict_key_checking(
         reason: String,
-        private_key_error: Option<String>,
+        env_key: DoctorEnvironmentKey,
     ) -> Self {
         Self::Active {
             strict_key_checking: DoctorStrictKeyChecking::Invalid(reason),
-            private_key_error,
+            env_key,
         }
     }
 }
@@ -56,7 +60,7 @@ pub fn check_ci_readiness(input: DoctorCiReadiness) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
     let DoctorCiReadiness::Active {
         strict_key_checking,
-        private_key_error,
+        env_key,
     } = input
     else {
         return vec![check_inactive_env_key_mode()];
@@ -65,7 +69,7 @@ pub fn check_ci_readiness(input: DoctorCiReadiness) -> Vec<DoctorCheck> {
     checks.push(check_active_env_key_mode());
     checks.extend(check_strict_key_checking(&strict_key_checking));
     checks.push(check_ci_command_scope());
-    checks.push(check_env_private_key_load(private_key_error.as_deref()));
+    checks.push(check_env_private_key_load(&env_key));
     checks.push(check_trusted_ci_context());
     checks
 }
@@ -118,22 +122,22 @@ fn check_ci_command_scope() -> DoctorCheck {
     )
 }
 
-fn check_env_private_key_load(error: Option<&str>) -> DoctorCheck {
+fn check_env_private_key_load(env_key: &DoctorEnvironmentKey) -> DoctorCheck {
     let subject = DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string());
-    match error {
-        None => DoctorCheck::ok(
+    match env_key {
+        Ok(_) => DoctorCheck::ok(
             "ci.env_key.load",
             DoctorArea::Key,
             subject,
             "Environment private key can be loaded",
         ),
-        Some(error) => DoctorCheck::issue(
+        Err(error) => DoctorCheck::issue(
             "ci.env_key.load",
             KeyIssue::EnvKeyUnloadable,
             subject,
             "Environment private key could not be loaded",
         )
-        .with_reason(error),
+        .with_reason(error.as_str()),
     }
 }
 

@@ -550,8 +550,10 @@ fn test_doctor_reports_an_unreadable_owner_configuration() {
         && check["result"] == "ok"));
 }
 
+/// The trust store an environment key is judged with belongs to the key's own
+/// member, as on the read path, whatever member handle the environment names.
 #[test]
-fn test_doctor_env_key_without_explicit_member_keeps_local_owner_unresolved() {
+fn test_doctor_env_key_looks_up_the_trust_store_of_the_keys_member() {
     const PASSWORD: &str = "doctor-env-key-password-42";
 
     let (workspace_dir, key_home, _ssh_temp, ssh_priv) = setup_workspace();
@@ -599,12 +601,45 @@ fn test_doctor_env_key_without_explicit_member_keeps_local_owner_unresolved() {
             && check["message"]
                 == "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
     }));
+    let trust_store_file = format!("{TEST_MEMBER_HANDLE}.json");
     assert!(report["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "trust_store.present"
             && check["result"] == "not_applicable"
-            && check["message"]
-                == "Local trust store is not used without an owner in environment-variable key mode"
+            && check["message"] == "Local trust store does not exist yet"
+            && check["subject"]
+                .as_str()
+                .is_some_and(|subject| subject.ends_with(&trust_store_file))
     }));
+}
+
+/// A suggested command repeats the home, member and workspace named on the
+/// command line, so that copying it acts on what was diagnosed.
+#[test]
+fn test_doctor_suggests_commands_for_the_selected_home_member_and_workspace() {
+    let (workspace_dir, _home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+    let empty_home = setup_secret_home();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(empty_home.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).unwrap();
+    let join = format!(
+        "Run: kapsaro join --home {} -m {TEST_MEMBER_HANDLE} -w {}",
+        empty_home.path().display(),
+        workspace_dir.path().display()
+    );
+    assert!(text.contains(&join), "{text}");
 }
 
 /// Local state entries other users can reach are reported one finding per path,

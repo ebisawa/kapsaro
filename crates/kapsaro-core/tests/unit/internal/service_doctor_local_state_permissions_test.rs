@@ -118,7 +118,7 @@ fn test_local_state_permissions_carry_the_violation_message_as_the_reason() {
 fn test_local_state_permissions_report_a_foreign_owner_as_a_failure() {
     let check = build_permission_check(
         PermissionViolationKind::ForeignOwner,
-        subject_path(Path::new("/local/state/link")),
+        Path::new("/local/state/link"),
         "is owned by uid 1234, not by the current user",
     );
 
@@ -232,7 +232,7 @@ fn test_local_state_permissions_skip_a_root_that_never_opened() {
 #[test]
 fn test_local_state_resolution_failure_preserves_its_reason() {
     use crate::service::doctor::ci::DoctorCiReadiness;
-    use crate::service::doctor::{execute_doctor_command, DoctorRequest};
+    use crate::service::doctor::{execute_doctor_command, DoctorRequest, DoctorSelection};
     let report = execute_doctor_command(DoctorRequest {
         local_state: Err(crate::Error::build_config_error(
             "local-state root is unavailable",
@@ -240,6 +240,7 @@ fn test_local_state_resolution_failure_preserves_its_reason() {
         workspaces: Vec::new(),
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection::default(),
     })
     .unwrap();
     let check = report

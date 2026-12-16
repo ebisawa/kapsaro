@@ -152,6 +152,25 @@ fn test_env_key_invalid_base64_error() {
     assert_env_key_vars_cleared();
 }
 
+/// Validating an environment key names whose key it is, so a caller can match it
+/// against members without holding any of its secret material.
+#[test]
+fn test_load_environment_key_returns_the_public_identity() {
+    let plaintext = build_test_plaintext();
+    let password = "strong-password-42-xx";
+    let exported = build_exported_key(&plaintext, password);
+
+    let identity = crate::service::key::load_environment_key(
+        crate::service::secret::SecretString::new(exported),
+        crate::service::secret::SecretString::new(password.to_string()),
+    )
+    .expect("should succeed");
+
+    assert_eq!(identity.member_handle, "alice@example.com");
+    assert_eq!(identity.kid, TEST_KID);
+    assert_eq!(identity.expires_at, "2027-01-01T00:00:00Z");
+}
+
 #[test]
 fn test_env_vars_cleared_after_successful_load() {
     let _guard = EnvGuard::new(&[ENV_PRIVATE_KEY, ENV_KEY_PASSWORD]);

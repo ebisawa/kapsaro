@@ -108,6 +108,8 @@ fn state_name(state: OverallState) -> &'static str {
     match state {
         OverallState::Ready => "ready",
         OverallState::ReadyWithActions(_) => "ready_with_actions",
+        OverallState::PartlyReady => "partly_ready",
+        OverallState::Waiting => "waiting",
         OverallState::NotReady => "not_ready",
         OverallState::NoWorkspace => "no_workspace",
     }
@@ -127,6 +129,7 @@ fn severity_name(severity: Severity) -> &'static str {
     match severity {
         Severity::MustFix => "must_fix",
         Severity::ToDo => "to_do",
+        Severity::Waiting => "waiting",
     }
 }
 

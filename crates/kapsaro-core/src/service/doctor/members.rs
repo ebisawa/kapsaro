@@ -15,6 +15,7 @@ use crate::feature::member::signing_kinds::SigKindSet;
 use crate::feature::member::verification::{
     derive_member_handle_from_path, verify_member_public_key_file, VerifiedMemberFile,
 };
+use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::io::verify_online::github::verify_github_account;
 use crate::io::verify_online::{VerificationResult, VerificationStatus};
 use crate::io::workspace::members::{
@@ -26,8 +27,15 @@ use crate::support::path::format_path_relative_to_cwd;
 use crate::support::runtime::block_on_result;
 use crate::{Error, Result};
 
-use super::finding::{DoctorArea, DoctorNoteKind, MemberIssue};
+use super::finding::{DoctorArea, DoctorMemberKey, DoctorNoteKind, MemberIssue};
+use super::reader::{MemberRoster, RosterMember};
 use super::types::{DoctorCheck, DoctorSubject};
+
+/// The checks over a workspace's members and the members that verified.
+pub(crate) struct MemberDiagnosis {
+    pub(crate) checks: Vec<DoctorCheck>,
+    pub(crate) roster: MemberRoster,
+}
 
 /// Diagnose the member documents the workspace holds.
 ///
@@ -35,19 +43,38 @@ use super::types::{DoctorCheck, DoctorSubject};
 /// and every document is read relative to the directory its listing came from,
 /// so the whole report describes one workspace even if the path that reached it
 /// is repointed while the diagnosis runs.
-pub fn check_members(workspace: &AnchoredDir) -> Result<Vec<DoctorCheck>> {
+pub(crate) fn check_members(workspace: &AnchoredDir) -> Result<MemberDiagnosis> {
     let active = open_member_documents_at(workspace, MemberStatus::Active)?;
     let incoming = open_member_documents_at(workspace, MemberStatus::Incoming)?;
 
-    let mut checks = check_active_members(&active);
-    checks.extend(check_incoming_members(&incoming));
+    let (mut checks, active_keys) = check_active_members(&active);
+    let (incoming_checks, incoming_keys) = check_incoming_members(&incoming);
+    checks.extend(incoming_checks);
     checks.push(check_kid_uniqueness(&active, &incoming));
-    Ok(checks)
+    let roster = MemberRoster {
+        active: active_keys.iter().map(build_roster_member).collect(),
+        incoming: incoming_keys.iter().map(build_roster_member).collect(),
+    };
+    Ok(MemberDiagnosis { checks, roster })
 }
 
-fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
+/// Name a verified member and the fingerprint `kapsaro member show` prints for them.
+fn build_roster_member(public_key: &PublicKey) -> RosterMember {
+    RosterMember {
+        key: DoctorMemberKey {
+            member_handle: public_key.protected.subject_handle.clone(),
+            kid: public_key.protected.kid.clone(),
+        },
+        fingerprint: build_sha256_fingerprint(&public_key.protected.attestation.pub_).ok(),
+    }
+}
+
+fn check_active_members(documents: &MemberDocuments) -> (Vec<DoctorCheck>, Vec<PublicKey>) {
     if documents.names().is_empty() {
-        return vec![check_missing_active_members(documents.dir_path())];
+        return (
+            vec![check_missing_active_members(documents.dir_path())],
+            Vec::new(),
+        );
     }
 
     let mut checks = vec![check_present_active_members(documents.names().len())];
@@ -55,7 +82,7 @@ fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
     let member_count = documents.names().len();
     checks.extend(check_active_member_kem(&verified_keys, member_count));
     checks.extend(check_active_member_sig(&verified_keys, member_count));
-    checks
+    (checks, verified_keys)
 }
 
 /// Report which verified active members still hold X25519 keys; the answer is information only.
@@ -170,9 +197,12 @@ pub(super) fn check_present_active_members(count: usize) -> DoctorCheck {
     )
 }
 
-fn check_incoming_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
+fn check_incoming_members(documents: &MemberDocuments) -> (Vec<DoctorCheck>, Vec<PublicKey>) {
     if documents.names().is_empty() {
-        return vec![check_empty_incoming_members(documents.dir_path())];
+        return (
+            vec![check_empty_incoming_members(documents.dir_path())],
+            Vec::new(),
+        );
     }
 
     let members = documents
@@ -181,8 +211,9 @@ fn check_incoming_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
         .map(|name| derive_member_handle_from_path(&documents.document_path(name)))
         .collect();
     let mut checks = vec![check_pending_incoming_members(members)];
-    extend_member_document_checks(&mut checks, documents, MemberStatus::Incoming);
-    checks
+    let verified_keys =
+        extend_member_document_checks(&mut checks, documents, MemberStatus::Incoming);
+    (checks, verified_keys)
 }
 
 pub(super) fn check_empty_incoming_members(incoming_dir: &Path) -> DoctorCheck {
@@ -361,7 +392,7 @@ pub(super) fn check_missing_github_binding(member_handle: &str) -> DoctorCheck {
     DoctorCheck::note(
         "github.verify",
         DoctorNoteKind::GithubUnbound {
-            member: member_handle.to_string(),
+            members: vec![member_handle.to_string()],
         },
         DoctorSubject::Member(member_handle.to_string()),
         "GitHub binding is not configured",

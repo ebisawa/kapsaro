@@ -12,6 +12,7 @@ pub enum Grade {
     Ok,
     MustFix,
     ToDo,
+    Waiting,
     Note,
     NotApplicable,
     NotChecked,
@@ -23,6 +24,7 @@ pub fn grade(outcome: &CheckOutcome) -> Grade {
         CheckOutcome::Finding(DoctorFinding::Issue(kind)) => match kind.severity() {
             Severity::MustFix => Grade::MustFix,
             Severity::ToDo => Grade::ToDo,
+            Severity::Waiting => Grade::Waiting,
         },
         CheckOutcome::Finding(DoctorFinding::Note(_)) => Grade::Note,
         CheckOutcome::NotApplicable => Grade::NotApplicable,

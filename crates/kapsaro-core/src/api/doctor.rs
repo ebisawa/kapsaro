@@ -6,14 +6,24 @@
 
 pub use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 pub use crate::service::doctor::{
-    execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 
 pub mod types {
+    pub use crate::service::doctor::action::{ActionWithheld, DoctorAction, DoctorFingerprint};
     pub use crate::service::doctor::finding::{
         DeviceIssue, DoctorArea, DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind,
-        KeyIssue, MemberIssue, SecretIssue, Severity, TrustStoreFault, UnsafeEntryReason,
-        WorkspaceIssue,
+        EnvKeyRefusedStore, IssueStage, KeyIssue, MemberIssue, SecretIssue, Severity,
+        TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    };
+    pub use crate::service::doctor::issues::{DoctorIssue, DoctorNote};
+    pub use crate::service::doctor::reader::{
+        DoctorKeySource, MemberRoster, ReaderRole, RosterMember,
+    };
+    pub use crate::service::doctor::summary::{
+        DoctorDeviceSummary, DoctorKeyExpiry, DoctorKeySummary, DoctorSecretsSummary,
+        DoctorStoreReaders, DoctorWorkspaceSummary,
     };
     pub use crate::service::doctor::types::{
         CheckOutcome, DoctorCheck, DoctorReason, DoctorReport, DoctorSubject, DoctorTarget,

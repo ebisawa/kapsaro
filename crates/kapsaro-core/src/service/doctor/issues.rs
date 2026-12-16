@@ -6,7 +6,8 @@
 
 use super::action::{ActionWithheld, CommandOptions, DoctorAction};
 use super::finding::{
-    DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, MemberIssue, Severity,
+    DoctorArea, DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, MemberIssue,
+    SecretIssue, Severity,
 };
 use super::reader::{ReaderRole, WorkspaceView};
 use super::remedy::{derive_actions, RemedyContext};
@@ -137,7 +138,9 @@ fn collect_membership_drafts<'a>(
 ///
 /// The member waiting to join cannot accept themself, so the pending members
 /// become their own wait. A reader with an environment key cannot sign, so a
-/// to-do on members or stores is someone else's and becomes a note.
+/// to-do on members or stores is someone else's and becomes a note. A store
+/// that leaves out the environment key itself is the key's own must fix, so
+/// it joins that issue instead of being said again as a note.
 fn read_finding(
     finding: &DoctorFinding,
     view: Option<&WorkspaceView>,
@@ -160,12 +163,25 @@ fn read_finding(
                 MemberIssue::AwaitingApproval { member }.into(),
             ))
         }
+        (
+            ReaderRole::Ci,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { store, members }),
+        ) if members.iter().any(|member| is_reader(member, reader)) => {
+            let stores = vec![store.clone()];
+            Some(Reading::Issue(
+                SecretIssue::EnvKeyNotRecipient { stores }.into(),
+            ))
+        }
         (ReaderRole::Ci, kind) if is_for_other_members(kind) => {
             let issue = Box::new(kind.clone());
             Some(Reading::Note(DoctorNoteKind::ForOtherMembers { issue }))
         }
         (_, kind) => Some(Reading::Issue(kind.clone())),
     }
+}
+
+fn is_reader(member: &DoctorMemberKey, reader: &DoctorKeySummary) -> bool {
+    reader.kid.as_deref() == Some(member.kid.as_str())
 }
 
 fn is_for_other_members(kind: &DoctorIssueKind) -> bool {
@@ -196,7 +212,6 @@ fn add_draft<T>(
 /// Fold `from` into `into` when both describe one event, listing every member
 /// or store the event names.
 fn merge_issue(into: &mut DoctorIssueKind, from: &DoctorIssueKind) -> bool {
-    use super::finding::SecretIssue;
     match (into, from) {
         (
             DoctorIssueKind::Members(MemberIssue::NotApproved { members }),

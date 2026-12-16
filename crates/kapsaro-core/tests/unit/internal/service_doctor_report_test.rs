@@ -537,7 +537,8 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
 }
 
 /// An environment key must read every store; a store it is not a recipient of
-/// is named as a must fix, while what only other members can do is a note.
+/// is named once, as a must fix, while what only other members can do is a
+/// note.
 #[test]
 fn test_env_key_names_the_store_it_cannot_read_and_notes_other_members_work() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -547,31 +548,33 @@ fn test_env_key_names_the_store_it_cannot_read_and_notes_other_members_work() {
     let report = scene.run_with_env_key(BOB, true);
 
     assert_eq!(role(&report), ReaderRole::Ci);
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient { .. })
-        )
+    let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
+    let not_recipient = DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
+        stores: vec!["default.kvenc".to_string()],
     });
-    assert_eq!(
-        issue.kind,
-        DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
-            stores: vec!["default.kvenc".to_string()]
-        })
-    );
+    assert_eq!(kinds, vec![&not_recipient]);
+    let issue = &report.issues()[0];
     assert_eq!(issue.severity(), Severity::MustFix);
     assert_eq!(issue.actions, vec![ask(ALICE, &["kapsaro", "rewrap"])]);
-    assert!(report.notes().iter().any(|note| note.kind
-        == DoctorNoteKind::ForOtherMembers {
-            issue: Box::new(DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
-                store: "deploy.kvenc".to_string(),
-                members: vec![member_key(ALICE)],
-            }))
-        }));
-    assert!(report
-        .issues()
-        .iter()
-        .all(|issue| issue.severity() == Severity::MustFix));
+    let mut ids: Vec<&str> = (issue.checks.iter())
+        .map(|index| report.checks()[*index].id)
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["artifact.env_key_readable", "artifact.recipients_active"]
+    );
+    let for_others: Vec<&DoctorNoteKind> = (report.notes().iter())
+        .map(|note| &note.kind)
+        .filter(|kind| matches!(kind, DoctorNoteKind::ForOtherMembers { .. }))
+        .collect();
+    let alice_missing = DoctorNoteKind::ForOtherMembers {
+        issue: Box::new(DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
+            store: "deploy.kvenc".to_string(),
+            members: vec![member_key(ALICE)],
+        })),
+    };
+    assert_eq!(for_others, vec![&alice_missing]);
     assert_eq!(report.overall_state(), OverallState::NotReady);
     assert_eq!(report.exit_code(), 1);
 }

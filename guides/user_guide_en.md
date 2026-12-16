@@ -1069,7 +1069,7 @@ In environment-key mode, Ready appears as CI ready and Not ready as CI not ready
 
 The exit status is `1` when at least one must-fix issue exists and `0` otherwise. To-do and waiting issues, notes, and checks that could not run do not affect it. The same holds with --json. An ok result covers only what that check examined.
 
-The area list shows one line each for Your key, Members, Secrets (the encrypted stores), and This device (the local state on this device). The numbers after → on a line are the numbers of that area's issues. When both a regular workspace and the global workspace are diagnosed, Members and Secrets appear for each workspace. In environment-key mode, CI key replaces Your key, and This device is not shown.
+The area list shows one line each for Your key, Members, Secrets (the encrypted stores), and This device (the local state on this device). A Workspace row is added when the workspace itself has an issue, and with -v. The numbers after → on a line are the numbers of that area's issues. When both a regular workspace and the global workspace are diagnosed, Members and Secrets appear for each workspace. In environment-key mode, CI key replaces Your key, and This device is not shown.
 
 The symbols and the issue levels are:
 

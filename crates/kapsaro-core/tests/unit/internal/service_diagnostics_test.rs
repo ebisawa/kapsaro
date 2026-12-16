@@ -48,6 +48,7 @@ fn doctor_request(home: &TempDir, workspace: &Path) -> DoctorRequest {
         member_handle: Ok(Some(ALICE_MEMBER_HANDLE.to_string())),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     }
 }
 
@@ -277,6 +278,7 @@ fn test_doctor_uses_the_caller_resolved_owner_for_the_keystore_checks() {
         member_handle: Ok(Some(BOB_MEMBER_HANDLE.to_string())),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let report = execute_doctor_command(request).unwrap();
@@ -450,6 +452,7 @@ fn test_doctor_verifies_the_trust_store_through_a_symlinked_home() {
         member_handle: Ok(Some(ALICE_MEMBER_HANDLE.to_string())),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let report = execute_doctor_command(request).unwrap();
@@ -515,6 +518,7 @@ fn test_doctor_reports_keystore_root_io_failure_with_unsafe_rule() {
         member_handle: Ok(Some(ALICE_MEMBER_HANDLE.to_string())),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -635,6 +639,7 @@ fn test_doctor_warns_about_ignored_root_entry_during_owner_fallback() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let report = execute_doctor_command(request).unwrap();
@@ -989,6 +994,7 @@ fn test_doctor_without_member_handle_reports_owner_warnings_when_ambiguous() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1025,6 +1031,7 @@ fn test_doctor_uses_opened_keystore_identity_for_owner_and_trust_store() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1062,6 +1069,7 @@ fn test_doctor_stays_bound_to_the_opened_keystore_for_ambiguous_owner() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1093,6 +1101,7 @@ fn test_doctor_env_key_without_explicit_member_preserves_missing_home() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1114,6 +1123,7 @@ fn test_doctor_env_key_without_explicit_member_skips_local_owner_fallback() {
         member_handle: Ok(None),
         ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
@@ -1138,6 +1148,7 @@ fn test_doctor_env_key_respects_explicit_member() {
         member_handle: Ok(Some(ALICE_MEMBER_HANDLE.to_string())),
         ci: DoctorCiReadiness::active(true, Err("invalid test key".to_string())),
         selection: DoctorSelection::default(),
+        workspace_creatable: false,
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();

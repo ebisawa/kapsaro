@@ -25,8 +25,8 @@ pub(super) struct RemedyContext<'a> {
     pub(super) key_usable: bool,
     /// The workspace the issue is about, when it is about one the reader can see.
     pub(super) workspace: Option<&'a WorkspaceView>,
-    /// Whether any workspace was opened, which decides between joining and creating one.
-    pub(super) any_workspace: bool,
+    /// The command that gives the reader a key here, if any does.
+    pub(super) registration: Option<&'static str>,
     /// The options every offered kapsaro command repeats.
     pub(super) options: &'a CommandOptions,
 }
@@ -46,15 +46,10 @@ pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>
 fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
     match issue {
         KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => {
-            let command = if context.any_workspace {
-                "join"
-            } else {
-                "init"
-            };
-            list.run(build_kapsaro(
-                &[command],
-                context.options.for_selected_workspace(),
-            ));
+            if let Some(command) = context.registration {
+                let options = context.options.for_selected_workspace();
+                list.run(build_kapsaro(&[command], options));
+            }
         }
         KeyIssue::NoActiveKey { .. } => {
             let options = context.options.for_local_state();

@@ -154,6 +154,7 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
             member_handle: Some("alice".to_string()),
             workspace: None,
         },
+        workspace_creatable: true,
     };
     let _execute: fn(DoctorRequest) -> Result<kapsaro_core::api::doctor::types::DoctorReport> =
         execute_doctor_command;

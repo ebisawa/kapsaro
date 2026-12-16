@@ -3,7 +3,8 @@
 
 //! Unit tests for the staged write residue diagnostics of the doctor command.
 //! Covers a clean tree, a staged directory, a staged document, the removal a
-//! finding offers and a search that could not read the whole tree.
+//! finding offers, a search that could not read the whole tree, and a root the
+//! file check found unusable.
 
 use crate::test_utils::doctor_grade::{grade, Grade};
 use std::path::Path;
@@ -11,9 +12,13 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use super::{build_residue_checks, check_local_state_write_residue, search_residue, ResidueLimits};
+use crate::service::config::LocalStateSession;
 use crate::service::doctor::catalog::CheckId;
-use crate::service::doctor::types::DoctorCheck;
+use crate::service::doctor::device::check_device_residue;
+use crate::service::doctor::files::build_local_file_check;
+use crate::service::doctor::types::{DoctorCheck, DoctorCheckLog};
 use crate::support::fs::anchor::AnchoredDir;
+use crate::support::fs::permission::{PermissionViolation, PermissionViolationKind};
 use crate::support::fs::relative::{DirectoryFd, DirectoryScope};
 use crate::support::warning::LocalStateWarningGuard;
 use crate::test_utils::{ensure_local_state_dir, local_state_temp_dir, save_local_state_file};
@@ -211,4 +216,30 @@ fn test_a_staged_entry_removal_names_the_condition_it_is_safe_under() {
         reason.contains("no other kapsaro command is running"),
         "{reason}"
     );
+}
+
+/// A root the file check found unusable, here one another account owns, is
+/// not searched: the file finding is the one issue about it, and a name below
+/// a root somebody else controls is not one to offer a removal for.
+#[test]
+fn test_a_root_the_file_check_found_unusable_is_not_searched() {
+    let _guard = LocalStateWarningGuard::new();
+    let home = local_state_temp_dir();
+    ensure_local_state_dir(&home.path().join(STAGED_DIR));
+    let session = LocalStateSession::open(home.path().to_path_buf()).unwrap();
+    let mut log = DoctorCheckLog::new();
+    let foreign =
+        PermissionViolation::for_test(home.path(), PermissionViolationKind::ForeignOwner, None);
+    let finding = log.record(build_local_file_check(&foreign, false));
+
+    check_device_residue(&mut log, &Ok(&session));
+
+    let residue: Vec<&DoctorCheck> = (log.checks().iter())
+        .filter(|check| check.id == CheckId::DeviceResidue)
+        .collect();
+    let [residue] = residue.as_slice() else {
+        panic!("{residue:#?}");
+    };
+    assert_eq!(grade(&residue.outcome), Grade::NotChecked);
+    assert_eq!(residue.blocked_by.as_deref(), Some(&[finding][..]));
 }

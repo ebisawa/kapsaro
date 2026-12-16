@@ -236,6 +236,10 @@ pub(super) fn build_configuration_check(path: &Path, loaded: crate::Result<()>) 
 }
 
 /// device.residue: entries an interrupted write left behind.
+///
+/// A root device.files found unusable is not searched: what lies below it is
+/// whatever the account controlling it put there, so a name shaped like a
+/// staged write is no unfinished write of the reader's to remove.
 pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalStateSession>) {
     let session = match home {
         Ok(session) => *session,
@@ -245,6 +249,13 @@ pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalS
             return;
         }
     };
+    let unusable_root = find_unusable_entries(log.checks(), session.base_dir());
+    if !unusable_root.is_empty() {
+        let subject = DoctorSubject::Path(format_path_relative_to_cwd(session.base_dir()));
+        let blockers = Blockers::from_indexes(unusable_root);
+        let _: Gate<()> = log.record_blocked(CheckId::DeviceResidue, subject, blockers);
+        return;
+    }
     match session.home() {
         Some(root) => {
             let unusable = collect_unusable_paths(log.checks());

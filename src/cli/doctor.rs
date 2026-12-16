@@ -28,7 +28,8 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
     let ci = capture_doctor_ci_readiness(&context);
     let workspaces = context.doctor_workspace_resolutions();
     // Environment-variable key mode must not open the local state home just to
-    // name an owner, so only an explicitly given handle is used there.
+    // name an owner: the key names its own member, and only an explicitly
+    // given handle stands in when the key cannot be loaded.
     let member_handle = match &ci {
         DoctorCiReadiness::Active { .. } => Ok(args.member.member_handle.clone()),
         DoctorCiReadiness::Inactive => context.configured_member_handle(args.member.member_handle),

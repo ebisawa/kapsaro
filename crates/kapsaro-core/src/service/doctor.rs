@@ -135,7 +135,8 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
     let mut log = DoctorCheckLog::new();
     log.select_target(local_target);
     let key_source = select_key_source(&ci);
-    let local = collect_local_state(&mut log, &local_state, &member_handle, key_source);
+    let owner = select_diagnostic_owner(&ci, member_handle);
+    let local = collect_local_state(&mut log, &local_state, &owner, key_source);
     let reader = build_key_summary(local.as_ref(), &ci);
     let env_key = build_env_key_reader(&ci, local.as_ref());
     let context = WorkspaceContext {
@@ -245,6 +246,23 @@ fn build_local_state_target(local_state: &Result<LocalStateSession>) -> DoctorTa
             .as_ref()
             .ok()
             .map(|state| state.base_dir().to_string_lossy().into_owned()),
+    }
+}
+
+/// The member whose local trust store the diagnosis reads.
+///
+/// A key from the environment is read with the trust store of that key's own
+/// member, as the read path does, so the handle the caller gave is set aside.
+fn select_diagnostic_owner(
+    ci: &ci::DoctorCiReadiness,
+    member_handle: Result<Option<String>>,
+) -> Result<Option<String>> {
+    match ci {
+        ci::DoctorCiReadiness::Active {
+            env_key: Ok(identity),
+            ..
+        } => Ok(Some(identity.member_handle.clone())),
+        _ => member_handle,
     }
 }
 

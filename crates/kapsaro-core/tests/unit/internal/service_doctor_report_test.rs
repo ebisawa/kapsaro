@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::api::key::KeyContext;
+use crate::api::trust::{ApprovalConflictHandling, LocalTrustStore, TrustApproval};
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::format::token::TokenCodec;
@@ -82,6 +84,21 @@ impl Scene {
 
     fn remove_member(&self, member: &str) {
         fs::remove_file(self.workspace.join(format!("members/active/{member}.json"))).unwrap();
+    }
+
+    /// Record in `owner`'s local trust store that `owner` approved `member`'s key.
+    fn approve(&self, owner: &str, member: &str) {
+        let owner_kid = kid_of(owner);
+        let key_ctx = setup_member_key_context_at(self.home.path(), owner, Some(&owner_kid));
+        let store = LocalTrustStore::open(self.home.path(), MemberHandle::try_from(owner).unwrap());
+        store
+            .unwrap()
+            .apply_approvals_with_conflict_handling(
+                vec![TrustApproval::known_key_for_test(member, kid_of(member))],
+                &KeyContext::from_inner(key_ctx),
+                ApprovalConflictHandling::merge(),
+            )
+            .unwrap();
     }
 
     fn write_store(&self, name: &str, signer: &str, recipients: &[&str]) {
@@ -449,6 +466,21 @@ fn test_env_key_under_strict_checking_cannot_read_a_store_another_member_signed(
     assert!(issue.actions.is_empty());
     assert_eq!(strict.exit_code(), 1);
     assert_eq!(relaxed.exit_code(), 0, "{:#?}", relaxed.issues());
+}
+
+/// A runner whose home holds the trust store of the environment key's member
+/// reads with the approvals in it, as the read path does.
+#[test]
+fn test_env_key_reads_a_store_whose_signer_its_members_trust_store_approves() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    assert!(report.issues().is_empty(), "{:#?}", report.issues());
+    assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(1));
+    assert_eq!(report.exit_code(), 0);
 }
 
 /// A store the key is not a recipient of and a store strict checking refuses

@@ -108,8 +108,9 @@ pub struct DoctorCheck {
     pub rule: Option<String>,
     /// Set when the check did not run because a prerequisite found what it
     /// would read unusable: the positions in the report's checks of the
-    /// prerequisite checks whose issues say so. Empty when the prerequisite
-    /// did not run either, so there is no issue of its own to point at.
+    /// checks whose issues stopped the chain. A prerequisite that did not run
+    /// itself hands on what stopped it, so these may be further up the chain.
+    /// Empty when nothing up the chain found an issue to point at.
     pub blocked_by: Option<Vec<usize>>,
 }
 
@@ -210,6 +211,12 @@ impl DoctorCheck {
     /// Whether the check stayed out because of a prerequisite.
     pub fn is_blocked(&self) -> bool {
         self.blocked_by.is_some()
+    }
+
+    /// Whether the check stayed out because of an issue up its chain, which
+    /// its area then points at.
+    pub fn points_at_issue(&self) -> bool {
+        self.blocked_by.as_ref().is_some_and(|by| !by.is_empty())
     }
 
     /// The issue kind the check found, when it found one.
@@ -330,16 +337,16 @@ impl DoctorCheckLog {
         }
     }
 
-    /// File a check that did not run, and keep its blockers for the checks
-    /// resting on it: those point at nothing, since this one found nothing.
+    /// File a check that did not run, and hand its blockers on to the checks
+    /// resting on it, so those point at the issue that stopped the chain.
     pub(crate) fn record_blocked<T>(
         &mut self,
         id: CheckId,
         subject: DoctorSubject,
         blockers: Blockers,
     ) -> Gate<T> {
-        self.record(DoctorCheck::blocked(id, subject, blockers));
-        Err(Blockers::none())
+        self.record(DoctorCheck::blocked(id, subject, blockers.clone()));
+        Err(blockers)
     }
 
     pub(crate) fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {

@@ -5,7 +5,7 @@
 //! workspace listing them, run as a chosen reader, with helpers that put the
 //! local state and the workspace into the states the doctor tests diagnose.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -410,19 +410,21 @@ pub(crate) fn assert_nothing_unconfirmed(report: &DoctorReport) {
     assert!(unconfirmed.is_empty(), "{unconfirmed:#?}");
 }
 
-/// Every check that did not run points only at issues its declared
-/// prerequisites produced, and each of those is an issue of the report.
+/// Every check that did not run points only at issues its prerequisites
+/// produced, directly or through prerequisites that did not run themselves,
+/// and each of those is an issue of the report.
 pub(crate) fn assert_prerequisites_honored(report: &DoctorReport) {
     for check in report.checks() {
         let Some(blockers) = &check.blocked_by else {
             continue;
         };
         assert_eq!(check.outcome, CheckOutcome::NotChecked, "{check:#?}");
+        let upstream = collect_upstream_checks(check.id);
         for &index in blockers {
             let blocker = &report.checks()[index];
             assert!(
-                check.id.prerequisites().contains(&blocker.id),
-                "{} was stopped by {}, which is not a prerequisite",
+                upstream.contains(&blocker.id),
+                "{} was stopped by {}, which it does not rest on",
                 check.id,
                 blocker.id
             );
@@ -435,6 +437,18 @@ pub(crate) fn assert_prerequisites_honored(report: &DoctorReport) {
             );
         }
     }
+}
+
+/// Every check `id` rests on, directly or through its prerequisites.
+fn collect_upstream_checks(id: CheckId) -> BTreeSet<CheckId> {
+    let mut upstream = BTreeSet::new();
+    let mut pending = id.prerequisites().to_vec();
+    while let Some(prerequisite) = pending.pop() {
+        if upstream.insert(prerequisite) {
+            pending.extend_from_slice(prerequisite.prerequisites());
+        }
+    }
+    upstream
 }
 
 /// The checks of one id the report holds.

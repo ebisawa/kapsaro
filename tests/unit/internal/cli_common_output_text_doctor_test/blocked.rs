@@ -165,8 +165,8 @@ fn test_doctor_text_unsafe_keystore_entry_leaves_the_key_unchecked() {
     parts.checks.extend([
         filed(LOCAL, files),
         blocked(LOCAL, CheckId::KeyKeystore, vec![1]),
-        blocked(LOCAL, CheckId::KeyMember, Vec::new()),
-        blocked(LOCAL, CheckId::KeyPair, Vec::new()),
+        blocked(LOCAL, CheckId::KeyMember, vec![1]),
+        blocked(LOCAL, CheckId::KeyPair, vec![1]),
     ]);
     let mut first = issue(1, unsafe_entry, None);
     first.checks = vec![1];
@@ -299,6 +299,8 @@ fn test_doctor_text_unreadable_config_leaves_key_and_workspace_unchecked() {
     parts.checks.extend([
         filed(LOCAL, config),
         blocked(LOCAL, CheckId::KeyKeystore, vec![1]),
+        blocked(LOCAL, CheckId::KeyMember, vec![1]),
+        blocked(LOCAL, CheckId::KeyPair, vec![1]),
         blocked(PROJECT, CheckId::WorkspaceTarget, vec![1]),
     ]);
     let mut first = issue(1, invalid, None);

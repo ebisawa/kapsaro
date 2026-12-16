@@ -97,7 +97,7 @@ pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
     }
     let filed = (report.issues().iter()).map(|issue| (issue.area(), issue.workspace));
     let blocked = (report.checks().iter())
-        .filter(|check| check.blocked_by.as_ref().is_some_and(|by| !by.is_empty()))
+        .filter(|check| check.points_at_issue())
         .map(|check| (check.area(), report.workspace_of(check)));
     for slot in filed.chain(blocked) {
         if !slots.contains(&slot) {

@@ -232,13 +232,14 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
     AreaRow::new(name, parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks)
 }
 
-/// Why the key row points at another area's issue: a finding about the key
-/// files keeps the key from loading, anything else keeps it from being read.
+/// Why the key row points at another area's issue: once the active key is
+/// known, a finding about its files keeps the key from loading; an issue
+/// earlier in the chain keeps the key from being read at all.
 fn format_unchecked_key(context: &TextContext<'_>) -> String {
-    let pair_blocked = (context.checks().iter()).any(|check| {
-        check.id == CheckId::KeyPair && check.blocked_by.as_ref().is_some_and(|by| !by.is_empty())
-    });
-    match pair_blocked {
+    let stopped = |id: CheckId| {
+        (context.checks().iter()).any(|check| check.id == id && check.points_at_issue())
+    };
+    match stopped(CheckId::KeyPair) && !stopped(CheckId::KeyMember) {
         true => "private key can't be used".to_string(),
         false => UNCHECKED.to_string(),
     }

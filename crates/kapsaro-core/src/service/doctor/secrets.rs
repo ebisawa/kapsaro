@@ -173,16 +173,15 @@ pub(super) fn check_store_integrity(
 /// The store checks that rest on a store store.integrity could not read.
 pub(super) fn record_unread_store(log: &mut DoctorCheckLog, store: &str, blockers: &Blockers) {
     let subject = DoctorSubject::Artifact(store.to_string());
-    let direct = [
+    let resting = [
         CheckId::StoreSigner,
+        CheckId::StoreRecipients,
+        CheckId::StoreReader,
         CheckId::StoreDisclosure,
         CheckId::StoreAlgorithms,
     ];
-    for id in direct {
+    for id in resting {
         let _: Gate<()> = log.record_blocked(id, subject.clone(), blockers.clone());
-    }
-    for id in [CheckId::StoreRecipients, CheckId::StoreReader] {
-        let _: Gate<()> = log.record_blocked(id, subject.clone(), Blockers::none());
     }
 }
 

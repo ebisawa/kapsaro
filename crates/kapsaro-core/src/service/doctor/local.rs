@@ -134,7 +134,8 @@ fn collect_keystore_key(
     let expires_at = check_key_pair(log, &active, keystore.access.as_ref());
     let _ = check_key_env(log, &DoctorCiReadiness::Inactive);
     KeyReading {
-        trust_owner: keystore.owner.clone().ok_or_else(Blockers::none),
+        trust_owner: (keystore.gate.clone())
+            .or_else(|blockers| keystore.owner.clone().ok_or(blockers)),
         owner: keystore.owner,
         access: keystore.access,
         reader_kid: active.map(|active| active.kid.into_string()),

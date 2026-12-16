@@ -114,9 +114,9 @@ fn collect_member_checks(
                 DoctorKeySource::Keystore => ReaderRole::NonMember,
             };
             return MemberReading {
-                unique: Err(Blockers::none()),
-                present: Err(Blockers::none()),
-                role_gate: Err(Blockers::none()),
+                unique: Err(blockers.clone()),
+                present: Err(blockers.clone()),
+                role_gate: Err(blockers.clone()),
                 role,
             };
         }
@@ -168,9 +168,7 @@ fn collect_store_checks(
         reader_kid: context.reader_kid(),
         role: &members.role_gate,
         approval: &approval,
-        // The member set's own blockers already stop store.signer; the
-        // reader check rests on that, not on the set directly.
-        judge: judge.as_ref().map_err(|_| Blockers::none()),
+        judge: judge.as_ref().map_err(Clone::clone),
     };
     let facts = (readings.iter())
         .map(|store| collect_store_facts(log, store, &index, &input))
@@ -215,7 +213,7 @@ fn build_read_judge(
     context: &WorkspaceContext<'_>,
 ) -> Gate<ReadJudge> {
     let by_kid = index.as_ref().map_err(Clone::clone)?;
-    let approvals = (context.local.approvals.as_ref()).map_err(|_| Blockers::none())?;
+    let approvals = (context.local.approvals.as_ref()).map_err(Clone::clone)?;
     let (Some(handle), Some(kid)) = (context.local.owner.as_deref(), context.reader_kid()) else {
         return Err(Blockers::none());
     };

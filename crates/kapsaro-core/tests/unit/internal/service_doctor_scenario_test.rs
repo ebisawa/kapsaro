@@ -27,7 +27,8 @@ use super::secrets::{
     StoreReaderInput,
 };
 use super::service_doctor_fixtures::{
-    assert_prerequisites_honored, assert_single_issue, is_blocked, kid_of, run, Scene,
+    assert_prerequisites_honored, assert_single_issue, execute_doctor, is_blocked, kid_of, run,
+    Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
@@ -469,6 +470,64 @@ fn test_broken_active_member_file_is_one_members_issue() {
     assert!(is_blocked(&report, CheckId::MembersApproval));
 }
 
+/// An incoming member file that does not verify leaves the kids unconfirmed
+/// unique, so the store checks resting on that wait, and the secrets row
+/// points at the member file through the uniqueness check it stopped.
+#[test]
+fn test_broken_incoming_member_file_is_the_issue_the_secrets_row_points_at() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(ALICE, BOB);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    let incoming = scene
+        .workspace
+        .join(format!("members/incoming/{CAROL}.json"));
+    fs::write(incoming, "{ not json").unwrap();
+
+    let report = scene.run(ALICE);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::IncomingMemberFileInvalid { .. })
+        )
+    });
+    assert!(is_blocked(&report, CheckId::StoreSigner));
+    let workspace = Some(report.workspaces()[0].workspace);
+    assert_eq!(
+        area_numbers(&report, DoctorArea::Secrets, workspace),
+        vec![issue.number]
+    );
+}
+
+/// An approval record that does not verify leaves unknown which keys the
+/// reader approved, so whether the reader reads each store goes unjudged,
+/// and the members and secrets rows point at the record.
+#[test]
+fn test_unverifiable_trust_store_is_the_issue_the_secrets_row_points_at() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.approve(ALICE, BOB);
+    fs::write(scene.trust_path(ALICE), "not a trust store").unwrap();
+
+    let report = scene.run(ALICE);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Device(DeviceIssue::TrustStoreUnverifiable { .. })
+        )
+    });
+    assert!(is_blocked(&report, CheckId::StoreReader));
+    let workspace = Some(report.workspaces()[0].workspace);
+    for area in [DoctorArea::Members, DoctorArea::Secrets] {
+        assert_eq!(
+            area_numbers(&report, area, workspace),
+            vec![issue.number],
+            "{area:?}"
+        );
+    }
+}
+
 /// A store that does not read is store.integrity's issue alone; every store
 /// check resting on it stays out, and the secrets row points there.
 #[test]
@@ -865,6 +924,45 @@ fn test_broken_config_is_one_device_issue() {
         area_numbers(&report, DoctorArea::Key, None),
         vec![issue.number]
     );
+}
+
+/// A broken config.toml keeps the reader from being named, so the member and
+/// store checks resting on the reader's key do not run either, and every area
+/// they belong to points at the one config issue that stopped the chain.
+#[test]
+fn test_broken_config_is_the_issue_every_area_it_stops_points_at() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    fs::write(scene.config_path(), "member_handle = ").unwrap();
+    set_mode(&scene.config_path(), 0o600);
+    let request = scene.build_request(
+        DoctorWorkspaceSource::Cli,
+        Err(Error::build_config_error("config.toml could not be read")),
+        DoctorCiReadiness::Inactive,
+    );
+
+    let report = execute_doctor(request);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Device(DeviceIssue::ConfigInvalid { .. })
+        )
+    });
+    assert!(is_blocked(&report, CheckId::MembersReader));
+    assert!(is_blocked(&report, CheckId::StoreReader));
+    let workspace = Some(report.workspaces()[0].workspace);
+    for (area, target) in [
+        (DoctorArea::Key, None),
+        (DoctorArea::Members, workspace),
+        (DoctorArea::Secrets, workspace),
+    ] {
+        assert_eq!(
+            area_numbers(&report, area, target),
+            vec![issue.number],
+            "{area:?}"
+        );
+    }
 }
 
 /// 9b: config.toml replaced by a symlink is device.files' issue alone.

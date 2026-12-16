@@ -5,6 +5,7 @@
 //! Covers strict key checking, command scope, private key loading, and CI trust caveats.
 
 use super::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, KeyIssue};
+use super::reader::DoctorKeySource;
 use super::types::{DoctorCheck, DoctorSubject};
 use crate::service::key::EnvironmentKeyIdentity;
 
@@ -31,6 +32,15 @@ pub enum DoctorCiReadiness {
 }
 
 impl DoctorCiReadiness {
+    /// Where the reader's key comes from: a key from the environment replaces
+    /// the keystore for the whole diagnosis.
+    pub(crate) fn key_source(&self) -> DoctorKeySource {
+        match self {
+            Self::Inactive => DoctorKeySource::Keystore,
+            Self::Active { .. } => DoctorKeySource::Environment,
+        }
+    }
+
     /// Environment-variable key mode with a strict key checking value that parsed.
     pub fn active(strict_key_checking_enabled: bool, env_key: DoctorEnvironmentKey) -> Self {
         let strict_key_checking = if strict_key_checking_enabled {

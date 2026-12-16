@@ -23,8 +23,8 @@ use self::action::CommandOptions;
 use self::artifacts::{EnvKeyApprovals, EnvKeyReader};
 use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
 use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
-use self::local_state::{ApprovalBasis, KeySource, LocalStateDiagnostics};
-use self::reader::{derive_reader_role, MemberRoster, ReaderRole, WorkspaceView};
+use self::local_state::{ApprovalBasis, LocalStateDiagnostics};
+use self::reader::{derive_reader_role, DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use self::summary::{build_key_summary, summarize_device, summarize_workspace, DoctorKeySummary};
 use self::types::{
     DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
@@ -162,7 +162,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
     merged.targets.push(build_local_state_target(&local_state));
     let mut log = DoctorCheckLog::new();
     log.select_target(local_target);
-    let key_source = select_key_source(&ci);
+    let key_source = ci.key_source();
     let owner = select_diagnostic_owner(&ci, member_handle);
     let local = collect_local_state(&mut log, &local_state, &owner, key_source);
     let reader = build_key_summary(local.as_ref(), &ci);
@@ -315,14 +315,6 @@ fn select_diagnostic_owner(
     }
 }
 
-/// A key from the environment replaces the keystore for the whole diagnosis.
-fn select_key_source(ci: &ci::DoctorCiReadiness) -> KeySource {
-    match ci {
-        ci::DoctorCiReadiness::Inactive => KeySource::Keystore,
-        ci::DoctorCiReadiness::Active { .. } => KeySource::Environment,
-    }
-}
-
 fn count_opened_workspaces(workspaces: &[DoctorWorkspaceResolution]) -> usize {
     workspaces
         .iter()
@@ -388,7 +380,7 @@ fn collect_local_state(
     log: &mut DoctorCheckLog,
     local_state: &Result<LocalStateSession>,
     member_handle: &Result<Option<String>>,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> Option<local_state::LocalStateDiagnostics> {
     log.extend(member_handle.as_ref().err().map(|error| {
         let kind = DeviceIssue::OwnerSettingUnreadable;

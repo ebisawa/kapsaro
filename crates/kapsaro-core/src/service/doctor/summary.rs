@@ -83,7 +83,7 @@ pub(super) fn build_key_summary(
     if let DoctorCiReadiness::Active { env_key, .. } = ci {
         let identity = env_key.as_ref().ok();
         return DoctorKeySummary {
-            source: DoctorKeySource::Environment,
+            source: ci.key_source(),
             member_handle: identity.map(|identity| identity.member_handle.clone()),
             kid: identity.map(|identity| identity.kid.clone()),
             expiry: identity.and_then(|identity| build_key_expiry(&identity.expires_at)),
@@ -92,7 +92,7 @@ pub(super) fn build_key_summary(
     let active = local.and_then(|local| local.active_key.as_ref());
     let owner = local.and_then(|local| local.owner.as_ref());
     DoctorKeySummary {
-        source: DoctorKeySource::Keystore,
+        source: ci.key_source(),
         member_handle: owner.map(|owner| owner.as_str().to_string()),
         kid: active.map(|active| active.kid.clone()),
         expiry: (active.and_then(|active| active.expires_at.as_deref())).and_then(build_key_expiry),

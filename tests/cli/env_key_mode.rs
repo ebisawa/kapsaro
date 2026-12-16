@@ -634,7 +634,7 @@ fn test_env_key_doctor_warns_when_strict_key_checking_is_disabled_in_upper_case(
             .as_array()
             .unwrap()
             .iter()
-            .any(|check| { check["id"] == "ci.strict_key_checking" && check["status"] == "warn" }),
+            .any(|check| { check["id"] == "ci.strict_key_checking" && check["result"] == "note" }),
         "{report}"
     );
 }
@@ -659,11 +659,9 @@ fn test_env_key_doctor_fails_when_strict_key_checking_is_neither_yes_nor_no() {
 
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(
-        report["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|check| { check["id"] == "ci.strict_key_checking" && check["status"] == "fail" }),
+        report["checks"].as_array().unwrap().iter().any(|check| {
+            check["id"] == "ci.strict_key_checking" && check["severity"] == "must_fix"
+        }),
         "{report}"
     );
 }

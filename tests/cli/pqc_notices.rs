@@ -220,10 +220,10 @@ fn test_inspect_and_doctor_report_the_suite_state_e2e() {
 
     let report = fixture.doctor_report();
     let kem = find_doctor_check(&report, "members.active.kem", None);
-    assert_eq!(kem["status"], "ok");
+    assert_eq!(kem["result"], "ok");
     assert!(kem["message"].as_str().unwrap().contains(BOB_MEMBER_HANDLE));
     let suite = find_doctor_check(&report, "artifact.hpke_suite", None);
-    assert_eq!(suite["status"], "ok");
+    assert_eq!(suite["result"], "ok");
     assert!(suite["message"]
         .as_str()
         .unwrap()
@@ -254,7 +254,7 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
     let report = fixture.doctor_report();
     for id in ["members.active.kem", "artifact.hpke_suite"] {
         let check = find_doctor_check(&report, id, None);
-        assert_eq!(check["status"], "ok");
+        assert_eq!(check["result"], "ok");
         assert!(check["message"].as_str().unwrap().contains("hybrid"));
     }
 }

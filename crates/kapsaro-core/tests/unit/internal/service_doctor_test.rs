@@ -3,11 +3,11 @@
 
 use crate::service::config::LocalStateSession;
 use crate::service::doctor::ci::DoctorCiReadiness;
-use crate::service::doctor::types::DoctorStatus;
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
+use crate::test_utils::doctor_grade::{grade, Grade};
 use tempfile::TempDir;
 
 fn initialized_workspace() -> TempDir {
@@ -43,11 +43,14 @@ fn test_doctor_distinguishes_global_permissions_from_unsafe_entries() {
         .iter()
         .filter(|check| check.id == "global_workspace.permissions")
         .collect();
-    assert!(checks.iter().any(|check| check.status == DoctorStatus::Warn
-        && check.rule.as_deref() == Some("W_GLOBAL_WORKSPACE_PERMISSIONS")));
     assert!(checks
         .iter()
-        .any(|check| check.status == DoctorStatus::Fail && check.rule.is_none()));
+        .any(|check| grade(&check.outcome) == Grade::ToDo
+            && check.rule.as_deref() == Some("W_GLOBAL_WORKSPACE_PERMISSIONS")));
+    assert!(checks
+        .iter()
+        .any(|check| grade(&check.outcome) == Grade::MustFix
+            && check.rule.as_deref() == Some("W_GLOBAL_WORKSPACE_PERMISSIONS")));
     assert_eq!(
         std::fs::metadata(&exposed).unwrap().permissions().mode() & 0o777,
         0o644
@@ -121,7 +124,7 @@ fn test_doctor_reports_both_workspace_targets_and_common_state_once() {
     }
     assert!(report.checks().iter().any(|check| check.target == Some(1)
         && check.id == "workspace.gitless"
-        && check.status == DoctorStatus::Ok));
+        && grade(&check.outcome) == Grade::Ok));
 }
 
 #[test]
@@ -190,7 +193,7 @@ fn test_doctor_continues_workspace_checks_after_local_and_global_resolution_fail
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.target == Some(1) && check.status == DoctorStatus::Fail));
+        .any(|check| check.target == Some(1) && grade(&check.outcome) == Grade::MustFix));
 }
 
 #[test]
@@ -214,7 +217,7 @@ fn test_doctor_keeps_selected_root_after_path_replacement() {
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "workspace.structure" && check.status == DoctorStatus::Ok));
+        .any(|check| check.id == "workspace.structure" && grade(&check.outcome) == Grade::Ok));
     std::fs::remove_dir_all(moved).unwrap();
 }
 
@@ -236,7 +239,7 @@ fn test_doctor_keeps_local_state_selected_before_path_replacement() {
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "keystore.root" && check.status == DoctorStatus::Ok));
+        .any(|check| check.id == "keystore.root" && grade(&check.outcome) == Grade::Ok));
 }
 
 fn build_workspace_resolution(
@@ -273,9 +276,11 @@ fn test_doctor_reports_selected_workspace_structure_failure() {
         })
         .unwrap();
         assert!(
-            report.checks().iter().any(
-                |check| check.id == "workspace.structure" && check.status == DoctorStatus::Fail
-            ),
+            report
+                .checks()
+                .iter()
+                .any(|check| check.id == "workspace.structure"
+                    && grade(&check.outcome) == Grade::MustFix),
             "{label}"
         );
         assert!(
@@ -283,7 +288,7 @@ fn test_doctor_reports_selected_workspace_structure_failure() {
                 .checks()
                 .iter()
                 .any(|check| check.id == "workspace.resolve"
-                    && check.status == DoctorStatus::Ok
+                    && grade(&check.outcome) == Grade::Ok
                     && check.message.contains(label)),
             "{label}"
         );
@@ -313,7 +318,7 @@ fn test_doctor_reports_empty_incoming_as_ok() {
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "members.incoming.empty" && check.status == DoctorStatus::Ok));
+        .any(|check| check.id == "members.incoming.empty" && grade(&check.outcome) == Grade::Ok));
 }
 
 #[test]
@@ -337,13 +342,13 @@ fn test_doctor_reports_auto_detected_workspace_source() {
 
     assert!(report.checks().iter().any(|check| {
         check.id == "workspace.resolve"
-            && check.status == DoctorStatus::Ok
+            && grade(&check.outcome) == Grade::Ok
             && check.message.contains("auto-detection")
     }));
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "members.incoming.empty" && check.status == DoctorStatus::Ok));
+        .any(|check| check.id == "members.incoming.empty" && grade(&check.outcome) == Grade::Ok));
 }
 
 #[test]
@@ -365,11 +370,12 @@ fn test_doctor_uses_unresolved_workspace_and_continues_diagnostics() {
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "workspace.resolve" && check.status == DoctorStatus::Skip));
+        .any(|check| check.id == "workspace.resolve"
+            && grade(&check.outcome) == Grade::NotApplicable));
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "keystore.root" && check.status == DoctorStatus::Warn));
+        .any(|check| check.id == "keystore.root" && grade(&check.outcome) == Grade::MustFix));
 }
 
 #[test]
@@ -394,7 +400,7 @@ fn test_doctor_reports_workspace_resolution_failure_and_continues_diagnostics() 
         .iter()
         .find(|check| check.id == "workspace.resolve")
         .expect("workspace resolution check");
-    assert_eq!(resolution.status, DoctorStatus::Fail);
+    assert_eq!(grade(&resolution.outcome), Grade::MustFix);
     assert_eq!(
         resolution.reason_line().as_deref(),
         Some("invalid configured workspace")
@@ -402,5 +408,5 @@ fn test_doctor_reports_workspace_resolution_failure_and_continues_diagnostics() 
     assert!(report
         .checks()
         .iter()
-        .any(|check| check.id == "keystore.root" && check.status == DoctorStatus::Warn));
+        .any(|check| check.id == "keystore.root" && grade(&check.outcome) == Grade::MustFix));
 }

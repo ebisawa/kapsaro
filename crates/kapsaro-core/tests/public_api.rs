@@ -171,6 +171,36 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
     ];
 }
 
+/// A caller grades a check from the public outcome alone: an issue's severity
+/// and area come from its kind, and the report derives its state and exit code.
+#[test]
+fn test_doctor_outcome_model_is_public() {
+    use kapsaro_core::api::doctor::types::{
+        CheckOutcome, DoctorArea, DoctorCheck, DoctorFinding, DoctorIssueKind, DoctorNoteKind,
+        DoctorReport, DoctorSubject, KeyIssue, OverallState, Severity,
+    };
+
+    let kind = DoctorIssueKind::from(KeyIssue::NoKeystore {
+        path: "keys".to_string(),
+    });
+    assert_eq!(kind.severity(), Severity::MustFix);
+    assert_eq!(kind.area(), DoctorArea::Key);
+    let note = DoctorFinding::Note(DoctorNoteKind::CiTrustUnproven);
+    assert_eq!(note.area(), DoctorArea::Device);
+    let mut report = DoctorReport::new(Vec::new(), 1);
+    report.extend([DoctorCheck::issue(
+        "keystore.root",
+        kind,
+        DoctorSubject::General("keys".to_string()),
+        "Keystore root does not exist",
+    )]);
+    let check = &report.checks()[0];
+    assert_eq!(check.outcome.severity(), Some(Severity::MustFix));
+    assert!(matches!(check.outcome, CheckOutcome::Finding(_)));
+    assert_eq!(report.overall_state(), OverallState::NotReady);
+    assert_eq!(report.exit_code(), 1);
+}
+
 #[test]
 fn test_doctor_strict_key_checking_states_are_public() {
     let _states = [
@@ -981,8 +1011,11 @@ mod every_public_name {
         DiagnosticCompleteness as _, DiagnosticTruncation as _, LocalStateDiagnostic as _,
     };
     use kapsaro_core::api::doctor::types::{
-        DoctorCategory as _, DoctorCheck as _, DoctorReason as _, DoctorReport as _,
-        DoctorStatus as _, DoctorSubject as _,
+        CheckOutcome as _, DeviceIssue as _, DoctorArea as _, DoctorCheck as _, DoctorFinding as _,
+        DoctorIssueKind as _, DoctorMemberKey as _, DoctorNoteKind as _, DoctorReason as _,
+        DoctorReport as _, DoctorSubject as _, KeyIssue as _, MemberIssue as _, OverallState as _,
+        SecretIssue as _, Severity as _, TrustStoreFault as _, UnsafeEntryReason as _,
+        WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,

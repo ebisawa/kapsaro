@@ -4,7 +4,8 @@
 //! Doctor checks for CI readiness when the environment-variable key mode is active.
 //! Covers strict key checking, command scope, private key loading, and CI trust caveats.
 
-use super::types::{DoctorCategory, DoctorCheck, DoctorSubject};
+use super::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, KeyIssue};
+use super::types::{DoctorCheck, DoctorSubject};
 
 /// Strict key checking as the caller read it before diagnostics began.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,9 +71,9 @@ pub fn check_ci_readiness(input: DoctorCiReadiness) -> Vec<DoctorCheck> {
 }
 
 fn check_inactive_env_key_mode() -> DoctorCheck {
-    DoctorCheck::skip(
+    DoctorCheck::not_applicable(
         "ci.env_key.present",
-        DoctorCategory::CiReadiness,
+        DoctorArea::Key,
         DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
         "Environment-variable key mode is not active",
     )
@@ -81,69 +82,66 @@ fn check_inactive_env_key_mode() -> DoctorCheck {
 fn check_active_env_key_mode() -> DoctorCheck {
     DoctorCheck::ok(
         "ci.env_key.present",
-        DoctorCategory::CiReadiness,
+        DoctorArea::Key,
         DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
         "Environment-variable key mode is active",
     )
 }
 
 fn check_strict_key_checking(strict_key_checking: &DoctorStrictKeyChecking) -> Vec<DoctorCheck> {
+    let subject = DoctorSubject::Environment("KAPSARO_STRICT_KEY_CHECKING".to_string());
     match strict_key_checking {
         DoctorStrictKeyChecking::Enabled => Vec::new(),
-        DoctorStrictKeyChecking::Disabled => vec![DoctorCheck::build_warning_with_next_action(
+        DoctorStrictKeyChecking::Disabled => vec![DoctorCheck::note(
             "ci.strict_key_checking",
-            DoctorCategory::CiReadiness,
-            DoctorSubject::Environment("KAPSARO_STRICT_KEY_CHECKING".to_string()),
+            DoctorNoteKind::StrictKeyCheckingOff,
+            subject,
             "Strict key checking is disabled for read-path approval cache checks",
-            "confirm this is a trusted CI context",
         )],
-        DoctorStrictKeyChecking::Invalid(reason) => {
-            vec![DoctorCheck::fail_with_reason_and_next_action(
-                "ci.strict_key_checking",
-                DoctorCategory::CiReadiness,
-                DoctorSubject::Environment("KAPSARO_STRICT_KEY_CHECKING".to_string()),
-                "Strict key checking is configured with a value that cannot be read",
-                reason.as_str(),
-                "set KAPSARO_STRICT_KEY_CHECKING to yes or no",
-            )]
-        }
+        DoctorStrictKeyChecking::Invalid(reason) => vec![DoctorCheck::issue(
+            "ci.strict_key_checking",
+            DeviceIssue::StrictKeyCheckingInvalid,
+            subject,
+            "Strict key checking is configured with a value that cannot be read",
+        )
+        .with_reason(reason.as_str())],
     }
 }
 
+/// The scope env-key mode is held to; it sits with the key whose use it limits.
 fn check_ci_command_scope() -> DoctorCheck {
     DoctorCheck::ok(
         "ci.command_scope",
-        DoctorCategory::CiReadiness,
+        DoctorArea::Key,
         DoctorSubject::General("env-key mode".to_string()),
         "Env-key mode is restricted to read-only commands plus doctor",
     )
 }
 
 fn check_env_private_key_load(error: Option<&str>) -> DoctorCheck {
+    let subject = DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string());
     match error {
         None => DoctorCheck::ok(
             "ci.env_key.load",
-            DoctorCategory::CiReadiness,
-            DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
+            DoctorArea::Key,
+            subject,
             "Environment private key can be loaded",
         ),
-        Some(error) => DoctorCheck::fail_with_reason_and_next_action(
+        Some(error) => DoctorCheck::issue(
             "ci.env_key.load",
-            DoctorCategory::CiReadiness,
-            DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
+            KeyIssue::EnvKeyUnloadable,
+            subject,
             "Environment private key could not be loaded",
-            error,
-            "check CI secret configuration, base64, and password",
-        ),
+        )
+        .with_reason(error),
     }
 }
 
 fn check_trusted_ci_context() -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::note(
         "ci.trusted_context",
-        DoctorCategory::CiReadiness,
+        DoctorNoteKind::CiTrustUnproven,
         DoctorSubject::General("CI platform".to_string()),
         "doctor cannot prove the CI runner, ref, or workflow is trusted",
-        "review the CI workflow and protected branch settings",
     )
 }

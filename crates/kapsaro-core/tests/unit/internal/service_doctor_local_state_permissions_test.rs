@@ -4,6 +4,7 @@
 //! Unit tests for the local state permission diagnostics of the doctor command.
 //! Covers the owner-only state and the checks each violation turns into.
 
+use crate::test_utils::doctor_grade::{grade, Grade};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -14,7 +15,7 @@ use super::{
     build_permission_check, check_local_state_ancestor_owner, check_local_state_permissions,
     LocalStateAncestry,
 };
-use crate::service::doctor::types::{DoctorCheck, DoctorStatus, DoctorSubject, LocalStateHome};
+use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::permission::PermissionViolationKind;
 use crate::support::fs::relative::DirectoryScope;
@@ -56,7 +57,7 @@ fn test_local_state_permissions_report_an_owner_only_tree_as_ok() {
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, "local_state.permissions");
-    assert_eq!(checks[0].status, DoctorStatus::Ok);
+    assert_eq!(grade(&checks[0].outcome), Grade::Ok);
     assert_eq!(checks[0].message, "Local state permissions are owner-only");
     assert_eq!(checks[0].subject, subject_path(home.path()));
 }
@@ -78,11 +79,9 @@ fn test_local_state_permissions_report_one_check_per_reachable_entry() {
     assert_eq!(checks.len(), 2, "{checks:#?}");
     assert!(checks.iter().all(|check| {
         check.id == "local_state.permissions"
-            && check.status == DoctorStatus::Warn
+            && grade(&check.outcome) == Grade::ToDo
             && check.message == "Local state entry is reachable by other users"
             && check.rule.as_deref() == Some(PERMISSIONS_RULE)
-            && check.next_action.as_deref()
-                == Some("restrict local state permissions to owner only")
     }));
     assert!(checks
         .iter()
@@ -123,16 +122,9 @@ fn test_local_state_permissions_report_a_foreign_owner_as_a_failure() {
         "is owned by uid 1234, not by the current user",
     );
 
-    assert_eq!(check.status, DoctorStatus::Fail);
+    assert_eq!(grade(&check.outcome), Grade::MustFix);
     assert_eq!(check.message, "Local state entry is owned by another user");
     assert_eq!(check.rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some(
-            "take ownership of the local state entry, or select another local state root with \
-             --home or KAPSARO_HOME"
-        )
-    );
 }
 
 /// A directory another user can write lets them replace the whole local state
@@ -154,12 +146,8 @@ fn test_local_state_permissions_report_a_group_writable_ancestor() {
         .iter()
         .find(|check| check.message == "Local state ancestor directory is writable by other users")
         .unwrap_or_else(|| panic!("{checks:#?}"));
-    assert_eq!(ancestor.status, DoctorStatus::Warn);
+    assert_eq!(grade(&ancestor.outcome), Grade::ToDo);
     assert_eq!(ancestor.rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        ancestor.next_action.as_deref(),
-        Some("remove group and other write access from the local state ancestor directory")
-    );
     assert!(ancestor
         .reason_line()
         .is_some_and(|reason| reason.contains("chmod go-w")));
@@ -181,16 +169,12 @@ fn test_local_state_permissions_report_a_scan_that_stopped_before_the_whole_tree
     let checks = permission_checks(home.path(), &LocalStateHome::Opened(opened));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Warn);
+    assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert_eq!(
         checks[0].message,
         "Local state permissions were not checked across the whole tree"
     );
     assert_eq!(checks[0].rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        checks[0].next_action.as_deref(),
-        Some("remove what kapsaro did not write below the local state root")
-    );
 }
 
 /// An ancestry the walk could not resolve at all is reported through the same
@@ -219,7 +203,7 @@ fn test_local_state_permissions_format_an_unresolvable_ancestry_like_the_rest_of
         .unwrap_or_else(|| panic!("{checks:#?}"));
     let unscanned = checks
         .iter()
-        .find(|check| check.status == DoctorStatus::Skip)
+        .find(|check| check.message == "Local state permissions were not checked")
         .unwrap_or_else(|| panic!("{checks:#?}"));
     assert_eq!(unresolvable.subject, DoctorSubject::Path(".".to_string()));
     assert_eq!(unresolvable.subject, unscanned.subject);
@@ -237,7 +221,7 @@ fn test_local_state_permissions_skip_a_root_that_never_opened() {
     let checks = permission_checks(&safe.join("missing-home"), &LocalStateHome::Missing);
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Skip);
+    assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert_eq!(
         checks[0].message,
         "Local state permissions were not checked"
@@ -263,7 +247,7 @@ fn test_local_state_resolution_failure_preserves_its_reason() {
         .iter()
         .find(|check| check.id == "local_state.resolve")
         .unwrap();
-    assert_eq!(check.status, DoctorStatus::Fail);
+    assert_eq!(grade(&check.outcome), Grade::MustFix);
     assert_eq!(
         check.reason_line().as_deref(),
         Some("local-state root is unavailable")
@@ -281,7 +265,7 @@ fn test_local_state_ancestor_owner_reports_an_administered_chain_as_ok() {
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, "local_state.ancestor_owner");
-    assert_eq!(checks[0].status, DoctorStatus::Ok);
+    assert_eq!(grade(&checks[0].outcome), Grade::Ok);
     assert_eq!(
         checks[0].message,
         "Local state ancestors are owned by you or by the machine administrator"
@@ -314,7 +298,7 @@ fn test_local_state_ancestor_owner_skips_an_ancestry_it_cannot_walk() {
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, "local_state.ancestor_owner");
-    assert_eq!(checks[0].status, DoctorStatus::Skip);
+    assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert_eq!(
         checks[0].message,
         "Local state ancestor ownership was not checked"
@@ -340,7 +324,7 @@ fn test_local_state_permissions_inspect_the_ancestry_of_an_unopened_root() {
     let checks = permission_checks(&shared.join("missing-home"), &LocalStateHome::Missing);
 
     assert!(checks.iter().any(|check| {
-        check.status == DoctorStatus::Warn
+        grade(&check.outcome) == Grade::ToDo
             && check.message == "Local state ancestor directory is writable by other users"
             && check.subject == subject_path(&fs::canonicalize(&shared).unwrap())
     }));
@@ -360,7 +344,7 @@ fn test_local_state_permissions_report_an_unwalked_tree_beside_an_ancestor_findi
 
     assert!(
         checks.iter().any(|check| {
-            check.status == DoctorStatus::Skip
+            grade(&check.outcome) == Grade::NotChecked
                 && check.message == "Local state permissions were not checked"
         }),
         "{checks:#?}"

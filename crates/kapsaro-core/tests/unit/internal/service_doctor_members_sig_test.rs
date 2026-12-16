@@ -7,7 +7,7 @@ use super::check_active_member_sig;
 use crate::crypto::sign::{derive_signing_key, generate_signing_key_seed, SigKeyKind};
 use crate::format::sig_key::encode_sig_public_key;
 use crate::model::public_key::PublicKey;
-use crate::service::doctor::types::DoctorStatus;
+use crate::test_utils::doctor_grade::{grade, Grade};
 use crate::test_utils::keygen_helpers::build_dummy_public_key;
 
 fn member(handle: &str, kind: SigKeyKind) -> PublicKey {
@@ -54,7 +54,7 @@ fn test_sig_check_is_informational_only() {
     let check = check_active_member_sig(&keys, 1).unwrap();
 
     assert_eq!(check.id, "members.active.sig");
-    assert_eq!(check.status, DoctorStatus::Ok);
+    assert_eq!(grade(&check.outcome), Grade::Ok);
 }
 
 #[test]

@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use crate::cli::common::output::json::print_json_output;
 use kapsaro_core::api::doctor::types::{
-    DoctorCategory, DoctorCheck, DoctorReason, DoctorReport, DoctorStatus,
+    CheckOutcome, DoctorArea, DoctorCheck, DoctorFinding, DoctorReason, DoctorReport, OverallState,
+    Severity,
 };
 use kapsaro_core::Result;
 
@@ -32,8 +33,9 @@ struct DoctorTargetOutput<'a> {
 struct DoctorCheckOutput<'a> {
     target: Option<usize>,
     id: &'a str,
-    category: &'static str,
-    status: &'static str,
+    area: &'static str,
+    result: &'static str,
+    severity: Option<&'static str>,
     subject: &'a str,
     message: &'a str,
     reason: Option<&'a str>,
@@ -44,13 +46,12 @@ struct DoctorCheckOutput<'a> {
     /// instead, and `reason` stays empty for such a check so nothing invites
     /// splitting a line that cannot be split back.
     reason_entries: Option<&'a [String]>,
-    next_action: Option<&'a str>,
     rule: Option<&'a str>,
 }
 
 pub(crate) fn print_doctor_report(report: &DoctorReport) -> Result<()> {
     let output = DoctorReportOutput {
-        status: status_name(report.overall_status()),
+        status: state_name(report.overall_state()),
         exit_code: report.exit_code(),
         targets: report
             .targets()
@@ -82,13 +83,13 @@ impl<'a> From<&'a DoctorCheck> for DoctorCheckOutput<'a> {
         Self {
             target: check.target,
             id: check.id,
-            category: category_name(check.category),
-            status: status_name(check.status),
+            area: area_name(check.area),
+            result: result_name(&check.outcome),
+            severity: check.outcome.severity().map(severity_name),
             subject: check.subject.as_str(),
             message: &check.message,
             reason,
             reason_entries,
-            next_action: check.next_action.as_deref(),
             rule: check.rule.as_deref(),
         }
     }
@@ -103,24 +104,38 @@ fn split_reason(reason: Option<&DoctorReason>) -> (Option<&str>, Option<&[String
     }
 }
 
-fn status_name(status: DoctorStatus) -> &'static str {
-    match status {
-        DoctorStatus::Ok => "ok",
-        DoctorStatus::Warn => "warn",
-        DoctorStatus::Fail => "fail",
-        DoctorStatus::Skip => "skip",
+fn state_name(state: OverallState) -> &'static str {
+    match state {
+        OverallState::Ready => "ready",
+        OverallState::ReadyWithActions(_) => "ready_with_actions",
+        OverallState::NotReady => "not_ready",
+        OverallState::NoWorkspace => "no_workspace",
     }
 }
 
-fn category_name(category: DoctorCategory) -> &'static str {
-    match category {
-        DoctorCategory::Workspace => "workspace",
-        DoctorCategory::MembersActive => "members_active",
-        DoctorCategory::MembersIncoming => "members_incoming",
-        DoctorCategory::LocalState => "local_state",
-        DoctorCategory::LocalKeystore => "local_keystore",
-        DoctorCategory::LocalTrustStore => "local_trust_store",
-        DoctorCategory::Artifacts => "artifacts",
-        DoctorCategory::CiReadiness => "ci_readiness",
+fn result_name(outcome: &CheckOutcome) -> &'static str {
+    match outcome {
+        CheckOutcome::Ok => "ok",
+        CheckOutcome::Finding(DoctorFinding::Issue(_)) => "issue",
+        CheckOutcome::Finding(DoctorFinding::Note(_)) => "note",
+        CheckOutcome::NotApplicable => "not_applicable",
+        CheckOutcome::NotChecked => "not_checked",
+    }
+}
+
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::MustFix => "must_fix",
+        Severity::ToDo => "to_do",
+    }
+}
+
+fn area_name(area: DoctorArea) -> &'static str {
+    match area {
+        DoctorArea::Key => "key",
+        DoctorArea::Members => "members",
+        DoctorArea::Secrets => "secrets",
+        DoctorArea::Device => "device",
+        DoctorArea::Workspace => "workspace",
     }
 }

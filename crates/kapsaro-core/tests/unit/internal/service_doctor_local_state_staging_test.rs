@@ -5,12 +5,13 @@
 //! Covers a clean tree, a staged directory, a staged document, the removal a
 //! finding offers and a search that could not read the whole tree.
 
+use crate::test_utils::doctor_grade::{grade, Grade};
 use std::path::Path;
 
 use tempfile::TempDir;
 
 use super::{build_residue_checks, check_local_state_write_residue, search_residue, ResidueLimits};
-use crate::service::doctor::types::{DoctorCheck, DoctorStatus, LocalStateHome};
+use crate::service::doctor::types::{DoctorCheck, LocalStateHome};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::{DirectoryFd, DirectoryScope};
 use crate::support::warning::LocalStateWarningGuard;
@@ -51,7 +52,7 @@ fn test_a_tree_with_no_staged_entry_is_reported_as_clean() {
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, "local_state.write_residue");
-    assert_eq!(checks[0].status, DoctorStatus::Ok);
+    assert_eq!(grade(&checks[0].outcome), Grade::Ok);
     assert_eq!(
         checks[0].message,
         "No unfinished write left an entry behind"
@@ -71,7 +72,7 @@ fn test_a_staged_directory_is_reported_with_its_removal() {
     let checks = check_local_state_write_residue(&opened_home(&home));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Warn);
+    assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
     assert_eq!(
         checks[0].message,
         "Local state holds an entry an unfinished write staged"
@@ -82,13 +83,6 @@ fn test_a_staged_directory_is_reported_with_its_removal() {
             .reason_line()
             .is_some_and(|reason| reason.contains("rm -r") && reason.contains(STAGED_DIR)),
         "{checks:#?}"
-    );
-    assert_eq!(
-        checks[0].next_action.as_deref(),
-        Some(
-            "inspect the staged entry and remove it once no kapsaro command is running and its \
-             contents are no longer needed"
-        )
     );
 }
 
@@ -104,7 +98,7 @@ fn test_a_staged_document_inside_a_key_directory_is_reported() {
     let checks = check_local_state_write_residue(&opened_home(&home));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Warn);
+    assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
     assert!(
         checks[0].subject.as_str().contains(STAGED_FILE),
         "{checks:#?}"
@@ -131,7 +125,7 @@ fn test_a_search_stopped_by_the_entry_budget_is_reported_as_unsearched() {
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, "local_state.write_residue");
-    assert_eq!(checks[0].status, DoctorStatus::Skip);
+    assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert_eq!(
         checks[0].message,
         "Local state was not searched for staged entries across the whole tree"
@@ -162,7 +156,7 @@ fn test_a_search_stopped_by_the_depth_bound_is_reported_as_unsearched() {
     );
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Skip);
+    assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert!(
         checks[0]
             .reason_line()
@@ -191,12 +185,12 @@ fn test_a_staged_entry_found_before_the_search_stopped_is_reported_with_the_unre
     );
 
     assert_eq!(checks.len(), 2, "{checks:#?}");
-    assert_eq!(checks[0].status, DoctorStatus::Warn);
+    assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
     assert!(
         checks[0].subject.as_str().contains(STAGED_DIR),
         "{checks:#?}"
     );
-    assert_eq!(checks[1].status, DoctorStatus::Skip);
+    assert_eq!(grade(&checks[1].outcome), Grade::NotChecked);
     assert_eq!(
         checks[1].message,
         "Local state was not searched for staged entries across the whole tree"
@@ -219,13 +213,6 @@ fn test_a_staged_entry_removal_names_the_condition_it_is_safe_under() {
     assert!(
         reason.contains("no other kapsaro command is running"),
         "{reason}"
-    );
-    assert!(
-        checks[0]
-            .next_action
-            .as_deref()
-            .is_some_and(|action| action.contains("no kapsaro command is running")),
-        "{checks:#?}"
     );
 }
 

@@ -6,6 +6,7 @@
 
 pub mod artifacts;
 pub mod ci;
+pub mod finding;
 pub mod local_state;
 pub mod members;
 pub mod types;
@@ -13,9 +14,9 @@ pub mod workspace;
 
 use std::path::PathBuf;
 
-use self::types::{
-    DoctorCategory, DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
-};
+use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
+use self::local_state::KeySource;
+use self::types::{DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind};
 use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::service::config::LocalStateSession;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
@@ -122,31 +123,49 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         failures,
     } = merge_workspace_targets(workspaces);
     let local_target = targets.len();
-    targets.push(DoctorTarget {
+    targets.push(build_local_state_target(&local_state));
+    let key_source = select_key_source(&ci);
+    let mut report = DoctorReport::new(targets, count_opened_workspaces(&workspaces));
+    report.select_target(local_target);
+    let local = collect_local_state(&mut report, &local_state, &member_handle, key_source);
+    for (index, resolution) in workspaces.iter().enumerate() {
+        report.select_target(index);
+        let identity_failures = failures.iter().filter(|(target, _)| *target == index);
+        report.extend(identity_failures.map(|(_, error)| {
+            let kind = WorkspaceIssue::IdentityUnknown;
+            build_inspection_failure("workspace.identity", kind, "workspace", error)
+        }));
+        collect_workspace(&mut report, resolution, local.as_ref());
+    }
+    report.select_target(local_target);
+    report.extend(ci::check_ci_readiness(ci));
+    Ok(report)
+}
+
+fn build_local_state_target(local_state: &Result<LocalStateSession>) -> DoctorTarget {
+    DoctorTarget {
         kind: DoctorTargetKind::LocalState,
         sources: Vec::new(),
         path: local_state
             .as_ref()
             .ok()
             .map(|state| state.base_dir().to_string_lossy().into_owned()),
-    });
-    let mut report = DoctorReport::new(targets);
-    report.select_target(local_target);
-    let local = collect_local_state(&mut report, &local_state, &member_handle, &ci);
-    for (index, resolution) in workspaces.iter().enumerate() {
-        report.select_target(index);
-        for (_, error) in failures.iter().filter(|(target, _)| *target == index) {
-            report.extend([diagnostic_failure(
-                "workspace.identity",
-                DoctorCategory::Workspace,
-                error,
-            )]);
-        }
-        collect_workspace(&mut report, resolution, local.as_ref());
     }
-    report.select_target(local_target);
-    report.extend(ci::check_ci_readiness(ci));
-    Ok(report)
+}
+
+/// A key from the environment replaces the keystore for the whole diagnosis.
+fn select_key_source(ci: &ci::DoctorCiReadiness) -> KeySource {
+    match ci {
+        ci::DoctorCiReadiness::Inactive => KeySource::Keystore,
+        ci::DoctorCiReadiness::Active { .. } => KeySource::Environment,
+    }
+}
+
+fn count_opened_workspaces(workspaces: &[DoctorWorkspaceResolution]) -> usize {
+    workspaces
+        .iter()
+        .filter(|resolution| matches!(resolution, DoctorWorkspaceResolution::Selection { .. }))
+        .count()
 }
 
 struct WorkspaceTargets {
@@ -207,57 +226,59 @@ fn collect_local_state(
     report: &mut DoctorReport,
     local_state: &Result<LocalStateSession>,
     member_handle: &Result<Option<String>>,
-    ci: &ci::DoctorCiReadiness,
+    key_source: KeySource,
 ) -> Option<local_state::LocalStateDiagnostics> {
-    if let Err(error) = member_handle {
-        report.extend([diagnostic_failure(
-            "local_state.owner.resolve",
-            DoctorCategory::LocalState,
-            error,
-        )]);
-    }
+    report.extend(member_handle.as_ref().err().map(|error| {
+        let kind = DeviceIssue::OwnerSettingUnreadable;
+        build_inspection_failure("local_state.owner.resolve", kind, "local state", error)
+    }));
     let session = match local_state {
         Ok(session) => session,
         Err(error) => {
-            let mut check =
-                diagnostic_failure("local_state.resolve", DoctorCategory::LocalState, error);
-            if matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidOperation) {
-                check = check
-                    .with_rule(
-                        error
-                            .recovery()
-                            .or_else(|| error.rule())
-                            .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
-                    )
-                    .with_next_action("inspect the local state path and permissions");
-            }
-            report.extend([check]);
+            report.extend([build_local_state_resolution_failure(error)]);
             return None;
         }
     };
-    let owner = member_handle
-        .as_ref()
-        .ok()
-        .and_then(|value| value.as_deref());
-    let fallback = member_handle.is_ok() && matches!(ci, ci::DoctorCiReadiness::Inactive);
-    match local_state::check_local_state(session, owner, fallback) {
+    match local_state::check_local_state(session, member_handle, key_source) {
         Ok(mut local) => {
             report.extend(std::mem::take(&mut local.checks));
             report.extend(local_state::check_trust_store(
                 session.base_dir(),
                 &mut local,
+                key_source,
             ));
             Some(local)
         }
         Err(error) => {
-            report.extend([diagnostic_failure(
+            report.extend([build_inspection_failure(
                 "local_state.inspect",
-                DoctorCategory::LocalState,
+                DeviceIssue::LocalStateUninspectable,
+                "local state",
                 &error,
             )]);
             None
         }
     }
+}
+
+/// A local state root that could not be resolved names the route out of an
+/// unsafe path when the failure came from the filesystem.
+fn build_local_state_resolution_failure(error: &Error) -> DoctorCheck {
+    let check = build_inspection_failure(
+        "local_state.resolve",
+        DeviceIssue::LocalStateUnresolvable,
+        "local state",
+        error,
+    );
+    if matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidOperation) {
+        return check.with_rule(
+            error
+                .recovery()
+                .or_else(|| error.rule())
+                .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
+        );
+    }
+    check
 }
 
 fn collect_workspace(
@@ -272,45 +293,53 @@ fn collect_workspace(
     };
     extend_diagnostic_result(
         report,
-        "members.inspect",
-        DoctorCategory::MembersActive,
+        ("members.inspect", "members"),
+        MemberIssue::MembersUninspectable,
         members::check_members(directory),
     );
-    if let Some(local) = local {
-        if let (Some(owner), Some(known_keys)) = (local.owner.as_ref(), local.known_keys.as_ref()) {
-            extend_diagnostic_result(
-                report,
-                "trust.inspect",
-                DoctorCategory::LocalTrustStore,
-                local_state::check_active_member_approvals(directory, owner.as_str(), known_keys),
-            );
-        }
+    let approvals =
+        local.and_then(|local| Some((local.owner.as_ref()?, local.approvals.known_keys()?)));
+    if let Some((owner, known_keys)) = approvals {
+        extend_diagnostic_result(
+            report,
+            ("trust.inspect", "member approvals"),
+            MemberIssue::ApprovalsUninspectable,
+            local_state::check_active_member_approvals(directory, owner.as_str(), known_keys),
+        );
     }
     extend_diagnostic_result(
         report,
-        "artifacts.inspect",
-        DoctorCategory::Artifacts,
+        ("artifacts.inspect", "artifacts"),
+        SecretIssue::ArtifactsUninspectable,
         artifacts::check_artifacts(directory),
     );
 }
 
+/// Add a diagnosis's checks, or the failure of its entry point under `(id, scope)`.
 fn extend_diagnostic_result(
     report: &mut DoctorReport,
-    id: &'static str,
-    category: DoctorCategory,
+    (id, scope): (&'static str, &str),
+    kind: impl Into<DoctorIssueKind>,
     checks: Result<Vec<DoctorCheck>>,
 ) {
     match checks {
         Ok(checks) => report.extend(checks),
-        Err(error) => report.extend([diagnostic_failure(id, category, &error)]),
+        Err(error) => report.extend([build_inspection_failure(id, kind, scope, &error)]),
     }
 }
 
-fn diagnostic_failure(id: &'static str, category: DoctorCategory, error: &Error) -> DoctorCheck {
-    DoctorCheck::fail(
+/// Report that a diagnosis could not get past its entry point; whatever it
+/// would have checked after that point goes unchecked.
+fn build_inspection_failure(
+    id: &'static str,
+    kind: impl Into<DoctorIssueKind>,
+    scope: &str,
+    error: &Error,
+) -> DoctorCheck {
+    DoctorCheck::issue(
         id,
-        category,
-        DoctorSubject::General(category.title().to_string()),
+        kind,
+        DoctorSubject::General(scope.to_string()),
         "Diagnostic input or inspection failed",
     )
     .with_reason(error.format_user_message())
@@ -320,3 +349,7 @@ fn diagnostic_failure(id: &'static str, category: DoctorCategory, error: &Error)
 #[cfg(test)]
 #[path = "../../tests/unit/internal/service_doctor_test.rs"]
 mod service_doctor_test;
+
+#[cfg(test)]
+#[path = "../../tests/unit/internal/service_doctor_classification_test.rs"]
+mod service_doctor_classification_test;

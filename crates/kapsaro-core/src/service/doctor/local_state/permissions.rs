@@ -7,9 +7,8 @@
 use std::path::Path;
 
 use crate::error::codes::{LOCAL_STATE_ANCESTOR_OWNER_RULE, LOCAL_STATE_PERMISSIONS_RULE};
-use crate::service::doctor::types::{
-    DoctorCategory, DoctorCheck, DoctorStatus, DoctorSubject, LocalStateHome,
-};
+use crate::service::doctor::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, UnsafeEntryReason};
+use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::permission::{
     collect_local_state_tree_violations, walk_local_state_ancestry, AncestorOwnerFinding,
     LocalStateAncestryScan, PermissionViolation, PermissionViolationKind,
@@ -130,33 +129,24 @@ fn unscanned_tree_reason(home: &LocalStateHome) -> Option<String> {
     }
 }
 
-fn build_unscanned_check(base_dir: &Path) -> DoctorCheck {
-    DoctorCheck::skip(
+pub(in crate::service::doctor) fn build_unscanned_check(base_dir: &Path) -> DoctorCheck {
+    DoctorCheck::not_checked(
         CHECK_ID,
-        DoctorCategory::LocalState,
+        DoctorArea::Device,
         DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
         "Local state permissions were not checked",
     )
 }
 
-fn build_owner_only_check(base_dir: &Path) -> DoctorCheck {
+pub(in crate::service::doctor) fn build_owner_only_check(base_dir: &Path) -> DoctorCheck {
     DoctorCheck::ok(
         CHECK_ID,
-        DoctorCategory::LocalState,
+        DoctorArea::Device,
         DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
         "Local state permissions are owner-only",
     )
 }
 
-/// One check per violation, at the status the violation itself carries.
-///
-/// Local state another account owns is not protected whatever its mode says:
-/// that account can rewrite or replace it at any moment, and the operator
-/// cannot repair it from their own session, so the exit code has to carry it.
-/// Everything else is a warning. A replaced entry happens during an ordinary
-/// concurrent write, and an entry or an ancestor the walk could not read means
-/// the check did not run rather than that it found something — failing on those
-/// would take the diagnosis away from exactly the environments that need it.
 fn build_violation_check(violation: &PermissionViolation) -> DoctorCheck {
     build_permission_check(
         violation.kind(),
@@ -165,29 +155,72 @@ fn build_violation_check(violation: &PermissionViolation) -> DoctorCheck {
     )
 }
 
-/// The one shape every permission finding takes, whatever produced it.
-fn build_permission_check(
+/// What one permission finding means for the reader, in local state and in
+/// the global workspace alike.
+///
+/// A mode that lets others in, on an entry or on a directory above the root,
+/// is for the operator to tighten. An entry another account owns is not
+/// protected whatever its mode says: that account can rewrite or replace it at
+/// any moment. An entry the walk reached but cannot vouch for (a type kapsaro
+/// never writes, an entry swapped mid-inspection, a name that does not decode,
+/// metadata that cannot be read) is unsafe for the same reason, so it must be
+/// fixed rather than passed over. Only an ancestry that could not be walked and
+/// a scan that ran out of budget leave the entries unreached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::service::doctor) enum PermissionGrade {
+    Exposed,
+    AncestorWritable,
+    ForeignOwner,
+    Unsafe(UnsafeEntryReason),
+    Unreached,
+}
+
+impl From<PermissionViolationKind> for PermissionGrade {
+    fn from(kind: PermissionViolationKind) -> Self {
+        match kind {
+            PermissionViolationKind::InsecureMode => Self::Exposed,
+            PermissionViolationKind::InsecureAncestor => Self::AncestorWritable,
+            PermissionViolationKind::ForeignOwner => Self::ForeignOwner,
+            PermissionViolationKind::UnexpectedEntryType => {
+                Self::Unsafe(UnsafeEntryReason::UnexpectedType)
+            }
+            PermissionViolationKind::ReplacedEntry => Self::Unsafe(UnsafeEntryReason::Replaced),
+            PermissionViolationKind::UndecodableName => {
+                Self::Unsafe(UnsafeEntryReason::UndecodableName)
+            }
+            PermissionViolationKind::Unreadable => Self::Unsafe(UnsafeEntryReason::Unreadable),
+            PermissionViolationKind::UnreadableAncestor
+            | PermissionViolationKind::UnresolvableAncestry
+            | PermissionViolationKind::IncompleteScan => Self::Unreached,
+        }
+    }
+}
+
+/// Grade one local state permission finding as [`PermissionGrade`] reads it.
+pub(in crate::service::doctor) fn build_permission_check(
     kind: PermissionViolationKind,
     subject: DoctorSubject,
     reason: &str,
 ) -> DoctorCheck {
-    DoctorCheck::new(
-        CHECK_ID,
-        DoctorCategory::LocalState,
-        violation_status(kind),
-        subject,
-        violation_message(kind),
-    )
-    .with_reason(reason)
-    .with_next_action(violation_next_action(kind))
-    .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE))
-}
-
-fn violation_status(kind: PermissionViolationKind) -> DoctorStatus {
-    match kind {
-        PermissionViolationKind::ForeignOwner => DoctorStatus::Fail,
-        _ => DoctorStatus::Warn,
-    }
+    let message = violation_message(kind);
+    let path = subject.as_str().to_string();
+    let issue = match PermissionGrade::from(kind) {
+        PermissionGrade::Exposed => Some(DeviceIssue::LocalStateExposed { path }),
+        PermissionGrade::AncestorWritable => Some(DeviceIssue::AncestorWritable { path }),
+        PermissionGrade::ForeignOwner => Some(DeviceIssue::ForeignOwner { path }),
+        PermissionGrade::Unsafe(cause) => Some(DeviceIssue::UnsafeEntry {
+            path,
+            reason: cause,
+        }),
+        PermissionGrade::Unreached => None,
+    };
+    let check = match issue {
+        Some(issue) => DoctorCheck::issue(CHECK_ID, issue, subject, message),
+        None => DoctorCheck::not_checked(CHECK_ID, DoctorArea::Device, subject, message),
+    };
+    check
+        .with_reason(reason)
+        .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE))
 }
 
 /// Report every ancestor directory a third account owns.
@@ -211,40 +244,54 @@ pub(super) fn check_local_state_ancestor_owner(
         Ok(findings) => findings,
     };
     if findings.is_empty() {
-        return vec![DoctorCheck::ok(
-            ANCESTOR_OWNER_CHECK_ID,
-            DoctorCategory::LocalState,
-            DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
-            "Local state ancestors are owned by you or by the machine administrator",
-        )];
+        return vec![build_native_ancestors_check(base_dir)];
     }
-    findings.iter().map(build_ancestor_owner_check).collect()
+    findings
+        .iter()
+        .map(|finding| build_ancestor_owner_check(finding.path(), finding.owner()))
+        .collect()
 }
 
-fn build_unscanned_ancestor_owner_check(base_dir: &Path) -> DoctorCheck {
-    DoctorCheck::skip(
+pub(in crate::service::doctor) fn build_native_ancestors_check(base_dir: &Path) -> DoctorCheck {
+    DoctorCheck::ok(
         ANCESTOR_OWNER_CHECK_ID,
-        DoctorCategory::LocalState,
+        DoctorArea::Device,
+        DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
+        "Local state ancestors are owned by you or by the machine administrator",
+    )
+}
+
+pub(in crate::service::doctor) fn build_unscanned_ancestor_owner_check(
+    base_dir: &Path,
+) -> DoctorCheck {
+    DoctorCheck::not_checked(
+        ANCESTOR_OWNER_CHECK_ID,
+        DoctorArea::Device,
         DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
         "Local state ancestor ownership was not checked",
     )
 }
 
-fn build_ancestor_owner_check(finding: &AncestorOwnerFinding) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+/// Note an ancestor a third account owns; it is worth knowing, not a
+/// permission violation, so it never moves the permission verdict.
+pub(in crate::service::doctor) fn build_ancestor_owner_check(
+    path: &Path,
+    owner: u32,
+) -> DoctorCheck {
+    let shown = format_finding_path(path);
+    DoctorCheck::note(
         ANCESTOR_OWNER_CHECK_ID,
-        DoctorCategory::LocalState,
-        DoctorSubject::Path(format_finding_path(finding.path())),
+        DoctorNoteKind::AncestorOwner {
+            path: shown.clone(),
+            owner,
+        },
+        DoctorSubject::Path(shown.clone()),
         "Local state ancestor directory is owned by another account",
-        format!(
-            "Ancestor directory {} is owned by uid {}, which is neither the current user nor the \
-             machine administrator; that account can replace the local state path",
-            format_finding_path(finding.path()),
-            finding.owner(),
-        ),
-        "move local state below a directory you own, or select another local state root with \
-         --home or KAPSARO_HOME",
     )
+    .with_reason(format!(
+        "Ancestor directory {shown} is owned by uid {owner}, which is neither the current user \
+         nor the machine administrator; that account can replace the local state path"
+    ))
     .with_rule(Some(LOCAL_STATE_ANCESTOR_OWNER_RULE))
 }
 
@@ -283,57 +330,6 @@ fn violation_message(kind: PermissionViolationKind) -> &'static str {
         PermissionViolationKind::IncompleteScan => {
             "Local state permissions were not checked across the whole tree"
         }
-    }
-}
-
-/// A shared parent has to stay readable, so only its write bits change.
-const ANCESTOR_WRITE_ACCESS_ACTION: &str =
-    "remove group and other write access from the local state ancestor directory";
-
-const ANCESTOR_READABLE_ACTION: &str =
-    "make the local state ancestor directory readable, or select another local state root with \
-     --home or KAPSARO_HOME";
-
-const ANCESTRY_RESOLVABLE_ACTION: &str =
-    "make every directory on the path to the local state root resolvable, or select another local \
-     state root with --home or KAPSARO_HOME";
-
-/// A scan that ran out of budget needs the tree itself reduced first.
-const REDUCE_TREE_ACTION: &str = "remove what kapsaro did not write below the local state root";
-
-const INSPECT_FOREIGN_ENTRY_ACTION: &str =
-    "inspect the entry kapsaro did not write and remove it if it is not needed";
-
-/// The walk saw two different entries under one name, so what is there now was
-/// never checked. Another run is what settles it.
-const RERUN_ACTION: &str =
-    "find out what is writing below the local state root, then run the check again";
-
-const ENTRY_READABLE_ACTION: &str =
-    "make the local state entry readable so its permissions can be checked";
-
-const OWNER_ONLY_ACTION: &str = "restrict local state permissions to owner only";
-
-/// Changing the mode is not the operator's to make here: the entry belongs to
-/// somebody else, who can set it back at any time.
-const TAKE_OWNERSHIP_ACTION: &str =
-    "take ownership of the local state entry, or select another local state root with --home or \
-     KAPSARO_HOME";
-
-/// Name the repair that fits the entry.
-fn violation_next_action(kind: PermissionViolationKind) -> &'static str {
-    match kind {
-        PermissionViolationKind::InsecureAncestor => ANCESTOR_WRITE_ACCESS_ACTION,
-        PermissionViolationKind::UnreadableAncestor => ANCESTOR_READABLE_ACTION,
-        PermissionViolationKind::UnresolvableAncestry => ANCESTRY_RESOLVABLE_ACTION,
-        PermissionViolationKind::IncompleteScan => REDUCE_TREE_ACTION,
-        PermissionViolationKind::UndecodableName | PermissionViolationKind::UnexpectedEntryType => {
-            INSPECT_FOREIGN_ENTRY_ACTION
-        }
-        PermissionViolationKind::ReplacedEntry => RERUN_ACTION,
-        PermissionViolationKind::Unreadable => ENTRY_READABLE_ACTION,
-        PermissionViolationKind::InsecureMode => OWNER_ONLY_ACTION,
-        PermissionViolationKind::ForeignOwner => TAKE_OWNERSHIP_ACTION,
     }
 }
 

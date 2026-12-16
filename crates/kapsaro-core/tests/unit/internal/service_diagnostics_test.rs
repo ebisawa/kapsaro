@@ -1,6 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_utils::doctor_grade::{grade, Grade};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -19,7 +20,7 @@ use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service::config::LocalStateSession;
 use crate::service::doctor::ci::{check_ci_readiness, DoctorCiReadiness};
 use crate::service::doctor::local_state::set_post_keystore_open_hook;
-use crate::service::doctor::types::{DoctorCheck, DoctorReason, DoctorStatus, DoctorSubject};
+use crate::service::doctor::types::{DoctorCheck, DoctorReason, DoctorSubject};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
@@ -54,10 +55,10 @@ fn run_workspace_doctor(home: &TempDir, workspace: &Path) -> Vec<DoctorCheck> {
         .to_vec()
 }
 
-fn has_check(checks: &[DoctorCheck], id: &str, status: DoctorStatus) -> bool {
+fn has_check(checks: &[DoctorCheck], id: &str, status: Grade) -> bool {
     checks
         .iter()
-        .any(|check| check.id == id && check.status == status)
+        .any(|check| check.id == id && grade(&check.outcome) == status)
 }
 
 /// Whether the report judged this at all, whatever the verdict was.
@@ -65,23 +66,30 @@ fn has_check_id(checks: &[DoctorCheck], id: &str) -> bool {
     checks.iter().any(|check| check.id == id)
 }
 
-fn find_check<'a>(checks: &'a [DoctorCheck], id: &str, status: DoctorStatus) -> &'a DoctorCheck {
+fn find_check<'a>(checks: &'a [DoctorCheck], id: &str, status: Grade) -> &'a DoctorCheck {
     checks
         .iter()
-        .find(|check| check.id == id && check.status == status)
+        .find(|check| check.id == id && grade(&check.outcome) == status)
         .unwrap_or_else(|| {
             panic!("doctor check not found: id={id}, status={status:?}, {checks:#?}")
         })
 }
 
 fn assert_trust_store_corruption_check(checks: &[DoctorCheck]) {
-    let check = find_check(checks, "trust_store.integrity", DoctorStatus::Fail);
+    let check = find_check(checks, "trust_store.integrity", Grade::MustFix);
 
     assert_eq!(check.message, "Local trust store is invalid");
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some("follow the trust store recovery procedure")
-    );
+}
+
+/// Mark the member's first key in the keystore as its active key.
+fn activate_first_key(keystore_root: &Path, member_handle: &str) -> String {
+    let kid = list_kids(keystore_root, member_handle)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    set_active_kid(member_handle, &kid, keystore_root).unwrap();
+    kid
 }
 
 fn ensure_workspace_dirs(workspace: &Path) {
@@ -195,15 +203,11 @@ fn test_doctor_ci_invalid_env_key_reports_fail_and_strict_warning() {
     ));
 
     assert!(
-        has_check(&checks, "ci.env_key.present", DoctorStatus::Ok),
+        has_check(&checks, "ci.env_key.present", Grade::Ok),
         "{checks:?}"
     );
-    assert!(has_check(
-        &checks,
-        "ci.strict_key_checking",
-        DoctorStatus::Warn
-    ));
-    assert!(has_check(&checks, "ci.env_key.load", DoctorStatus::Fail));
+    assert!(has_check(&checks, "ci.strict_key_checking", Grade::Note));
+    assert!(has_check(&checks, "ci.env_key.load", Grade::MustFix));
 }
 
 #[test]
@@ -213,7 +217,7 @@ fn test_doctor_ci_unreadable_strict_key_checking_reports_fail() {
         None,
     ));
 
-    let check = find_check(&checks, "ci.strict_key_checking", DoctorStatus::Fail);
+    let check = find_check(&checks, "ci.strict_key_checking", Grade::MustFix);
 
     assert!(check
         .reason_line()
@@ -224,7 +228,11 @@ fn test_doctor_ci_unreadable_strict_key_checking_reports_fail() {
 fn test_doctor_ci_env_key_absent_reports_skip() {
     let checks = check_ci_readiness(DoctorCiReadiness::Inactive);
 
-    assert!(has_check(&checks, "ci.env_key.present", DoctorStatus::Skip));
+    assert!(has_check(
+        &checks,
+        "ci.env_key.present",
+        Grade::NotApplicable
+    ));
 }
 
 #[test]
@@ -241,7 +249,7 @@ fn test_doctor_reports_missing_keystore_root_as_warning() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(&checks, "keystore.root", DoctorStatus::Warn));
+    assert!(has_check(&checks, "keystore.root", Grade::MustFix));
 }
 
 /// The caller names the owner, so a handle it resolved is the one every later
@@ -264,7 +272,7 @@ fn test_doctor_uses_the_caller_resolved_owner_for_the_keystore_checks() {
     };
 
     let report = execute_doctor_command(request).unwrap();
-    let owner_check = find_check(report.checks(), "keystore.member", DoctorStatus::Ok);
+    let owner_check = find_check(report.checks(), "keystore.member", Grade::Ok);
 
     assert_eq!(
         owner_check.subject,
@@ -276,12 +284,7 @@ fn test_doctor_uses_the_caller_resolved_owner_for_the_keystore_checks() {
 fn test_doctor_reports_missing_active_private_key_as_failure() {
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
     let keystore_root = home.path().join("keys");
-    let kid = list_kids(&keystore_root, ALICE_MEMBER_HANDLE)
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    set_active_kid(ALICE_MEMBER_HANDLE, &kid, &keystore_root).unwrap();
+    let kid = activate_first_key(&keystore_root, ALICE_MEMBER_HANDLE);
     let member_handle = MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap();
     let kid = Kid::try_from(kid).unwrap();
     let private_path = get_private_key_file_path_from_root(&keystore_root, &member_handle, &kid);
@@ -289,11 +292,7 @@ fn test_doctor_reports_missing_active_private_key_as_failure() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(
-        &checks,
-        "keystore.private_key",
-        DoctorStatus::Fail
-    ));
+    assert!(has_check(&checks, "keystore.private_key", Grade::MustFix));
 }
 
 #[cfg(unix)]
@@ -316,7 +315,7 @@ fn test_doctor_preserves_unsafe_rule_for_symlinked_active_private_key() {
     symlink(&outside, &private_path).unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let check = find_check(&checks, "keystore.private_key", DoctorStatus::Fail);
+    let check = find_check(&checks, "keystore.private_key", Grade::MustFix);
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
 }
@@ -341,7 +340,7 @@ fn test_doctor_preserves_unsafe_rule_for_symlinked_active_public_key() {
     symlink(&outside, &public_path).unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let check = find_check(&checks, "keystore.expiry", DoctorStatus::Fail);
+    let check = find_check(&checks, "keystore.expiry", Grade::MustFix);
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
 }
@@ -368,14 +367,10 @@ fn test_doctor_fails_when_trust_store_keystore_is_missing() {
     fs::rename(home.path().join("keys"), home.path().join("keys.saved")).unwrap();
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
-    let check = find_check(report.checks(), "trust_store.integrity", DoctorStatus::Fail);
+    let check = find_check(report.checks(), "trust_store.integrity", Grade::MustFix);
 
     assert_eq!(report.exit_code(), 1);
-    assert!(has_check(
-        report.checks(),
-        "keystore.root",
-        DoctorStatus::Warn
-    ));
+    assert!(has_check(report.checks(), "keystore.root", Grade::MustFix));
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_KEYSTORE_MISSING"));
 }
 
@@ -400,7 +395,7 @@ fn test_doctor_reports_missing_trust_signer_public_key_as_integrity_failure() {
     .unwrap();
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
-    let check = find_check(report.checks(), "trust_store.integrity", DoctorStatus::Fail);
+    let check = find_check(report.checks(), "trust_store.integrity", Grade::MustFix);
 
     assert_eq!(report.exit_code(), 1);
     assert_eq!(check.rule.as_deref(), Some("E_TRUST_SIGNER_KEY_MISSING"));
@@ -421,7 +416,7 @@ fn test_doctor_reports_symlinked_keystore_root_with_unsafe_rule() {
     symlink(&moved, &keystore_root).unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let check = find_check(&checks, "keystore.root", DoctorStatus::Fail);
+    let check = find_check(&checks, "keystore.root", Grade::MustFix);
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
 }
@@ -449,7 +444,7 @@ fn test_doctor_verifies_the_trust_store_through_a_symlinked_home() {
     };
 
     let report = execute_doctor_command(request).unwrap();
-    let trust_check = find_check(report.checks(), "trust_store.present", DoctorStatus::Ok);
+    let trust_check = find_check(report.checks(), "trust_store.present", Grade::Ok);
 
     assert_eq!(
         trust_check.message,
@@ -476,7 +471,7 @@ fn test_doctor_reports_trust_store_unavailable_for_symlinked_trust_directory() {
     symlink(&outside, home.path().join("trust")).unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let trust_check = find_check(&checks, "trust_store.integrity", DoctorStatus::Fail);
+    let trust_check = find_check(&checks, "trust_store.integrity", Grade::MustFix);
 
     assert_eq!(
         trust_check.message,
@@ -487,10 +482,6 @@ fn test_doctor_reports_trust_store_unavailable_for_symlinked_trust_directory() {
             .reason_line()
             .is_some_and(|reason| reason.contains("refusing to open symlink as directory")),
         "{trust_check:#?}"
-    );
-    assert_eq!(
-        trust_check.next_action.as_deref(),
-        Some("inspect the local state path and permissions")
     );
     assert_eq!(
         trust_check.rule.as_deref(),
@@ -517,15 +508,11 @@ fn test_doctor_reports_keystore_root_io_failure_with_unsafe_rule() {
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
-    let check = find_check(&checks, "local_state.resolve", DoctorStatus::Fail);
+    let check = find_check(&checks, "local_state.resolve", Grade::MustFix);
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
     assert!(check.reason_line().unwrap().contains(&"x".repeat(300)));
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some("inspect the local state path and permissions")
-    );
-    find_check(&checks, "members.incoming.empty", DoctorStatus::Ok);
+    find_check(&checks, "members.incoming.empty", Grade::Ok);
 }
 
 /// A keystore root other users can reach is named as a warning and the rest of
@@ -550,9 +537,9 @@ fn test_doctor_reports_insecure_keystore_root_permissions_as_a_warning() {
             .find(|check| check.id == "local_state.permissions" && check.subject == subject)
             .unwrap_or_else(|| panic!("mode {mode:o}: {:#?}", report.checks()));
 
-        assert_eq!(check.status, DoctorStatus::Warn, "mode {mode:o}");
+        assert_eq!(grade(&check.outcome), Grade::ToDo, "mode {mode:o}");
         assert!(
-            has_check(report.checks(), "keystore.root", DoctorStatus::Ok),
+            has_check(report.checks(), "keystore.root", Grade::Ok),
             "mode {mode:o}: {:#?}",
             report.checks()
         );
@@ -563,11 +550,6 @@ fn test_doctor_reports_insecure_keystore_root_permissions_as_a_warning() {
         assert_eq!(
             check.rule.as_deref(),
             Some("W_LOCAL_STATE_PERMISSIONS"),
-            "mode {mode:o}"
-        );
-        assert_eq!(
-            check.next_action.as_deref(),
-            Some("restrict local state permissions to owner only"),
             "mode {mode:o}"
         );
         assert!(
@@ -602,7 +584,7 @@ fn test_doctor_reports_an_unreadable_member_directory_and_keeps_going() {
     fs::set_permissions(&member_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let checks = report.unwrap().checks().to_vec();
 
-    let member_check = find_check(&checks, "keystore.member", DoctorStatus::Fail);
+    let member_check = find_check(&checks, "keystore.member", Grade::MustFix);
     assert_eq!(
         member_check.subject,
         DoctorSubject::Member(ALICE_MEMBER_HANDLE.to_string())
@@ -612,10 +594,6 @@ fn test_doctor_reports_an_unreadable_member_directory_and_keeps_going() {
         "Keystore member namespace cannot be inspected safely"
     );
     assert!(member_check.reason_line().is_some(), "{member_check:#?}");
-    assert_eq!(
-        member_check.next_action.as_deref(),
-        Some("inspect the local keystore entries")
-    );
 
     // Checks that come after the member keystore stage still ran.
     assert!(has_check_id(&checks, "trust_store.present"), "{checks:#?}");
@@ -636,6 +614,7 @@ fn test_doctor_warns_about_ignored_root_entry_during_owner_fallback() {
     std::env::remove_var("KAPSARO_KEY_PASSWORD");
     std::env::remove_var("KAPSARO_STRICT_KEY_CHECKING");
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    activate_first_key(&home.path().join("keys"), ALICE_MEMBER_HANDLE);
     fs::write(home.path().join("keys/unexpected"), "unexpected").unwrap();
     let request = DoctorRequest {
         workspaces: vec![DoctorWorkspaceResolution::Selection {
@@ -648,17 +627,13 @@ fn test_doctor_warns_about_ignored_root_entry_during_owner_fallback() {
     };
 
     let report = execute_doctor_command(request).unwrap();
-    let warning = find_check(report.checks(), "keystore.member", DoctorStatus::Warn);
-    let member = find_check(report.checks(), "keystore.member", DoctorStatus::Ok);
+    let warning = find_check(report.checks(), "keystore.member", Grade::ToDo);
+    let member = find_check(report.checks(), "keystore.member", Grade::Ok);
 
-    assert_eq!(report.exit_code(), 0);
+    assert_eq!(report.exit_code(), 0, "{:#?}", report.checks());
     assert_eq!(
         warning.message,
         "Unexpected entries in the keystore directory"
-    );
-    assert_eq!(
-        warning.next_action.as_deref(),
-        Some("remove or move the entry out of the keystore directory")
     );
     assert!(warning.rule.is_none());
     assert!(warning
@@ -683,19 +658,16 @@ fn test_doctor_warns_about_ignored_root_entry_for_explicit_owner() {
     std::env::remove_var("KAPSARO_KEY_PASSWORD");
     std::env::remove_var("KAPSARO_STRICT_KEY_CHECKING");
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    activate_first_key(&home.path().join("keys"), ALICE_MEMBER_HANDLE);
     fs::write(home.path().join("keys/unexpected"), "unexpected").unwrap();
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
-    let warning = find_check(report.checks(), "keystore.member", DoctorStatus::Warn);
+    let warning = find_check(report.checks(), "keystore.member", Grade::ToDo);
 
-    assert_eq!(report.exit_code(), 0);
+    assert_eq!(report.exit_code(), 0, "{:#?}", report.checks());
     assert_eq!(
         warning.message,
         "Unexpected entries in the keystore directory"
-    );
-    assert_eq!(
-        warning.next_action.as_deref(),
-        Some("remove or move the entry out of the keystore directory")
     );
     assert!(warning.rule.is_none());
     assert!(warning
@@ -718,6 +690,7 @@ fn test_doctor_accepts_unrelated_member_directory() {
     std::env::remove_var("KAPSARO_KEY_PASSWORD");
     std::env::remove_var("KAPSARO_STRICT_KEY_CHECKING");
     let (home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    activate_first_key(&home.path().join("keys"), ALICE_MEMBER_HANDLE);
     let stale_entry = home
         .path()
         .join("keys")
@@ -726,9 +699,9 @@ fn test_doctor_accepts_unrelated_member_directory() {
     fs::create_dir(&stale_entry).unwrap();
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
-    let check = find_check(report.checks(), "keystore.member", DoctorStatus::Ok);
+    let check = find_check(report.checks(), "keystore.member", Grade::Ok);
 
-    assert_eq!(report.exit_code(), 0);
+    assert_eq!(report.exit_code(), 0, "{:#?}", report.checks());
     assert_eq!(
         check.subject,
         DoctorSubject::Member(ALICE_MEMBER_HANDLE.to_string())
@@ -750,7 +723,7 @@ fn test_doctor_reports_symlinked_trust_store_as_integrity_failure() {
     symlink(&outside, &trust_path).unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let check = find_check(&checks, "trust_store.integrity", DoctorStatus::Fail);
+    let check = find_check(&checks, "trust_store.integrity", Grade::MustFix);
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
 }
@@ -767,9 +740,9 @@ fn test_doctor_ignores_unrelated_trust_file_when_store_is_missing() {
     .unwrap();
 
     let checks = run_workspace_doctor(&home, &workspace);
-    let check = find_check(&checks, "trust_store.present", DoctorStatus::Warn);
+    let check = find_check(&checks, "trust_store.present", Grade::NotApplicable);
 
-    assert_eq!(check.message, "Local trust store is missing");
+    assert_eq!(check.message, "Local trust store does not exist yet");
     assert!(check.rule.is_none());
 }
 
@@ -784,7 +757,7 @@ fn test_doctor_warns_when_active_member_is_not_approved() {
     assert!(has_check(
         &checks,
         "trust_store.active_approval",
-        DoctorStatus::Warn
+        Grade::ToDo
     ));
 }
 
@@ -799,12 +772,8 @@ fn test_doctor_reports_incoming_member_and_duplicate_kid() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(
-        &checks,
-        "members.incoming.pending",
-        DoctorStatus::Warn
-    ));
-    assert!(has_check(&checks, "members.kid_unique", DoctorStatus::Fail));
+    assert!(has_check(&checks, "members.incoming.pending", Grade::ToDo));
+    assert!(has_check(&checks, "members.kid_unique", Grade::MustFix));
 }
 
 #[test]
@@ -818,7 +787,7 @@ fn test_doctor_reports_invalid_artifact_read_failure() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(&checks, "artifacts.read", DoctorStatus::Fail));
+    assert!(has_check(&checks, "artifacts.read", Grade::MustFix));
 }
 
 #[test]
@@ -830,17 +799,49 @@ fn test_doctor_warns_when_artifact_recipients_differ_from_active_members() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(&checks, "artifact.signature", DoctorStatus::Ok));
-    assert!(has_check(
-        &checks,
-        "artifact.signer_active",
-        DoctorStatus::Ok
-    ));
+    assert!(has_check(&checks, "artifact.signature", Grade::Ok));
+    assert!(has_check(&checks, "artifact.signer_active", Grade::Ok));
     assert!(has_check(
         &checks,
         "artifact.recipients_active",
-        DoctorStatus::Warn
+        Grade::ToDo
     ));
+}
+
+/// A member removed from members/active who is still a recipient can read the
+/// store, so the store must be fixed even though every active member can read it.
+#[test]
+fn test_doctor_fails_when_a_removed_member_is_still_a_recipient() {
+    let _guard = EnvGuard::new(&["KAPSARO_PRIVATE_KEY", "KAPSARO_STRICT_KEY_CHECKING"]);
+    std::env::remove_var("KAPSARO_PRIVATE_KEY");
+    std::env::remove_var("KAPSARO_STRICT_KEY_CHECKING");
+    let (home, workspace) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    activate_first_key(&home.path().join("keys"), ALICE_MEMBER_HANDLE);
+    let content = encrypted_kv_for_recipients(
+        &home,
+        ALICE_MEMBER_HANDLE,
+        &[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE],
+    );
+    fs::write(workspace.join("secrets/default.kvenc"), content).unwrap();
+    fs::remove_file(workspace.join(format!("members/active/{BOB_MEMBER_HANDLE}.json"))).unwrap();
+
+    let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
+    let checks = report.checks();
+
+    let stale = find_check(checks, "artifact.recipients_active", Grade::MustFix);
+    assert!(
+        stale
+            .reason_line()
+            .is_some_and(|reason| reason.contains(BOB_MEMBER_HANDLE)),
+        "{stale:#?}"
+    );
+    assert!(!has_check(
+        checks,
+        "artifact.recipients_active",
+        Grade::ToDo
+    ));
+    assert_eq!(report.exit_code(), 1, "{checks:#?}");
 }
 
 /// Two active member documents sharing one kid leave it undecided which member
@@ -866,13 +867,15 @@ fn test_doctor_reports_duplicate_active_kid_instead_of_judging_against_one_of_th
     assert!(has_check(
         &checks,
         "artifacts.active_members",
-        DoctorStatus::Fail
+        Grade::MustFix
     ));
-    assert!(has_check(&checks, "members.kid_unique", DoctorStatus::Fail));
-    assert!(
-        !has_check_id(&checks, "artifact.signer_active"),
-        "{checks:#?}"
-    );
+    assert!(has_check(&checks, "members.kid_unique", Grade::MustFix));
+    find_check(&checks, "artifact.signer_active", Grade::NotChecked);
+    assert!(!has_check(
+        &checks,
+        "artifact.signer_active",
+        Grade::MustFix
+    ));
 }
 
 /// A member document that will not load leaves the member set unknown. Judging
@@ -899,17 +902,16 @@ fn test_doctor_reports_unreadable_active_members_instead_of_failing_every_signer
     assert!(has_check(
         &checks,
         "artifacts.active_members",
-        DoctorStatus::Fail
+        Grade::MustFix
     ));
-    assert!(has_check(&checks, "artifact.signature", DoctorStatus::Ok));
-    assert!(
-        !has_check_id(&checks, "artifact.signer_active"),
-        "{checks:#?}"
-    );
-    assert!(
-        !has_check_id(&checks, "artifact.recipients_active"),
-        "{checks:#?}"
-    );
+    assert!(has_check(&checks, "artifact.signature", Grade::Ok));
+    find_check(&checks, "artifact.signer_active", Grade::NotChecked);
+    find_check(&checks, "artifact.recipients_active", Grade::NotChecked);
+    assert!(!has_check(
+        &checks,
+        "artifact.signer_active",
+        Grade::MustFix
+    ));
 }
 
 #[test]
@@ -920,12 +922,8 @@ fn test_doctor_reports_tampered_artifact_signature_failure() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(&checks, "artifact.signature", DoctorStatus::Fail));
-    assert!(!has_check(
-        &checks,
-        "artifact.signer_active",
-        DoctorStatus::Ok
-    ));
+    assert!(has_check(&checks, "artifact.signature", Grade::MustFix));
+    assert!(!has_check(&checks, "artifact.signer_active", Grade::Ok));
 }
 
 #[test]
@@ -945,11 +943,7 @@ fn test_doctor_reports_artifact_signer_not_active() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(
-        &checks,
-        "artifact.signer_active",
-        DoctorStatus::Fail
-    ));
+    assert!(has_check(&checks, "artifact.signer_active", Grade::MustFix));
 }
 
 #[test]
@@ -967,7 +961,7 @@ fn test_doctor_reports_artifact_recipient_handle_conflict() {
     assert!(has_check(
         &checks,
         "artifact.recipient_handle",
-        DoctorStatus::Fail
+        Grade::MustFix
     ));
 }
 
@@ -987,12 +981,8 @@ fn test_doctor_without_member_handle_reports_owner_warnings_when_ambiguous() {
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
 
-    assert!(has_check(&checks, "keystore.member", DoctorStatus::Warn));
-    assert!(has_check(
-        &checks,
-        "trust_store.present",
-        DoctorStatus::Warn
-    ));
+    assert!(has_check(&checks, "keystore.member", Grade::NotChecked));
+    assert!(has_check(&checks, "trust_store.present", Grade::NotChecked));
 }
 
 #[test]
@@ -1025,14 +1015,14 @@ fn test_doctor_uses_opened_keystore_identity_for_owner_and_trust_store() {
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
-    let member = find_check(&checks, "keystore.member", DoctorStatus::Ok);
+    let member = find_check(&checks, "keystore.member", Grade::Ok);
 
     assert_eq!(
         member.subject,
         DoctorSubject::Member(ALICE_MEMBER_HANDLE.to_string())
     );
-    assert!(has_check(&checks, "keystore.private_key", DoctorStatus::Ok));
-    assert!(has_check(&checks, "trust_store.present", DoctorStatus::Ok));
+    assert!(has_check(&checks, "keystore.private_key", Grade::Ok));
+    assert!(has_check(&checks, "trust_store.present", Grade::Ok));
 }
 
 #[test]
@@ -1062,12 +1052,8 @@ fn test_doctor_stays_bound_to_the_opened_keystore_for_ambiguous_owner() {
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
 
-    assert!(has_check(&checks, "keystore.member", DoctorStatus::Warn));
-    assert!(has_check(
-        &checks,
-        "trust_store.present",
-        DoctorStatus::Warn
-    ));
+    assert!(has_check(&checks, "keystore.member", Grade::NotChecked));
+    assert!(has_check(&checks, "trust_store.present", Grade::NotChecked));
 }
 
 #[test]
@@ -1097,8 +1083,8 @@ fn test_doctor_env_key_without_explicit_member_preserves_missing_home() {
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
 
     assert!(!missing_home.exists());
-    assert!(has_check(&checks, "keystore.root", DoctorStatus::Warn));
-    assert!(has_check(&checks, "keystore.member", DoctorStatus::Warn));
+    assert!(has_check(&checks, "keystore.root", Grade::NotApplicable));
+    assert!(has_check(&checks, "keystore.member", Grade::NotApplicable));
 }
 
 #[test]
@@ -1115,9 +1101,13 @@ fn test_doctor_env_key_without_explicit_member_skips_local_owner_fallback() {
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
-    let owner = find_check(&checks, "keystore.member", DoctorStatus::Warn);
+    let owner = find_check(&checks, "keystore.member", Grade::NotApplicable);
 
-    assert_eq!(owner.message, "Member handle could not be resolved");
+    assert_eq!(
+        owner.message,
+        "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
+    );
+    find_check(&checks, "trust_store.present", Grade::NotApplicable);
 }
 
 #[test]
@@ -1134,11 +1124,15 @@ fn test_doctor_env_key_respects_explicit_member() {
     };
 
     let checks = execute_doctor_command(request).unwrap().checks().to_vec();
-    let owner = find_check(&checks, "keystore.member", DoctorStatus::Ok);
+    let trust_store = find_check(&checks, "trust_store.present", Grade::NotApplicable);
 
-    assert_eq!(
-        owner.subject,
-        DoctorSubject::Member(ALICE_MEMBER_HANDLE.to_string())
+    find_check(&checks, "keystore.member", Grade::NotApplicable);
+    assert!(
+        trust_store
+            .subject
+            .as_str()
+            .ends_with(&format!("trust/{ALICE_MEMBER_HANDLE}.json")),
+        "{trust_store:#?}"
     );
 }
 
@@ -1155,7 +1149,7 @@ fn test_doctor_reports_symlinked_keystore_root_entry_as_ignored() {
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
 
-    let check = find_check(report.checks(), "keystore.member", DoctorStatus::Warn);
+    let check = find_check(report.checks(), "keystore.member", Grade::ToDo);
     assert_eq!(
         check.message,
         "Unexpected entries in the keystore directory"
@@ -1181,7 +1175,7 @@ fn test_doctor_keeps_ignored_keystore_entry_names_apart() {
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
 
-    let check = find_check(report.checks(), "keystore.member", DoctorStatus::Warn);
+    let check = find_check(report.checks(), "keystore.member", Grade::ToDo);
     let Some(DoctorReason::Names(names)) = check.reason.as_ref() else {
         panic!("ignored entry names must stay apart: {check:#?}");
     };
@@ -1206,14 +1200,10 @@ fn test_doctor_reports_an_entry_an_unfinished_write_staged() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    let check = find_check(&checks, "local_state.write_residue", DoctorStatus::Warn);
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some(
-            "inspect the staged entry and remove it once no kapsaro command is running and its \
-             contents are no longer needed"
-        )
-    );
+    let check = find_check(&checks, "local_state.write_residue", Grade::ToDo);
+    assert!(check
+        .reason_line()
+        .is_some_and(|reason| reason.contains("rm -r")));
 }
 
 /// The member namespace is opened under the handle with `O_NOFOLLOW`, so a
@@ -1234,7 +1224,7 @@ fn test_doctor_reports_a_symlink_standing_in_for_the_owner_key_directory() {
 
     let report = execute_doctor_command(doctor_request(&home, &workspace)).unwrap();
 
-    let check = find_check(report.checks(), "keystore.member", DoctorStatus::Fail);
+    let check = find_check(report.checks(), "keystore.member", Grade::MustFix);
     assert_eq!(
         check.message,
         "Keystore member namespace cannot be inspected safely"
@@ -1266,14 +1256,10 @@ fn test_doctor_keeps_its_report_when_an_active_member_document_is_invalid() {
 
     let checks = run_workspace_doctor(&home, &workspace);
 
-    assert!(has_check(&checks, "keystore.member", DoctorStatus::Ok));
-    assert!(has_check(
-        &checks,
-        "members.active.file",
-        DoctorStatus::Fail
-    ));
-    assert!(has_check(&checks, "trust_store.present", DoctorStatus::Ok));
-    let skipped = find_check(&checks, "trust_store.active_approval", DoctorStatus::Skip);
+    assert!(has_check(&checks, "keystore.member", Grade::Ok));
+    assert!(has_check(&checks, "members.active.file", Grade::MustFix));
+    assert!(has_check(&checks, "trust_store.present", Grade::Ok));
+    let skipped = find_check(&checks, "trust_store.active_approval", Grade::NotChecked);
     assert_eq!(
         skipped.subject,
         DoctorSubject::Member(BOB_MEMBER_HANDLE.to_string())

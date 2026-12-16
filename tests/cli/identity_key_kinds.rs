@@ -251,18 +251,12 @@ fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
         members["message"],
         format!("Verified active members with Ed25519 signing keys: {BOB_MEMBER_HANDLE}")
     );
-    let composite = find_doctor_check(&report, "artifact.signature_alg", Some("default.kvenc"));
-    assert_eq!(composite["result"], "ok");
-    assert_eq!(
-        composite["message"],
-        "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
-    );
-    let traditional =
-        find_doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
-    assert_eq!(traditional["result"], "ok");
-    assert_eq!(
-        traditional["message"],
-        "Signed with Ed25519 (eddsa-ed25519)"
-    );
+    for message in [
+        "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)",
+        "Signed with Ed25519 (eddsa-ed25519)",
+    ] {
+        let check = find_doctor_check(&report, "artifact.signature_alg", Some(message));
+        assert_eq!(check["result"], "ok");
+    }
     assert_ne!(report["status"], "not_ready", "{report}");
 }

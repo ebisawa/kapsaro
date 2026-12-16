@@ -9,6 +9,8 @@ mod common;
 mod config;
 mod decrypt;
 mod doctor;
+#[cfg(unix)]
+mod doctor_json;
 mod encrypt;
 mod env_key_mode;
 mod global_run_failure;

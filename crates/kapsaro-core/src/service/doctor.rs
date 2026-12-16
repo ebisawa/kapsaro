@@ -234,7 +234,9 @@ fn assemble_report(
     DoctorReport {
         targets: parts.targets,
         device: summarize_device(parts.home, &checks),
-        workspaces: views.iter().map(summarize_workspace).collect(),
+        workspaces: (views.iter())
+            .map(|view| summarize_workspace(view, &reader))
+            .collect(),
         checks,
         issues,
         notes,

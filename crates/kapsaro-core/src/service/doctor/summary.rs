@@ -61,8 +61,10 @@ pub struct DoctorSecretsSummary {
     pub stores: usize,
     /// Stores that leave out some active members, with the members left out.
     pub unreadable: Vec<DoctorStoreReaders>,
-    /// How many stores the environment key can read, in environment-key mode.
-    pub env_key_readable: Option<usize>,
+    /// How many stores the reader can read: with the key from the environment
+    /// in that mode, with their own key otherwise. A reader waiting to join
+    /// reads none yet.
+    pub readable: usize,
 }
 
 /// One store and the active members who cannot read it.
@@ -105,7 +107,10 @@ fn build_key_expiry(expires_at: &str) -> Option<DoctorKeyExpiry> {
     })
 }
 
-pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummary {
+pub(super) fn summarize_workspace(
+    view: &WorkspaceView,
+    reader: &DoctorKeySummary,
+) -> DoctorWorkspaceSummary {
     let unreadable = view
         .stores
         .iter()
@@ -120,10 +125,6 @@ pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummar
             })
         })
         .collect();
-    let env_key_readable = (view.role == ReaderRole::Ci).then(|| {
-        let readable = view.stores.iter().filter(|store| store.env_key_readable);
-        readable.count()
-    });
     DoctorWorkspaceSummary {
         workspace: view.target,
         role: view.role,
@@ -131,8 +132,18 @@ pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummar
         secrets: DoctorSecretsSummary {
             stores: view.discovered,
             unreadable,
-            env_key_readable,
+            readable: count_readable_stores(view, reader),
         },
+    }
+}
+
+/// How many of the stores whose signature verified the reader can read.
+fn count_readable_stores(view: &WorkspaceView, reader: &DoctorKeySummary) -> usize {
+    let stores = view.stores.iter();
+    match (view.role, reader.kid.as_deref()) {
+        (ReaderRole::Ci, _) => stores.filter(|store| store.env_key_readable).count(),
+        (ReaderRole::Incoming, _) | (_, None) => 0,
+        (_, Some(kid)) => stores.filter(|store| store.is_readable_by(kid)).count(),
     }
 }
 

@@ -366,10 +366,7 @@ fn format_stores(summary: &DoctorWorkspaceSummary, with_reach: bool) -> Vec<Stri
         return vec![count];
     }
     let reach = match summary.role {
-        ReaderRole::Ci => Some(format_env_key_reach(
-            secrets.env_key_readable.unwrap_or(0),
-            stores,
-        )),
+        ReaderRole::Ci => Some(format_env_key_reach(secrets.readable, stores)),
         ReaderRole::Incoming => Some("not shared with you yet".to_string()),
         ReaderRole::NonMember => Some("not shared with you".to_string()),
         ReaderRole::Active if secrets.unreadable.is_empty() => Some(match stores {

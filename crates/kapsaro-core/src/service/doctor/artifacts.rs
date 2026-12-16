@@ -53,6 +53,13 @@ pub(crate) struct StoreFacts {
     pub(crate) env_key_readable: bool,
 }
 
+impl StoreFacts {
+    /// Whether the key `kid` names is one of the store's recipients.
+    pub(crate) fn is_readable_by(&self, kid: &str) -> bool {
+        self.recipient_kids.iter().any(|recipient| recipient == kid)
+    }
+}
+
 /// The checks over a workspace's stores and the facts they established.
 pub(crate) struct ArtifactDiagnosis {
     pub(crate) checks: Vec<DoctorCheck>,

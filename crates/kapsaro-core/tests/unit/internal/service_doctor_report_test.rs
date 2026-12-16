@@ -515,6 +515,22 @@ fn test_reader_outside_the_workspace_is_partly_ready_and_offered_to_join() {
     assert_eq!(report.exit_code(), 0);
 }
 
+/// The report counts the stores the reader can read, so a reader outside the
+/// workspace who is still a recipient of one store reads that one.
+#[test]
+fn test_report_counts_the_stores_a_reader_outside_the_workspace_still_reads() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.write_store("deploy", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::NonMember);
+    let secrets = &report.workspaces()[0].secrets;
+    assert_eq!((secrets.readable, secrets.stores), (1, 2));
+}
+
 /// Unapproved members become one issue listing them all.
 #[test]
 fn test_unapproved_members_are_one_issue_with_the_approve_command() {
@@ -682,7 +698,7 @@ fn test_env_key_reads_a_store_whose_signer_its_members_trust_store_approves() {
     let report = scene.run_with_env_key(BOB, true);
 
     assert!(report.issues().is_empty(), "{:#?}", report.issues());
-    assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(1));
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
     assert_eq!(report.exit_code(), 0);
 }
 
@@ -748,7 +764,7 @@ fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict
             env_key_check(&report).reason_line().is_some(),
             "strict: {strict}"
         );
-        assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(0));
+        assert_eq!(report.workspaces()[0].secrets.readable, 0);
         assert_eq!(report.exit_code(), 1);
     }
 }
@@ -769,7 +785,7 @@ fn test_env_key_access_goes_unjudged_while_the_active_members_cannot_be_read() {
     let report = scene.run_with_env_key(BOB, true);
 
     assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
-    assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(0));
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
 }
 
 /// A local trust store that cannot be verified leaves unknown what the read

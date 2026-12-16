@@ -12,8 +12,9 @@ use super::artifacts::{
     build_damaged_artifact_check, build_disclosure_history_check, build_discovered_check,
     build_hpke_suite_check, build_recipient_handle_mismatch_check, build_recipient_set_checks,
     build_signature_alg_check, build_signer_active_check, build_skipped_entry_check,
-    build_uninspectable_recipients_check, build_unreadable_active_members_check,
-    build_unreadable_artifact_check, check_artifact_format, check_valid_artifact_signature,
+    build_uninspectable_recipients_check, build_unjudged_member_checks,
+    build_unreadable_active_members_check, build_unreadable_artifact_check, check_artifact_format,
+    check_valid_artifact_signature,
 };
 use super::build_inspection_failure;
 use super::ci::{check_ci_readiness, DoctorCiReadiness, DoctorStrictKeyChecking};
@@ -1047,6 +1048,24 @@ fn artifact_rows() -> Vec<Row> {
             signer_check(CurrentMemberMatch::MemberHandleMismatch {
                 active_member_handle: "bob".to_string(),
             }),
+        ),
+        row(
+            NotChecked,
+            SECRETS,
+            "artifact.signer_active: active members unreadable",
+            only(
+                build_unjudged_member_checks(&subject()),
+                "artifact.signer_active",
+            ),
+        ),
+        row(
+            NotChecked,
+            SECRETS,
+            "artifact.recipients_active: active members unreadable",
+            only(
+                build_unjudged_member_checks(&subject()),
+                "artifact.recipients_active",
+            ),
         ),
         row(
             Grade::Ok,

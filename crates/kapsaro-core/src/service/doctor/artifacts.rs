@@ -200,19 +200,7 @@ fn check_member_judgments(
 ) -> Vec<DoctorCheck> {
     let active_members_by_kid = match active_members {
         ActiveMemberIndex::Loaded(index) => index,
-        ActiveMemberIndex::Unreadable => {
-            return ["artifact.signer_active", "artifact.recipients_active"]
-                .into_iter()
-                .map(|id| {
-                    DoctorCheck::not_checked(
-                        id,
-                        DoctorArea::Secrets,
-                        subject.clone(),
-                        "Not judged because the active members could not be read",
-                    )
-                })
-                .collect();
-        }
+        ActiveMemberIndex::Unreadable => return build_unjudged_member_checks(subject),
     };
     let snapshot = ActiveMemberSnapshot::new(active_members_by_kid);
     let signer = DoctorMemberKey {
@@ -398,6 +386,22 @@ fn check_recipients(
     let (missing, stale) = collect_recipient_differences(&evidence, active_members_by_kid);
     checks.extend(build_recipient_set_checks(store, subject, missing, stale));
     checks
+}
+
+/// The signer and recipient checks a store gets when the active members could
+/// not be read; that failure is reported once, by artifacts.active_members.
+pub(super) fn build_unjudged_member_checks(subject: &DoctorSubject) -> Vec<DoctorCheck> {
+    ["artifact.signer_active", "artifact.recipients_active"]
+        .into_iter()
+        .map(|id| {
+            DoctorCheck::not_checked(
+                id,
+                DoctorArea::Secrets,
+                subject.clone(),
+                "Not judged because the active members could not be read",
+            )
+        })
+        .collect()
 }
 
 /// Recipients that cannot be read leave unknown who can decrypt the store.

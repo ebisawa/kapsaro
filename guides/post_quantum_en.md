@@ -180,7 +180,7 @@ Git history keeps earlier versions of each file. Adding a file-enc recipient and
 
 ### 5.3 Signatures: Every Accepted Signer Key Is a Composite Key
 
-Signatures resist forgery by a quantum computer only when every signer key that the reader accepts is a composite signing key. If even one member in `members/active/` still has an Ed25519 signing key, an attacker with a quantum computer can forge that member's signature and impersonate them. The same applies to your own old Ed25519 keys left in the local keystore and to Ed25519 keys accepted through non-member acceptance. Writes give no warning about signing key types, so check with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor --json`.
+Signatures resist forgery by a quantum computer only when every signer key that the reader accepts is a composite signing key. If even one member in `members/active/` still has an Ed25519 signing key, an attacker with a quantum computer can forge that member's signature and impersonate them. The same applies to your own old Ed25519 keys left in the local keystore and to Ed25519 keys accepted through non-member acceptance. Writes give no warning about signing key types, so check with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor -v` or `kapsaro doctor --json`.
 
 <a id="operations"></a>
 
@@ -196,7 +196,7 @@ Signatures resist forgery by a quantum computer only when every signer key that 
 |---------|---------------|
 | `kapsaro inspect <file>` | Whether every wrap is post-quantum (`Post-quantum: yes`, or `no` with the recipients that have X25519 keys) and whether the signature is post-quantum (the `Post-quantum:` line in the Signature section) |
 | `kapsaro member show` | Each member's KEM key and signing key types |
-| `kapsaro doctor --json` | Recipients with X25519 keys, members with Ed25519 signing keys, and files with X25519 wraps, reported as information rather than WARN or FAIL |
+| `kapsaro doctor -v` or `kapsaro doctor --json` | Recipients with X25519 keys, members with Ed25519 signing keys, files with X25519 wraps, and each file's signature algorithm. These are ok results (✓ in `-v`, `"result": "ok"` in JSON) whose messages name the members and recipients; doctor raises no issue for them |
 
 ### 6.3 Compatibility and Migration
 

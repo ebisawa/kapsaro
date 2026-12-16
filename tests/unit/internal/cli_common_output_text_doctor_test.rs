@@ -1086,11 +1086,18 @@ fn test_doctor_text_withheld_command_is_replaced_by_a_detail_line() {
             output.contains(
                 "  1  secrets/evil?x.kvenc is damaged or was changed outside kapsaro\n\
                  \u{20}    kapsaro refuses to read it until it is restored.\n\
-                 \u{20}    Detail  Command not shown: a name in it contains characters that \
-                 can't be displayed\n"
+                 \u{20}    Detail  Command not shown: a name holds characters that can't be \
+                 displayed\n"
             ),
             "{output}"
         );
+        assert_lines_fit_80_columns(&output);
+    }
+}
+
+fn assert_lines_fit_80_columns(output: &str) {
+    for line in output.lines() {
+        assert!(line.chars().count() <= 80, "{line}");
     }
 }
 
@@ -1116,13 +1123,13 @@ fn test_doctor_text_refuses_a_command_with_undisplayable_characters_itself() {
 
         assert!(
             output.contains(
-                "     Detail  Command not shown: a name in it contains characters that can't be \
-                 displayed\n"
+                "     Detail  Command not shown: a name holds characters that can't be displayed\n"
             ),
             "{output}"
         );
         assert!(!output.contains("Run "), "{output}");
         assert!(!output.contains(character), "{output:?}");
+        assert_lines_fit_80_columns(&output);
     }
 }
 

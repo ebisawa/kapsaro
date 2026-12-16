@@ -96,7 +96,7 @@ fn format_title(context: &TextContext<'_>, issue: &DoctorIssue, wording: &IssueW
 pub(super) fn format_withheld(reason: ActionWithheld) -> &'static str {
     match reason {
         ActionWithheld::UndisplayableCharacters => {
-            "Command not shown: a name in it contains characters that can't be displayed"
+            "Command not shown: a name holds characters that can't be displayed"
         }
         ActionWithheld::UndecodableName => "Command not shown: a path in it is not valid UTF-8",
     }

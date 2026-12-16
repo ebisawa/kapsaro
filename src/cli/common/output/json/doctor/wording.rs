@@ -330,7 +330,8 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
         ),
         DeviceIssue::WriteResidue { path } => build_issue_text(
             format!("An interrupted write left {} behind", path.display()),
-            "kapsaro never reads it. Remove it.",
+            "kapsaro never reads it. Check that no other kapsaro command is running before \
+             you remove it.",
         ),
         DeviceIssue::StrictKeyCheckingInvalid => build_issue_text(
             "KAPSARO_STRICT_KEY_CHECKING holds an invalid value",

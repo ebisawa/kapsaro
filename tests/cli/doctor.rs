@@ -574,3 +574,38 @@ fn test_doctor_text_reports_a_damaged_store_and_exposed_keys() {
         ])
     );
 }
+
+/// Removing staged write residue is safe only while no other kapsaro command
+/// runs, since a running write stages under the same kind of name; the text
+/// and the JSON both say so beside the removal.
+#[cfg(unix)]
+#[test]
+fn test_doctor_states_when_write_residue_is_safe_to_remove() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+    let staged = home_dir
+        .path()
+        .join(".config.toml.tmp.6f1b5b8e-2b7c-4c39-9a52-3f0f2c6d7e10");
+    fs::write(&staged, "partial").unwrap();
+    let precondition = "no other kapsaro command is running";
+
+    let (_, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+    let output = cmd()
+        .arg("doctor")
+        .arg("--json")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(home_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .output()
+        .unwrap();
+
+    assert!(text.contains(precondition), "{text}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let residue = (report["issues"].as_array().unwrap().iter())
+        .find(|issue| issue["code"] == "local_state_write_residue")
+        .unwrap_or_else(|| panic!("no residue issue: {report:#}"));
+    let explanation = residue["explanation"].as_str().unwrap();
+    assert!(explanation.contains(precondition), "{explanation}");
+}

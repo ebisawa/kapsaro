@@ -33,6 +33,8 @@ const WORKSPACE_UNRESOLVABLE: FixedWording =
 const WORKSPACE_INCOMPLETE: FixedWording = FixedWording::new("The workspace is incomplete")
     .explain("members/active, members/incoming or secrets/ is missing.")
     .phrase("incomplete");
+const RESIDUE_PRECONDITION: &str =
+    "Check that no other kapsaro command is running before you remove it.";
 
 /// The match names every kind, so a kind added to the report does not
 /// compile until it is worded.
@@ -128,9 +130,12 @@ fn build_unsafe_entry_wording(
         .phrase("an entry is not safe to use")
 }
 
+/// A write that is still running stages under the same kind of name, so the
+/// removal is safe only while no other kapsaro command runs.
 fn build_residue_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
     let path = context.text.paths.format_home(path);
     IssueWording::new(format!("An interrupted write left {path} behind"))
+        .explain(RESIDUE_PRECONDITION)
         .phrase("an interrupted write left an entry")
 }
 

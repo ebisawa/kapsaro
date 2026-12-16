@@ -5,11 +5,10 @@
 //! A command is offered to the reader only when running it resolves the issue.
 
 use super::action::{build_argv, ActionList, Argv, CommandOptions};
-use super::artifacts::StoreFacts;
 use super::finding::{
     DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
 };
-use super::reader::{ReaderRole, WorkspaceView};
+use super::reader::{ReaderRole, StoreFacts, WorkspaceView};
 use super::summary::DoctorKeySummary;
 
 /// Takes group and other access away from the path that follows.
@@ -49,7 +48,9 @@ pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>
 
 fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
     match issue {
-        KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => {
+        KeyIssue::NoKeystore { .. }
+        | KeyIssue::EmptyKeystore { .. }
+        | KeyIssue::NoMemberKey { .. } => {
             if let Some(command) = context.registration {
                 let options = context.options.for_selected_workspace();
                 list.run(build_kapsaro(&[command], options));
@@ -58,9 +59,6 @@ fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut 
         KeyIssue::NoActiveKey { .. } => {
             let options = context.options.for_local_state();
             list.run(build_kapsaro(&["key", "activate"], options));
-        }
-        KeyIssue::PrivateKeyExposed { path } => {
-            list.run(context.options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         _ => {}
     }
@@ -138,6 +136,11 @@ fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list:
         SecretIssue::DisclosureHistory { store, .. } => {
             let flag = "--clear-disclosure-history";
             derive_rewrap_actions(store, &[flag], context, workspace, list);
+        }
+        SecretIssue::ReaderNotRecipient { stores } => {
+            for store in stores {
+                ask_rewrap(context, workspace, workspace.find_store(store), &[], list);
+            }
         }
         SecretIssue::EnvKeyNotRecipient { stores } => {
             derive_env_key_actions(stores, context, workspace, list);
@@ -222,7 +225,9 @@ fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
 
 fn derive_device_actions(issue: &DeviceIssue, options: &CommandOptions, list: &mut ActionList) {
     match issue {
-        DeviceIssue::LocalStateExposed { path } | DeviceIssue::PrivateKeyFileExposed { path } => {
+        DeviceIssue::LocalStateExposed { path }
+        | DeviceIssue::LocalStateWritable { path }
+        | DeviceIssue::PrivateKeyFileExposed { path } => {
             list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {
@@ -237,7 +242,9 @@ fn derive_workspace_actions(
     options: &CommandOptions,
     list: &mut ActionList,
 ) {
-    if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
+    if let WorkspaceIssue::GlobalPermissionsExposed { path }
+    | WorkspaceIssue::GlobalWritable { path } = issue
+    {
         list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
     }
 }

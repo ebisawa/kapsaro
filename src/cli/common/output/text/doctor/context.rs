@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use kapsaro_core::api::doctor::types::{
-    DoctorArea, DoctorIssue, DoctorKeySource, DoctorTarget, DoctorTargetKind,
-    DoctorWorkspaceSummary, ReaderRole, Severity,
+    DoctorArea, DoctorCheck, DoctorIssue, DoctorKeySource, DoctorTarget, DoctorTargetKind,
+    DoctorWorkspaceSummary, Severity,
 };
 use kapsaro_core::api::doctor::DoctorWorkspaceSource;
 
@@ -63,17 +63,20 @@ impl<'a> TextContext<'a> {
             .find(|summary| summary.workspace == workspace)
     }
 
-    /// The reader's standing in a workspace, when the workspace was read.
-    pub(super) fn role(&self, workspace: Option<usize>) -> Option<ReaderRole> {
-        self.summary(workspace?).map(|summary| summary.role)
+    pub(super) fn checks(&self) -> &'a [DoctorCheck] {
+        self.view.report.checks()
+    }
+
+    pub(super) fn issues(&self) -> &'a [DoctorIssue] {
+        self.view.report.issues()
     }
 
     pub(super) fn target(&self, index: usize) -> Option<&'a DoctorTarget> {
-        self.view.targets.get(index)
+        self.view.report.targets().get(index)
     }
 
     pub(super) fn local_target(&self) -> Option<usize> {
-        let targets = self.view.targets;
+        let targets = self.view.report.targets();
         targets
             .iter()
             .position(|target| target.kind == DoctorTargetKind::LocalState)
@@ -117,22 +120,18 @@ impl<'a> TextContext<'a> {
         }
     }
 
-    /// The issues filed under one area of a workspace, or of local state with `None`.
-    pub(super) fn issues_in(
+    /// The issues one area of a workspace, or of local state with `None`,
+    /// points at: its own, and those that kept its checks from running.
+    pub(super) fn area_issues(
         &self,
         area: DoctorArea,
         workspace: Option<usize>,
     ) -> Vec<&'a DoctorIssue> {
-        let issues = self.view.issues;
-        let matching = issues
-            .iter()
-            .filter(|issue| issue.area() == area && issue.workspace == workspace);
-        matching.collect()
+        self.view.report.area_issues(area, workspace)
     }
 
     pub(super) fn count_issues(&self, severity: Severity) -> usize {
-        let issues = self.view.issues;
-        issues
+        self.issues()
             .iter()
             .filter(|issue| issue.severity() == severity)
             .count()
@@ -146,13 +145,10 @@ fn collect_shown_workspaces(view: &DoctorReportView<'_>) -> Vec<usize> {
         view.workspaces
             .iter()
             .any(|summary| summary.workspace == index)
-            || view
-                .issues
-                .iter()
-                .any(|issue| issue.workspace == Some(index))
+            || (view.report.issues().iter()).any(|issue| issue.workspace == Some(index))
             || view.notes.iter().any(|note| note.workspace == Some(index))
     };
-    let targets = view.targets.iter().enumerate();
+    let targets = view.report.targets().iter().enumerate();
     let workspaces = targets.filter(|(_, target)| target.kind != DoctorTargetKind::LocalState);
     workspaces
         .map(|(index, _)| index)

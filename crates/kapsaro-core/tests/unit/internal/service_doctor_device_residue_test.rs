@@ -11,7 +11,8 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use super::{build_residue_checks, check_local_state_write_residue, search_residue, ResidueLimits};
-use crate::service::doctor::types::{DoctorCheck, LocalStateHome};
+use crate::service::doctor::catalog::CheckId;
+use crate::service::doctor::types::DoctorCheck;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::{DirectoryFd, DirectoryScope};
 use crate::support::warning::LocalStateWarningGuard;
@@ -23,10 +24,6 @@ const STAGED_FILE: &str = ".public.json.tmp.3f2504e0-4f89-41d3-9a0c-0305e82c3301
 
 fn opened_dir(home: &TempDir) -> AnchoredDir {
     AnchoredDir::open(home.path(), DirectoryScope::LocalState, "local state root").unwrap()
-}
-
-fn opened_home(home: &TempDir) -> LocalStateHome {
-    LocalStateHome::Opened(opened_dir(home))
 }
 
 /// The checks one search produces, under bounds a test can reach.
@@ -48,10 +45,10 @@ fn test_a_tree_with_no_staged_entry_is_reported_as_clean() {
     create_member_key_dirs(home.path());
     save_local_state_file(&home.path().join("keys/alice/kid/public.json"), "{}");
 
-    let checks = check_local_state_write_residue(&opened_home(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].id, "local_state.write_residue");
+    assert_eq!(checks[0].id, CheckId::DeviceResidue);
     assert_eq!(grade(&checks[0].outcome), Grade::Ok);
     assert_eq!(
         checks[0].message,
@@ -69,7 +66,7 @@ fn test_a_staged_directory_is_reported_with_its_removal() {
     let staged = home.path().join("keys/alice").join(STAGED_DIR);
     ensure_local_state_dir(&staged);
 
-    let checks = check_local_state_write_residue(&opened_home(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
@@ -95,7 +92,7 @@ fn test_a_staged_document_inside_a_key_directory_is_reported() {
     create_member_key_dirs(home.path());
     save_local_state_file(&home.path().join("keys/alice/kid").join(STAGED_FILE), "{}");
 
-    let checks = check_local_state_write_residue(&opened_home(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home));
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
@@ -124,7 +121,7 @@ fn test_a_search_stopped_by_the_entry_budget_is_reported_as_unsearched() {
     );
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
-    assert_eq!(checks[0].id, "local_state.write_residue");
+    assert_eq!(checks[0].id, CheckId::DeviceResidue);
     assert_eq!(grade(&checks[0].outcome), Grade::NotChecked);
     assert_eq!(
         checks[0].message,
@@ -207,23 +204,11 @@ fn test_a_staged_entry_removal_names_the_condition_it_is_safe_under() {
     let staged = home.path().join("keys/alice").join(STAGED_DIR);
     ensure_local_state_dir(&staged);
 
-    let checks = check_local_state_write_residue(&opened_home(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home));
 
     let reason = checks[0].reason_line().unwrap();
     assert!(
         reason.contains("no other kapsaro command is running"),
         "{reason}"
     );
-}
-
-/// A root that never opened is already reported as unopened by the permission
-/// checks, so the search adds nothing rather than naming the same condition
-/// under a second identifier.
-#[test]
-fn test_an_unopened_root_produces_no_check() {
-    let _guard = LocalStateWarningGuard::new();
-
-    let checks = check_local_state_write_residue(&LocalStateHome::Missing);
-
-    assert!(checks.is_empty(), "{checks:#?}");
 }

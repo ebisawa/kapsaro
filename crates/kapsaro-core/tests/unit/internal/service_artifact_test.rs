@@ -155,6 +155,7 @@ mod skipped_entries {
         WorkspaceArtifactListing {
             artifacts: Vec::new(),
             warnings: Vec::new(),
+            skipped: Vec::new(),
         }
     }
 

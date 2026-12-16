@@ -107,6 +107,16 @@ impl DirectoryParentBinding {
 pub(crate) struct WorkspaceArtifactListing {
     pub(crate) artifacts: Vec<ArtifactRef>,
     pub(crate) warnings: Vec<String>,
+    /// The entry each warning is about, in the same order.
+    pub(crate) skipped: Vec<PathBuf>,
+}
+
+impl WorkspaceArtifactListing {
+    fn skip(&mut self, dir: &OpenDir, name: &ChildName, reason: &str) {
+        self.warnings
+            .push(build_skipped_entry_warning(dir, name, reason));
+        self.skipped.push(name.path_under(dir));
+    }
 }
 
 /// List the encrypted artifacts a workspace holds, under its descriptor.
@@ -138,6 +148,7 @@ where
     let mut listing = WorkspaceArtifactListing {
         artifacts: Vec::new(),
         warnings: Vec::new(),
+        skipped: Vec::new(),
     };
     for child in scan_child_entries_at(opened.as_ref(), ScanBudget::Unlimited)?.entries {
         collect_scanned_artifact(&workspace, &opened, child, &mut listing);
@@ -157,22 +168,14 @@ fn collect_scanned_artifact(
         return;
     };
     let Some(decoded) = name.decoded() else {
-        listing.warnings.push(build_skipped_entry_warning(
-            dir,
-            &name,
-            "entry name is not valid UTF-8",
-        ));
+        listing.skip(dir, &name, "entry name is not valid UTF-8");
         return;
     };
     if !is_encrypted_artifact_name(decoded) {
         return;
     }
     if !matches!(child_type, ChildType::RegularFile) {
-        listing.warnings.push(build_skipped_entry_warning(
-            dir,
-            &name,
-            "entry is not a regular file",
-        ));
+        listing.skip(dir, &name, "entry is not a regular file");
         return;
     }
     listing.artifacts.push(ArtifactRef::in_open_dir(
@@ -195,9 +198,7 @@ fn inspect_scanned_child(
         } => Some((name, child_type)),
         ScannedChild::Unreadable { name, error } => {
             let reason = error.format_user_message().to_string();
-            listing
-                .warnings
-                .push(build_skipped_entry_warning(dir, &name, &reason));
+            listing.skip(dir, &name, &reason);
             None
         }
     }

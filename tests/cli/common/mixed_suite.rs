@@ -87,16 +87,15 @@ impl Fixture {
     }
 }
 
-/// Finds the doctor check with `id`, narrowed to the one reporting `message` when given.
-pub fn find_doctor_check<'a>(report: &'a Value, id: &str, message: Option<&str>) -> &'a Value {
+/// Finds the doctor check with `id` that reports `message`; one id can name
+/// several checks of the same object.
+pub fn find_doctor_check<'a>(report: &'a Value, id: &str, message: &str) -> &'a Value {
     report["checks"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|check| {
-            check["id"] == id && message.is_none_or(|message| check["message"] == message)
-        })
-        .unwrap_or_else(|| panic!("doctor reported no {id} check: {report}"))
+        .find(|check| check["id"] == id && check["message"] == message)
+        .unwrap_or_else(|| panic!("doctor reported no {id} check saying {message}: {report}"))
 }
 
 /// A workspace whose kv file was written by an X-Wing member, then joined by an

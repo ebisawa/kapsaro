@@ -2,29 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Result types shared by the doctor checks.
-//! Carries check outcomes, the assembled report and the opened local-state root between stages.
+//! Carries check outcomes, what kept a check from running, and the assembled report.
 
 use std::borrow::Cow;
 
+use super::catalog::CheckId;
 use super::finding::{DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, Severity};
 use super::issues::{DoctorIssue, DoctorNote};
 use super::summary::{DoctorDeviceSummary, DoctorKeySummary, DoctorWorkspaceSummary};
 use super::DoctorWorkspaceSource;
-use crate::support::fs::anchor::AnchoredDir;
-
-pub(crate) enum LocalStateHome {
-    Opened(AnchoredDir),
-    Missing,
-}
-
-impl LocalStateHome {
-    pub(crate) fn opened(&self) -> Option<&AnchoredDir> {
-        match self {
-            Self::Opened(home) => Some(home),
-            Self::Missing => None,
-        }
-    }
-}
 
 /// What one check concluded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +21,8 @@ pub enum CheckOutcome {
     Finding(DoctorFinding),
     /// The feature is not in use, or the check's premise does not hold.
     NotApplicable,
-    /// The check could not run, offline or because an earlier step failed.
+    /// The check could not run, offline or because what it rests on was
+    /// found unusable first.
     NotChecked,
 }
 
@@ -113,19 +100,22 @@ impl DoctorReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorCheck {
     pub target: Option<usize>,
-    pub id: &'static str,
-    pub area: DoctorArea,
+    pub id: CheckId,
     pub outcome: CheckOutcome,
     pub subject: DoctorSubject,
     pub message: String,
     pub reason: Option<DoctorReason>,
     pub rule: Option<String>,
+    /// Set when the check did not run because a prerequisite found what it
+    /// would read unusable: the positions in the report's checks of the
+    /// prerequisite checks whose issues say so. Empty when the prerequisite
+    /// did not run either, so there is no issue of its own to point at.
+    pub blocked_by: Option<Vec<usize>>,
 }
 
 impl DoctorCheck {
     fn with_outcome(
-        id: &'static str,
-        area: DoctorArea,
+        id: CheckId,
         outcome: CheckOutcome,
         subject: DoctorSubject,
         message: impl Into<String>,
@@ -133,65 +123,63 @@ impl DoctorCheck {
         Self {
             target: None,
             id,
-            area,
             outcome,
             subject,
             message: message.into(),
             reason: None,
             rule: None,
+            blocked_by: None,
         }
     }
 
-    pub fn ok(
-        id: &'static str,
-        area: DoctorArea,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::with_outcome(id, area, CheckOutcome::Ok, subject, message)
+    pub fn ok(id: CheckId, subject: DoctorSubject, message: impl Into<String>) -> Self {
+        Self::with_outcome(id, CheckOutcome::Ok, subject, message)
     }
 
-    pub fn not_applicable(
-        id: &'static str,
-        area: DoctorArea,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::with_outcome(id, area, CheckOutcome::NotApplicable, subject, message)
+    pub fn not_applicable(id: CheckId, subject: DoctorSubject, message: impl Into<String>) -> Self {
+        Self::with_outcome(id, CheckOutcome::NotApplicable, subject, message)
     }
 
-    pub fn not_checked(
-        id: &'static str,
-        area: DoctorArea,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::with_outcome(id, area, CheckOutcome::NotChecked, subject, message)
+    pub fn not_checked(id: CheckId, subject: DoctorSubject, message: impl Into<String>) -> Self {
+        Self::with_outcome(id, CheckOutcome::NotChecked, subject, message)
     }
 
-    /// A check that found an issue, filed under the area the issue belongs to.
+    /// A check that found an issue of its own area.
     pub fn issue(
-        id: &'static str,
+        id: CheckId,
         kind: impl Into<DoctorIssueKind>,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
         let kind = kind.into();
-        let area = kind.area();
+        debug_assert_eq!(kind.area(), id.area(), "{id} reports {kind:?}");
         let outcome = CheckOutcome::Finding(DoctorFinding::Issue(kind));
-        Self::with_outcome(id, area, outcome, subject, message)
+        Self::with_outcome(id, outcome, subject, message)
     }
 
-    /// A check that found something worth noting, filed under the note's area.
+    /// A check that found something worth noting.
     pub fn note(
-        id: &'static str,
+        id: CheckId,
         kind: DoctorNoteKind,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
-        let area = kind.area();
+        debug_assert_eq!(kind.area(), id.area(), "{id} notes {kind:?}");
         let outcome = CheckOutcome::Finding(DoctorFinding::Note(kind));
-        Self::with_outcome(id, area, outcome, subject, message)
+        Self::with_outcome(id, outcome, subject, message)
+    }
+
+    /// A check that did not run because a prerequisite found what it would
+    /// read unusable.
+    pub(crate) fn blocked(id: CheckId, subject: DoctorSubject, blockers: Blockers) -> Self {
+        let mut check = Self::with_outcome(
+            id,
+            CheckOutcome::NotChecked,
+            subject,
+            "Not run: a check it depends on found a problem first",
+        );
+        check.blocked_by = Some(blockers.0);
+        check
     }
 
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
@@ -214,7 +202,54 @@ impl DoctorCheck {
         self.rule = rule.map(ToOwned::to_owned);
         self
     }
+
+    pub fn area(&self) -> DoctorArea {
+        self.id.area()
+    }
+
+    /// Whether the check stayed out because of a prerequisite.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked_by.is_some()
+    }
+
+    /// The issue kind the check found, when it found one.
+    pub fn issue_kind(&self) -> Option<&DoctorIssueKind> {
+        match &self.outcome {
+            CheckOutcome::Finding(DoctorFinding::Issue(kind)) => Some(kind),
+            _ => None,
+        }
+    }
 }
+
+/// The prerequisite checks that kept a check from running, by their positions
+/// in the report's checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Blockers(Vec<usize>);
+
+impl Blockers {
+    /// A prerequisite that did not run itself, with no issue to point at.
+    pub(crate) fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn by(index: usize) -> Self {
+        Self(vec![index])
+    }
+
+    pub(crate) fn from_indexes(mut indexes: Vec<usize>) -> Self {
+        indexes.sort_unstable();
+        indexes.dedup();
+        Self(indexes)
+    }
+
+    pub(crate) fn indexes(&self) -> &[usize] {
+        &self.0
+    }
+}
+
+/// What a check read for the checks that rest on it, or the blockers that
+/// keep them from running.
+pub(crate) type Gate<T> = std::result::Result<T, Blockers>;
 
 #[derive(Debug, Clone)]
 pub struct DoctorTarget {
@@ -272,17 +307,53 @@ impl DoctorCheckLog {
         }
     }
 
+    /// File one check under the current target and return its position.
+    pub(crate) fn record(&mut self, mut check: DoctorCheck) -> usize {
+        if check.target.is_none() {
+            check.target = self.current_target;
+        }
+        self.checks.push(check);
+        self.checks.len() - 1
+    }
+
+    /// File a check, and pass on what it read to the checks resting on it.
+    ///
+    /// Without a reading, those checks point at this check's issue when it
+    /// found one, and at nothing when it did not run itself.
+    pub(crate) fn record_gate<T>(&mut self, check: DoctorCheck, read: Option<T>) -> Gate<T> {
+        let found_issue = check.issue_kind().is_some();
+        let index = self.record(check);
+        match read {
+            Some(read) => Ok(read),
+            None if found_issue => Err(Blockers::by(index)),
+            None => Err(Blockers::none()),
+        }
+    }
+
+    /// File a check that did not run, and keep its blockers for the checks
+    /// resting on it: those point at nothing, since this one found nothing.
+    pub(crate) fn record_blocked<T>(
+        &mut self,
+        id: CheckId,
+        subject: DoctorSubject,
+        blockers: Blockers,
+    ) -> Gate<T> {
+        self.record(DoctorCheck::blocked(id, subject, blockers));
+        Err(Blockers::none())
+    }
+
     pub(crate) fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {
-        self.checks.extend(checks.into_iter().map(|mut check| {
-            if check.target.is_none() {
-                check.target = self.current_target;
-            }
-            check
-        }));
+        for check in checks {
+            self.record(check);
+        }
     }
 
     pub(crate) fn select_target(&mut self, target: usize) {
         self.current_target = Some(target);
+    }
+
+    pub(crate) fn checks(&self) -> &[DoctorCheck] {
+        &self.checks
     }
 
     pub(crate) fn into_checks(self) -> Vec<DoctorCheck> {
@@ -377,13 +448,49 @@ impl DoctorReport {
         i32::from(must_fix)
     }
 
-    /// The most urgent severity among the issues of one area, for a workspace
-    /// target or, with `None`, for local state.
-    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
-        self.issues
+    /// The issues one area points at, for a workspace target or, with `None`,
+    /// for local state: those its own checks found, then those of the
+    /// prerequisites that kept its other checks from running.
+    pub fn area_issues(&self, area: DoctorArea, workspace: Option<usize>) -> Vec<&DoctorIssue> {
+        let own = self
+            .issues
             .iter()
-            .filter(|issue| issue.area() == area && issue.workspace == workspace)
+            .filter(|issue| issue.area() == area && issue.workspace == workspace);
+        let mut found: Vec<&DoctorIssue> = own.collect();
+        for index in self.collect_area_blockers(area, workspace) {
+            let blocker = self
+                .issues
+                .iter()
+                .find(|issue| issue.checks.contains(&index));
+            if let Some(issue) = blocker.filter(|issue| !found.contains(issue)) {
+                found.push(issue);
+            }
+        }
+        found.sort_by_key(|issue| issue.number);
+        found
+    }
+
+    /// The most urgent severity among the issues one area points at.
+    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
+        (self.area_issues(area, workspace).into_iter())
             .map(DoctorIssue::severity)
             .min()
+    }
+
+    fn collect_area_blockers(&self, area: DoctorArea, workspace: Option<usize>) -> Vec<usize> {
+        let in_area =
+            |check: &&DoctorCheck| check.area() == area && self.workspace_of(check) == workspace;
+        (self.checks.iter().filter(in_area))
+            .filter_map(|check| check.blocked_by.as_deref())
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    /// The workspace target a check is filed under; local state checks have none.
+    pub fn workspace_of(&self, check: &DoctorCheck) -> Option<usize> {
+        let target = check.target?;
+        let kind = self.targets.get(target)?.kind;
+        (kind != DoctorTargetKind::LocalState).then_some(target)
     }
 }

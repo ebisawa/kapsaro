@@ -136,7 +136,6 @@ pub(super) fn build_note_subjects<'a>(
         DoctorNoteKind::GitlessWorkspace { path: entry }
         | DoctorNoteKind::AncestorOwner { path: entry, .. } => vec![build_path_subject(entry)],
         DoctorNoteKind::StrictKeyCheckingOff | DoctorNoteKind::CiTrustUnproven => Vec::new(),
-        DoctorNoteKind::ForOtherMembers { issue } => build_issue_subjects(issue, context),
     }
 }
 
@@ -146,17 +145,12 @@ fn build_key_subjects<'a>(
 ) -> Vec<SubjectOutput<'a>> {
     match issue {
         KeyIssue::NoKeystore { path: entry }
-        | KeyIssue::KeystoreRootUnsafe { path: entry }
+        | KeyIssue::KeystoreUnusable { path: entry }
         | KeyIssue::UnexpectedKeystoreEntries { path: entry, .. }
         | KeyIssue::EmptyKeystore { path: entry }
-        | KeyIssue::PrivateKeyUnloadable { path: entry }
-        | KeyIssue::ActiveKeyExpiryUnknown { path: entry } => vec![build_path_subject(entry)],
-        KeyIssue::PrivateKeyExposed { path } => vec![build_path_buf_subject(path)],
-        KeyIssue::KeystoreMemberUninspectable { member } => member
-            .iter()
-            .map(|member| context.build_member_subject(member))
-            .collect(),
-        KeyIssue::NoMemberKey { member }
+        | KeyIssue::KeyPairUnloadable { path: entry } => vec![build_path_subject(entry)],
+        KeyIssue::KeystoreMemberUninspectable { member }
+        | KeyIssue::NoMemberKey { member }
         | KeyIssue::NoActiveKey { member }
         | KeyIssue::ActiveKeySettingUnreadable { member } => {
             vec![context.build_member_subject(member)]
@@ -173,17 +167,13 @@ fn build_member_subjects<'a>(
     context: &SubjectContext<'a>,
 ) -> Vec<SubjectOutput<'a>> {
     match issue {
-        MemberIssue::MembersUninspectable | MemberIssue::ApprovalsUninspectable => Vec::new(),
+        MemberIssue::MembersUninspectable => Vec::new(),
         MemberIssue::NoActiveMembers { path: entry } => vec![build_path_subject(entry)],
         MemberIssue::ActiveMemberFileInvalid {
             member,
             path: entry,
         }
         | MemberIssue::IncomingMemberFileInvalid {
-            member,
-            path: entry,
-        }
-        | MemberIssue::KeyExpiryUnknown {
             member,
             path: entry,
         } => vec![
@@ -197,6 +187,7 @@ fn build_member_subjects<'a>(
         MemberIssue::AwaitingApproval { member }
         | MemberIssue::KeyExpiring { member, .. }
         | MemberIssue::KeyExpired { member, .. }
+        | MemberIssue::KeyExpiryUnknown { member }
         | MemberIssue::GithubVerificationFailed { member } => {
             vec![context.build_member_subject(member)]
         }
@@ -207,6 +198,10 @@ fn build_member_subjects<'a>(
         MemberIssue::NotApproved { members } => {
             members.iter().map(build_member_key_subject).collect()
         }
+        MemberIssue::ApprovalRequired { members, stores } => (members.iter())
+            .map(build_member_key_subject)
+            .chain(stores.iter().map(|name| build_store_subject(name)))
+            .collect(),
     }
 }
 
@@ -216,13 +211,8 @@ fn build_secret_subjects<'a>(
 ) -> Vec<SubjectOutput<'a>> {
     match issue {
         SecretIssue::ArtifactsUninspectable | SecretIssue::EntryUninspectable => Vec::new(),
-        SecretIssue::ActiveMembersUnreadable { path: entry } => vec![build_path_subject(entry)],
         SecretIssue::StoreDamaged { store: name, .. }
-        | SecretIssue::RecipientsUninspectable { store: name }
-        | SecretIssue::DisclosureHistory { store: name, .. }
-        | SecretIssue::DisclosureHistoryUninspectable { store: name } => {
-            vec![build_store_subject(name)]
-        }
+        | SecretIssue::DisclosureHistory { store: name, .. } => vec![build_store_subject(name)],
         SecretIssue::SignerNotActive {
             store: name,
             signer,
@@ -258,37 +248,29 @@ fn build_secret_subjects<'a>(
                 kid: Some(kid),
             },
         ],
-        SecretIssue::EnvKeyNotRecipient { stores } | SecretIssue::EnvKeyRejected { stores } => {
-            stores
-                .iter()
-                .map(|name| build_store_subject(name))
-                .collect()
-        }
-        SecretIssue::EnvKeyRefused { stores } => (stores.iter())
-            .flat_map(|entry| {
-                std::iter::once(build_store_subject(&entry.store))
-                    .chain(entry.members.iter().map(build_member_key_subject))
-            })
+        SecretIssue::ReaderNotRecipient { stores }
+        | SecretIssue::EnvKeyNotRecipient { stores }
+        | SecretIssue::ReadRefused { stores } => stores
+            .iter()
+            .map(|name| build_store_subject(name))
             .collect(),
     }
 }
 
 fn build_device_subjects(issue: &DeviceIssue) -> Vec<SubjectOutput<'_>> {
     match issue {
-        DeviceIssue::LocalStateUnresolvable
-        | DeviceIssue::LocalStateUninspectable
-        | DeviceIssue::OwnerSettingUnreadable
-        | DeviceIssue::StrictKeyCheckingInvalid => Vec::new(),
+        DeviceIssue::LocalStateUnresolvable | DeviceIssue::StrictKeyCheckingInvalid => Vec::new(),
         DeviceIssue::ConfigInvalid { path: entry }
-        | DeviceIssue::TrustStoreUnverifiable { path: entry, .. }
-        | DeviceIssue::AncestorWritable { path: entry }
-        | DeviceIssue::ForeignOwner { path: entry }
-        | DeviceIssue::UnsafeEntry { path: entry, .. } => vec![build_path_subject(entry)],
-        DeviceIssue::LocalStateExposed { path }
-        | DeviceIssue::PrivateKeyFileExposed { path }
-        | DeviceIssue::WriteResidue { path } => {
-            vec![build_path_buf_subject(path)]
+        | DeviceIssue::TrustStoreUnverifiable { path: entry, .. } => {
+            vec![build_path_subject(entry)]
         }
+        DeviceIssue::LocalStateWritable { path }
+        | DeviceIssue::LocalStateExposed { path }
+        | DeviceIssue::PrivateKeyFileExposed { path }
+        | DeviceIssue::AncestorWritable { path }
+        | DeviceIssue::ForeignOwner { path }
+        | DeviceIssue::UnsafeEntry { path, .. }
+        | DeviceIssue::WriteResidue { path } => vec![build_path_buf_subject(path)],
     }
 }
 
@@ -299,10 +281,10 @@ fn build_workspace_subjects(issue: &WorkspaceIssue) -> Vec<SubjectOutput<'_>> {
             .iter()
             .map(|entry| build_path_subject(entry))
             .collect(),
-        WorkspaceIssue::Incomplete { path: entry }
-        | WorkspaceIssue::GlobalAncestorWritable { path: entry }
-        | WorkspaceIssue::GlobalForeignOwner { path: entry }
-        | WorkspaceIssue::GlobalEntryUnsafe { path: entry, .. } => vec![build_path_subject(entry)],
-        WorkspaceIssue::GlobalPermissionsExposed { path } => vec![build_path_buf_subject(path)],
+        WorkspaceIssue::Incomplete { path: entry } => vec![build_path_subject(entry)],
+        WorkspaceIssue::GlobalWritable { path }
+        | WorkspaceIssue::GlobalPermissionsExposed { path }
+        | WorkspaceIssue::GlobalForeignOwner { path }
+        | WorkspaceIssue::GlobalEntryUnsafe { path, .. } => vec![build_path_buf_subject(path)],
     }
 }

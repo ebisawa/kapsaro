@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use kapsaro_core::api::doctor::types::{
-    CheckOutcome, DoctorCheck, DoctorFinding, DoctorSubject, DoctorTargetKind,
+    CheckId, CheckOutcome, DoctorCheck, DoctorFinding, DoctorSubject, DoctorTargetKind,
 };
 use kapsaro_core::api::doctor::DoctorWorkspaceSource;
 
@@ -20,8 +20,11 @@ use crate::cli::common::output::text::layout::escape_field;
 const CHECK_TEXT_WIDTH: usize = 56;
 const PATH_LABEL_WIDTH: usize = 14;
 
+/// One check under its row. A check a prerequisite kept from running says
+/// only that; the row points at the issue that kept it out.
 pub(super) fn format_check_line(context: &TextContext<'_>, check: &DoctorCheck) -> String {
     let (mark, mut text) = match &check.outcome {
+        _ if check.is_blocked() => (Mark::NotApplicable, escape_field(&check.message)),
         CheckOutcome::Ok => (Mark::Ok, escape_field(&check.message)),
         CheckOutcome::Finding(DoctorFinding::Issue(kind)) => (
             Mark::from_severity(kind.severity()),
@@ -47,7 +50,7 @@ pub(super) fn format_check_line(context: &TextContext<'_>, check: &DoctorCheck) 
         text.push_str(&format!(" ({})", escape_field(&reason)));
     }
     let palette = context.palette;
-    let id = palette.dim(check.id);
+    let id = palette.dim(check.id.as_str());
     format!(
         "      {} {text:<CHECK_TEXT_WIDTH$}  {id}",
         palette.mark(mark)
@@ -90,7 +93,7 @@ pub(super) fn format_paths_block(context: &TextContext<'_>) -> Vec<String> {
 
 /// The regular workspace first, then local state, then the global workspace.
 fn collect_path_rows(context: &TextContext<'_>) -> Vec<PathRow> {
-    let targets = context.view.targets.iter().enumerate();
+    let targets = context.view.report.targets().iter().enumerate();
     let mut rows: Vec<(u8, PathRow)> = targets
         .map(|(index, target)| {
             let path = format_full_path(target.path.as_deref());
@@ -127,8 +130,8 @@ fn format_full_path(path: Option<&str>) -> String {
 
 /// Where a workspace came from, or why there is none at that place.
 fn format_workspace_source(context: &TextContext<'_>, index: usize) -> String {
-    let resolve = (context.view.checks.iter())
-        .find(|check| check.target == Some(index) && check.id == "workspace.resolve");
+    let resolve = (context.checks().iter())
+        .find(|check| check.target == Some(index) && check.id == CheckId::WorkspaceTarget);
     let global = context.is_global(index);
     match resolve.map(|check| &check.outcome) {
         Some(CheckOutcome::NotApplicable) if global => "not set up".to_string(),

@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::area_name;
 use super::subject::{build_check_subject, SubjectContext, SubjectOutput};
 use kapsaro_core::api::doctor::types::{
-    CheckOutcome, DoctorCheck, DoctorFinding, DoctorReason, DoctorReport, DoctorTargetKind,
+    CheckOutcome, DoctorCheck, DoctorFinding, DoctorReason, DoctorReport,
 };
 
 #[derive(Serialize)]
@@ -45,11 +45,11 @@ pub(super) fn build_checks(report: &DoctorReport) -> Vec<CheckOutput<'_>> {
     (report.checks().iter().zip(shown))
         .map(|(check, shown)| {
             let (reason, reason_entries) = split_reason(check.reason.as_ref());
-            let workspace = find_workspace(report, check);
+            let workspace = report.workspace_of(check);
             let context = SubjectContext::new(report, workspace);
             CheckOutput {
-                id: check.id,
-                area: area_name(check.area),
+                id: check.id.as_str(),
+                area: area_name(check.area()),
                 workspace,
                 subject: build_check_subject(&check.subject, &context),
                 result: derive_result(check, shown),
@@ -82,6 +82,8 @@ fn collect_shown(report: &DoctorReport) -> Vec<Option<Shown>> {
     shown
 }
 
+/// A check a prerequisite kept from running is not checked, and points at no
+/// issue of its own; its area points at the issue that kept it out.
 fn derive_result(check: &DoctorCheck, shown: Option<Shown>) -> &'static str {
     match (shown, &check.outcome) {
         (Some(Shown::Issue(_)), _) => "issue",
@@ -93,13 +95,6 @@ fn derive_result(check: &DoctorCheck, shown: Option<Shown>) -> &'static str {
         // worth knowing, and has no issue to point at.
         (None, CheckOutcome::Finding(DoctorFinding::Issue(_) | DoctorFinding::Note(_))) => "note",
     }
-}
-
-/// The workspace a check is filed under; local state checks have none.
-fn find_workspace(report: &DoctorReport, check: &DoctorCheck) -> Option<usize> {
-    let target = check.target?;
-    let kind = report.targets().get(target)?.kind;
-    (kind != DoctorTargetKind::LocalState).then_some(target)
 }
 
 /// Route a reason to the field that carries it without losing its boundaries.

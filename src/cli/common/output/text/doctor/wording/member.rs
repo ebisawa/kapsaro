@@ -15,10 +15,6 @@ use crate::cli::common::output::text::layout::{format_kid_display_text, KidDispl
 const MEMBERS_UNREADABLE: FixedWording = FixedWording::new("The member list can't be read")
     .explain("kapsaro can't tell who belongs to this workspace.")
     .phrase("member list can't be read");
-const APPROVALS_UNCHECKED: FixedWording =
-    FixedWording::new("Your approvals of members can't be checked")
-        .explain("The active members could not be listed.")
-        .phrase("approvals can't be checked");
 const NO_ACTIVE_MEMBER: FixedWording = FixedWording::new("The workspace has no active member")
     .explain("Nobody can read or write its secrets.")
     .phrase("no active member");
@@ -33,7 +29,6 @@ pub(super) fn build_member_wording(
 ) -> IssueWording {
     match issue {
         MemberIssue::MembersUninspectable => MEMBERS_UNREADABLE.build(),
-        MemberIssue::ApprovalsUninspectable => APPROVALS_UNCHECKED.build(),
         MemberIssue::NoActiveMembers { .. } => NO_ACTIVE_MEMBER.build(),
         MemberIssue::ActiveMemberFileInvalid { member, path } => {
             build_invalid_file_wording(context, member, path, "member file")
@@ -55,11 +50,12 @@ pub(super) fn build_member_wording(
         MemberIssue::KeyExpired { member, expires_at } => {
             build_expired_wording(context, member, expires_at)
         }
-        MemberIssue::KeyExpiryUnknown { member, .. } => {
-            build_expiry_unknown_wording(context, member)
-        }
+        MemberIssue::KeyExpiryUnknown { member } => build_expiry_unknown_wording(context, member),
         MemberIssue::GithubVerificationFailed { member } => build_github_wording(context, member),
         MemberIssue::NotApproved { members } => build_not_approved_wording(context, members),
+        MemberIssue::ApprovalRequired { members, .. } => {
+            build_approval_required_wording(context, members)
+        }
     }
 }
 
@@ -171,4 +167,34 @@ fn build_not_approved_wording(
             "{} to approve",
             format_count(names.len(), "key", "keys")
         ))
+}
+
+/// Keys a runner reading with strict key checking stops at; it has no prompt
+/// to approve them at, so the detail names the stores it can't read.
+fn build_approval_required_wording(
+    context: &WordingContext<'_>,
+    members: &[DoctorMemberKey],
+) -> IssueWording {
+    let names: Vec<String> = (members.iter())
+        .map(|member| context.name(&member.member_handle))
+        .collect();
+    let (title, phrase) = match names.as_slice() {
+        [only] => (
+            format!("This runner hasn't approved {only}'s key"),
+            format!("{only} not approved on this runner"),
+        ),
+        _ => (
+            format!(
+                "This runner hasn't approved the keys of {}",
+                format_member_group(&names)
+            ),
+            format!(
+                "{} not approved on this runner",
+                format_count(names.len(), "key", "keys")
+            ),
+        ),
+    };
+    IssueWording::new(title)
+        .explain("With strict key checking, reads stop at keys the runner hasn't approved.")
+        .phrase(phrase)
 }

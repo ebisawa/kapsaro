@@ -1,14 +1,16 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Staged write residue diagnostics for the doctor command.
-//! Finds entries an interrupted write left behind and names the removal.
+//! device.residue: entries an interrupted write left behind in local state.
+//! Finds them by a bounded walk of the opened root and names the removal.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::codes::LOCAL_STATE_WRITE_RESIDUE_RULE;
-use crate::service::doctor::finding::{DeviceIssue, DoctorArea};
-use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
+use crate::service::doctor::catalog::CheckId;
+use crate::service::doctor::finding::DeviceIssue;
+use crate::service::doctor::types::{DoctorCheck, DoctorSubject};
+use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::{
     is_write_staging_name, open_scanned_child_dir, scan_child_entries_at, ChildType, DirectoryFd,
     ScanBudget, ScannedChild,
@@ -16,7 +18,7 @@ use crate::support::fs::relative::{
 use crate::support::path::format_finding_path;
 use crate::support::shell::append_repair_command;
 
-const CHECK_ID: &str = "local_state.write_residue";
+const CHECK_ID: CheckId = CheckId::DeviceResidue;
 
 /// How many levels below the local state root the search reads.
 ///
@@ -32,16 +34,12 @@ const MAX_RESIDUE_DEPTH: usize = 4;
 /// walking it for as long as it grows.
 const MAX_RESIDUE_ENTRIES: usize = 1024;
 
-/// Report every entry an unfinished write staged and never published.
+/// Report every entry an unfinished write staged and never published below
+/// the opened local state root.
 ///
-/// Normal readers ignore internal staging names, so Doctor owns reporting the
+/// Normal readers ignore internal staging names, so doctor owns reporting the
 /// residue and the recovery action.
-pub(super) fn check_local_state_write_residue(home: &LocalStateHome) -> Vec<DoctorCheck> {
-    let Some(root) = home.opened() else {
-        // The root is already reported as unopened by the permission checks,
-        // and repeating it here would name the same condition twice.
-        return Vec::new();
-    };
+pub(super) fn check_local_state_write_residue(root: &AnchoredDir) -> Vec<DoctorCheck> {
     let search = search_residue(root, ResidueLimits::DEFAULT);
     build_residue_checks(root.path(), &search)
 }
@@ -84,7 +82,6 @@ fn build_residue_checks(root: &Path, search: &ResidueSearch) -> Vec<DoctorCheck>
 pub(in crate::service::doctor) fn build_no_residue_check(root: &Path) -> DoctorCheck {
     DoctorCheck::ok(
         CHECK_ID,
-        DoctorArea::Device,
         DoctorSubject::Path(format_finding_path(root)),
         "No unfinished write left an entry behind",
     )
@@ -96,7 +93,6 @@ pub(in crate::service::doctor) fn build_unsearched_check(
 ) -> DoctorCheck {
     DoctorCheck::not_checked(
         CHECK_ID,
-        DoctorArea::Device,
         DoctorSubject::Path(format_finding_path(root)),
         "Local state was not searched for staged entries across the whole tree",
     )
@@ -271,5 +267,5 @@ impl ResidueSearch {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/internal/service_doctor_local_state_staging_test.rs"]
-mod service_doctor_local_state_staging_test;
+#[path = "../../../../tests/unit/internal/service_doctor_device_residue_test.rs"]
+mod service_doctor_device_residue_test;

@@ -19,8 +19,8 @@ mod wording;
 use std::path::PathBuf;
 
 use kapsaro_core::api::doctor::types::{
-    DoctorCheck, DoctorDeviceSummary, DoctorIssue, DoctorKeySummary, DoctorNote, DoctorReport,
-    DoctorTarget, DoctorWorkspaceSummary, OverallState,
+    DoctorDeviceSummary, DoctorKeySummary, DoctorNote, DoctorReport, DoctorWorkspaceSummary,
+    OverallState,
 };
 use kapsaro_core::api::doctor::DoctorSelection;
 
@@ -41,13 +41,11 @@ pub(crate) struct DoctorTextOptions {
     pub(crate) local_state_source: LocalStateSource,
 }
 
-/// The parts of a doctor report the text output reads.
+/// The doctor report the text output reads, with the notes and summaries
+/// kept apart so a renderer test can supply them as literal parts.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DoctorReportView<'a> {
-    pub(crate) state: OverallState,
-    pub(crate) targets: &'a [DoctorTarget],
-    pub(crate) checks: &'a [DoctorCheck],
-    pub(crate) issues: &'a [DoctorIssue],
+    pub(crate) report: &'a DoctorReport,
     pub(crate) notes: &'a [DoctorNote],
     pub(crate) key: &'a DoctorKeySummary,
     pub(crate) device: &'a DoctorDeviceSummary,
@@ -57,10 +55,7 @@ pub(crate) struct DoctorReportView<'a> {
 impl<'a> From<&'a DoctorReport> for DoctorReportView<'a> {
     fn from(report: &'a DoctorReport) -> Self {
         Self {
-            state: report.overall_state(),
-            targets: report.targets(),
-            checks: report.checks(),
-            issues: report.issues(),
+            report,
             notes: report.notes(),
             key: report.key(),
             device: report.device(),
@@ -77,14 +72,14 @@ pub(crate) fn format_doctor_report(
     let context = TextContext::new(view, options);
     let mut blocks = vec![vec![status::format_status_line(&context)]];
     blocks.extend(area::format_area_blocks(&context));
-    if view.state == OverallState::NoWorkspace {
+    if view.report.overall_state() == OverallState::NoWorkspace {
         blocks.push(start::format_start_block(&context));
     }
     blocks.extend(issue::format_issue_blocks(&context));
     blocks.extend(note::format_note_block(&context));
     if options.verbose {
         blocks.push(verbose::format_paths_block(&context));
-    } else if view.issues.is_empty() {
+    } else if view.report.issues().is_empty() {
         let hint = context.palette.dim("kapsaro doctor -v lists every check");
         blocks.push(vec![format!("  {hint}")]);
     }

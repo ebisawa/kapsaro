@@ -36,7 +36,7 @@ fn test_doctor_unused_workspaces_are_not_applicable_in_json_and_text() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|check| check["id"] == "workspace.resolve"
+                    .filter(|check| check["id"] == "workspace.target"
                         && check["result"] == "not_applicable")
                     .count(),
                 2
@@ -56,7 +56,7 @@ fn assert_doctor_workspace_source(mut command: assert_cmd::Command, source: &str
     let output = command.assert().code(exit_code).get_output().stdout.clone();
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "workspace.resolve"
+        check["id"] == "workspace.target"
             && check["message"] == format!("Workspace resolved from {source}")
     }));
 }
@@ -97,17 +97,16 @@ fn test_doctor_debug_logs_local_state_without_password_env_name() {
         .env("RUST_LOG", "warn")
         .assert()
         .success()
-        .stderr(predicate::str::contains("[DOCTOR] local state: start"))
-        .stderr(predicate::str::contains(
-            "[DOCTOR] local state: inspect active key",
-        ))
+        .stderr(predicate::str::contains(format!(
+            "[DOCTOR] key: owner={TEST_MEMBER_HANDLE} has an active key"
+        )))
         .stderr(predicate::str::contains("KAPSARO_KEY_PASSWORD").not());
     let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
     assert_eq!(report["exit_code"], 0);
 }
 
 #[test]
-fn test_doctor_json_missing_trust_store_is_not_applicable() {
+fn test_doctor_json_missing_trust_store_approves_nobody() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     let output = cmd()
@@ -131,7 +130,9 @@ fn test_doctor_json_missing_trust_store_is_not_applicable() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| check["id"] == "trust_store.present" && check["result"] == "not_applicable"));
+        .any(|check| check["id"] == "device.trust_store"
+            && check["result"] == "ok"
+            && check["message"] == "No local trust store yet, so no member is approved"));
 }
 
 #[test]
@@ -221,7 +222,7 @@ fn test_doctor_incomplete_workspace_fails() {
         .assert()
         .failure()
         .stdout(predicate::str::starts_with("\u{2717} Not ready"))
-        .stdout(predicate::str::contains("workspace.structure"));
+        .stdout(predicate::str::contains("workspace.layout"));
 }
 
 /// A suggested command repeats the home, member and workspace named on the
@@ -279,7 +280,7 @@ fn test_doctor_keeps_the_permission_findings_out_of_stderr() {
         .arg("--verbose")
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("local_state.permissions"))
+        .stdout(predicate::str::contains("device.files"))
         .stderr(predicate::str::is_empty());
 }
 
@@ -312,8 +313,8 @@ fn test_doctor_diagnoses_a_symlinked_home() {
         .stderr(predicate::str::is_empty());
 }
 
-/// A root that never opened leaves the tree uninspected, so the check reports
-/// that it did not run instead of passing an unscanned tree as owner-only.
+/// A root that does not exist holds no entry to judge, so the check says so
+/// instead of passing an unscanned tree as owner-only.
 #[cfg(unix)]
 #[test]
 fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
@@ -337,9 +338,9 @@ fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(
         value["checks"].as_array().unwrap().iter().any(|check| {
-            check["id"] == "local_state.permissions"
-                && check["result"] == "not_checked"
-                && check["message"] == "Local state permissions were not checked"
+            check["id"] == "device.files"
+                && check["result"] == "not_applicable"
+                && check["message"] == "Local state root does not exist yet, so it holds no entry"
         }),
         "{value:#}"
     );
@@ -375,7 +376,7 @@ fn test_doctor_json_lists_ignored_keystore_entries_as_separate_names() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|check| check["message"] == "Unexpected entries in the keystore directory")
+        .find(|check| check["message"] == "Keystore holds entries no member is read from")
         .unwrap_or_else(|| panic!("{value:#}"));
     let mut names = check["reason_entries"]
         .as_array()

@@ -6,15 +6,17 @@ use std::path::PathBuf;
 use super::{format_doctor_report, DoctorReportView, DoctorTextOptions};
 use crate::cli::common::context::LocalStateSource;
 use kapsaro_core::api::doctor::types::{
-    ActionWithheld, DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorDeviceSummary,
+    ActionWithheld, CheckId, DeviceIssue, DoctorAction, DoctorCheck, DoctorDeviceSummary,
     DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,
     DoctorKeySummary, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReason, DoctorReport,
     DoctorSecretsSummary, DoctorStoreReaders, DoctorSubject, DoctorTarget, DoctorTargetKind,
-    DoctorWorkspaceSummary, EnvKeyRefusedStore, MemberIssue, MemberRoster, OverallState,
-    ReaderRole, RosterMember, SecretIssue,
+    DoctorWorkspaceSummary, MemberIssue, MemberRoster, OverallState, ReaderRole, RosterMember,
+    SecretIssue,
 };
 use kapsaro_core::api::doctor::{DoctorSelection, DoctorWorkspaceSource};
 
+#[path = "cli_common_output_text_doctor_test/blocked.rs"]
+mod blocked;
 #[path = "cli_common_output_text_doctor_test/kinds.rs"]
 mod kinds;
 #[path = "cli_common_output_text_doctor_test/shell.rs"]
@@ -89,11 +91,11 @@ impl Parts {
             self.state,
         );
         let view = DoctorReportView {
+            report: &report,
             notes: &self.notes,
             key: &self.key,
             device: &self.device,
             workspaces: &self.workspaces,
-            ..DoctorReportView::from(&report)
         };
         format_doctor_report(&view, options)
     }
@@ -128,8 +130,7 @@ fn target(
 
 fn not_in_use(target: usize) -> DoctorCheck {
     let mut check = DoctorCheck::not_applicable(
-        "workspace.resolve",
-        DoctorArea::Workspace,
+        CheckId::WorkspaceTarget,
         DoctorSubject::Path(GLOBAL.into()),
         "Workspace is not in use",
     );
@@ -271,7 +272,7 @@ fn test_doctor_text_calls_a_key_expired_only_once_its_days_run_negative() {
     );
     assert_eq!(
         key_row(-1),
-        "  \u{2713} Your key      alice \u{b7} expired 2027-12-16"
+        "  \u{2713} Your key      alice \u{b7} expired on 2027-12-16"
     );
 }
 
@@ -314,7 +315,7 @@ fn test_doctor_text_damaged_store_and_exposed_keys_point_rows_at_numbered_issues
         path: format!("{WORKSPACE}/secrets/default.kvenc").into(),
     };
     let mut signature = DoctorCheck::issue(
-        "artifact.signature",
+        CheckId::StoreIntegrity,
         damaged.clone(),
         DoctorSubject::Artifact("default.kvenc".into()),
         "Artifact signature verification failed",
@@ -480,13 +481,12 @@ fn test_doctor_text_partly_ready_counts_the_stores_the_reader_can_read() {
     }];
     summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
-    let missing = SecretIssue::MissingRecipients {
-        store: "prod.kvenc".into(),
-        members: vec![member_key("bob")],
+    let not_shared = SecretIssue::ReaderNotRecipient {
+        stores: vec!["prod.kvenc".into()],
     };
-    let mut missing = issue(1, missing, Some(PROJECT));
-    missing.actions = vec![ask("alice", &["kapsaro", "rewrap"])];
-    parts.issues = vec![missing];
+    let mut not_shared = issue(1, not_shared, Some(PROJECT));
+    not_shared.actions = vec![ask("alice", &["kapsaro", "rewrap"])];
+    parts.issues = vec![not_shared];
     parts.state = OverallState::PartlyReady;
 
     assert_eq!(
@@ -608,8 +608,7 @@ fn test_doctor_text_start_commands_repeat_the_selected_home_and_member() {
 fn test_doctor_text_notes_each_check_that_could_not_run() {
     let mut parts = Parts::alice();
     let mut owner = DoctorCheck::not_checked(
-        "keystore.member",
-        DoctorArea::Key,
+        CheckId::KeyMember,
         DoctorSubject::Path(format!("{LOCAL_STATE}/keys")),
         "Member handle could not be resolved",
     )
@@ -669,22 +668,23 @@ fn test_doctor_text_newcomer_row_with_an_issue_fits_80_columns() {
         fingerprint: None,
     }];
     parts.workspaces = vec![summary];
-    let approve = MemberIssue::NotApproved {
-        members: vec![member_key("alice")],
+    let duplicate = MemberIssue::DuplicateKid {
+        kid: ALICE_KID.into(),
+        first: "test@example.com".into(),
+        second: "bob@example.com".into(),
     };
     let waiting = MemberIssue::AwaitingApproval {
         member: "bob@example.com".into(),
     };
     parts.issues = vec![
-        issue(1, approve, Some(PROJECT)),
+        issue(1, duplicate, Some(PROJECT)),
         issue(2, waiting, Some(PROJECT)),
     ];
-    parts.state = OverallState::Waiting;
+    parts.state = OverallState::NotReady;
 
     let output = parts.format_plain();
 
-    let row =
-        "  ! Members       waiting to join \u{b7} 1 active \u{b7} 1 key to approve   \u{2192} 1\n";
+    let row = "  \u{2717} Members       waiting to join \u{b7} 1 active \u{b7} two members share a key ID   \u{2192} 1\n";
     assert!(output.contains(row), "{output}");
     assert!(
         output.lines().all(|line| line.chars().count() <= 80),
@@ -707,26 +707,23 @@ fn test_doctor_text_verbose_lists_each_check_once() {
         check(
             LOCAL,
             DoctorCheck::ok(
-                "keystore.root",
-                DoctorArea::Key,
+                CheckId::KeyKeystore,
                 DoctorSubject::General("keys".into()),
-                "Keystore root is present",
+                "Keystore names the reader",
             ),
         ),
         check(
             LOCAL,
             DoctorCheck::ok(
-                "config.validation",
-                DoctorArea::Device,
+                CheckId::DeviceConfig,
                 DoctorSubject::General("config".into()),
-                "Configuration is valid",
+                "Configuration can be read",
             ),
         ),
         check(
             PROJECT,
             DoctorCheck::ok(
-                "workspace.resolve",
-                DoctorArea::Workspace,
+                CheckId::WorkspaceTarget,
                 DoctorSubject::Path(".kapsaro".into()),
                 "Workspace resolved from auto-detection",
             ),
@@ -734,19 +731,18 @@ fn test_doctor_text_verbose_lists_each_check_once() {
         check(
             PROJECT,
             DoctorCheck::issue(
-                "members.inspect",
+                CheckId::MembersFiles,
                 uninspectable.clone(),
                 DoctorSubject::General("members".into()),
-                "Diagnostic input or inspection failed",
+                "Member directories could not be listed",
             ),
         ),
         check(
             PROJECT,
             DoctorCheck::ok(
-                "artifacts.discovered",
-                DoctorArea::Secrets,
+                CheckId::SecretsListing,
                 DoctorSubject::Path(".kapsaro/secrets".into()),
-                "1 encrypted artifact(s) found",
+                "1 store found",
             ),
         ),
     ];
@@ -760,7 +756,7 @@ fn test_doctor_text_verbose_lists_each_check_once() {
     for check in &parts.checks {
         let listed = output
             .lines()
-            .filter(|line| line.ends_with(check.id))
+            .filter(|line| line.ends_with(check.id.as_str()))
             .count();
         assert_eq!(listed, 1, "{} in:\n{output}", check.id);
     }
@@ -844,69 +840,45 @@ fn test_doctor_text_global_workspace_alone_is_marked_global() {
     );
 }
 
-/// A runner whose key strict checking keeps out of two stores, and which is
-/// not a recipient of the third.
+/// A runner whose key is not a recipient of one store asks a member who can
+/// re-encrypt it.
 #[test]
-fn test_doctor_text_ci_names_the_stores_the_key_cannot_read() {
+fn test_doctor_text_ci_names_the_store_the_key_cannot_read() {
     let mut parts = Parts::alice();
     parts.key = DoctorKeySummary {
         source: DoctorKeySource::Environment,
         ..keystore_key("bob", BOB_KID)
     };
-    let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice", "bob"], &[], 3);
-    summary.secrets.readable = 0;
+    let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice", "bob"], &[], 2);
+    summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
-    let refused = |store: &str| EnvKeyRefusedStore {
-        store: store.into(),
-        members: vec![member_key("alice")],
-    };
-    let refused = SecretIssue::EnvKeyRefused {
-        stores: vec![refused("deploy.kvenc"), refused("shared.kvenc")],
-    };
     let not_recipient = SecretIssue::EnvKeyNotRecipient {
         stores: vec!["default.kvenc".into()],
     };
-    let mut not_recipient = issue(2, not_recipient, Some(PROJECT));
+    let mut not_recipient = issue(1, not_recipient, Some(PROJECT));
     not_recipient.actions = vec![ask("alice", &["kapsaro", "rewrap"])];
-    parts.issues = vec![issue(1, refused, Some(PROJECT)), not_recipient];
-    let missing = SecretIssue::MissingRecipients {
-        store: "default.kvenc".into(),
-        members: vec![member_key("bob")],
-    };
-    parts.notes = vec![
-        DoctorNote {
-            kind: DoctorNoteKind::ForOtherMembers {
-                issue: Box::new(missing.into()),
-            },
-            workspace: Some(PROJECT),
-            checks: Vec::new(),
-        },
-        DoctorNote {
-            kind: DoctorNoteKind::CiTrustUnproven,
-            workspace: None,
-            checks: Vec::new(),
-        },
-    ];
+    parts.issues = vec![not_recipient];
+    parts.notes = vec![DoctorNote {
+        kind: DoctorNoteKind::CiTrustUnproven,
+        workspace: None,
+        checks: Vec::new(),
+    }];
     parts.state = OverallState::NotReady;
 
     assert_eq!(
         parts.format_plain(),
         lines(&[
-            "\u{2717} CI not ready   2 problems must be fixed in ./.kapsaro",
+            "\u{2717} CI not ready   1 problem must be fixed in ./.kapsaro",
             "",
             "  \u{2713} CI key        bob \u{b7} from KAPSARO_PRIVATE_KEY \u{b7} expires 2027-12-16",
             "  \u{2713} Members       2 active \u{b7} bob is one of them",
-            "  \u{2717} Secrets       3 stores \u{b7} none readable with this key   \u{2192} 1, 2",
+            "  \u{2717} Secrets       2 stores \u{b7} 1 readable with this key     \u{2192} 1",
             "",
             "  Must fix",
-            "  1  Strict key checking keeps this key out of 2 stores",
-            "     They name keys this runner hasn't approved: alice.",
-            "  2  This key can't read secrets/default.kvenc",
+            "  1  This key can't read secrets/default.kvenc",
             "     bob is not one of its recipients.",
             "     Ask     alice to run kapsaro rewrap",
             "",
-            "  \u{b7} Others  This key can't read secrets/default.kvenc yet.",
-            "            A member has to fix this; this key can't.",
             "  \u{b7} Trust   doctor can't tell whether this runner is trusted.",
             "            Expose the key only to protected branches.",
         ])
@@ -948,26 +920,23 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
         check(
             LOCAL,
             DoctorCheck::ok(
-                "keystore.active_key",
-                DoctorArea::Key,
-                DoctorSubject::General(ALICE_KID.into()),
-                "Active key is configured",
+                CheckId::KeyPair,
+                DoctorSubject::General("key pair".into()),
+                "Active key pair can be loaded",
             ),
         ),
         check(
             LOCAL,
             DoctorCheck::ok(
-                "local_state.permissions",
-                DoctorArea::Device,
+                CheckId::DeviceFiles,
                 DoctorSubject::Path(LOCAL_STATE.into()),
-                "Local state permissions are owner-only",
+                "Local state entries are owner-only",
             ),
         ),
         check(
             PROJECT,
             DoctorCheck::ok(
-                "workspace.resolve",
-                DoctorArea::Workspace,
+                CheckId::WorkspaceTarget,
                 DoctorSubject::Path(".kapsaro".into()),
                 "Workspace resolved from auto-detection",
             ),
@@ -975,8 +944,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
         check(
             PROJECT,
             DoctorCheck::ok(
-                "key.expiry",
-                DoctorArea::Members,
+                CheckId::MembersExpiry,
                 DoctorSubject::Member("alice".into()),
                 "Key has sufficient validity",
             ),
@@ -984,20 +952,18 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
         check(
             PROJECT,
             DoctorCheck::ok(
-                "artifact.signature",
-                DoctorArea::Secrets,
+                CheckId::StoreIntegrity,
                 DoctorSubject::Artifact("default.kvenc".into()),
-                "Artifact signature is valid",
+                "Store reads and its signature is valid",
             ),
         ),
         not_in_use(GLOBAL_TARGET),
         check(
             LOCAL,
             DoctorCheck::not_applicable(
-                "ci.env_key.present",
-                DoctorArea::Key,
+                CheckId::KeyEnv,
                 DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".into()),
-                "Environment-variable key mode is not active",
+                "The key comes from the keystore",
             ),
         ),
     ];
@@ -1010,16 +976,16 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             "\u{2713} Ready   You can read and write secrets in ./.kapsaro",
             "",
             "  \u{2713} Your key      alice \u{b7} expires 2027-12-16, in 365 days",
-            "      \u{2713} Active key is configured                                  keystore.active_key",
-            "      \u{2013} Environment-variable key mode is not active               ci.env_key.present",
+            "      \u{2713} Active key pair can be loaded                             key.pair",
+            "      \u{2013} The key comes from the keystore                           key.env",
             "  \u{2713} Workspace     ./.kapsaro",
-            "      \u{2713} Workspace resolved from auto-detection \u{b7} .kapsaro         workspace.resolve",
+            "      \u{2713} Workspace resolved from auto-detection \u{b7} .kapsaro         workspace.target",
             "  \u{2713} Members       1 active",
-            "      \u{2713} Key has sufficient validity \u{b7} alice                       key.expiry",
+            "      \u{2713} Key has sufficient validity \u{b7} alice                       members.expiry",
             "  \u{2713} Secrets       1 store \u{b7} every member can read it",
-            "      \u{2713} Artifact signature is valid \u{b7} secrets/default.kvenc       artifact.signature",
+            "      \u{2713} Store reads and its signature is valid \u{b7} secrets/default.kvenc  store.integrity",
             "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
-            "      \u{2713} Local state permissions are owner-only                    local_state.permissions",
+            "      \u{2713} Local state entries are owner-only                        device.files",
             "",
             "  Paths",
             "  workspace     /home/alice/src/app/.kapsaro   found from current directory",

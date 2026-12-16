@@ -57,17 +57,20 @@ fn test_list_members_new_keystore() {
     assert_eq!(result, Vec::<MemberHandle>::new());
 }
 
-/// A symlink under a name no member could carry is never read as a member, so
-/// enumeration passes over it and the diagnostic listing names it instead.
+/// The diagnostic listing names the safe entries enumeration passes over: a
+/// regular file and a directory no member could carry. A symlink is the local
+/// state file check's to report.
 #[cfg(unix)]
 #[test]
-fn test_symlinked_root_entry_is_listed_as_ignored() {
+fn test_ignored_root_entries_are_the_safe_entries_no_member_is_read_from() {
     use std::os::unix::fs::symlink;
 
     let temp_dir = local_state_temp_dir();
     let keystore_root = temp_dir.path();
     let outside = TempDir::new().unwrap();
     fs::create_dir_all(keystore_root.join("alice@example.com")).unwrap();
+    fs::create_dir_all(keystore_root.join("not a member")).unwrap();
+    fs::write(keystore_root.join("notes.txt"), "notes").unwrap();
     symlink(outside.path(), keystore_root.join("linked outside")).unwrap();
 
     let access = KeystoreAccess::open(keystore_root).unwrap();
@@ -81,9 +84,11 @@ fn test_symlinked_root_entry_is_listed_as_ignored() {
             .collect::<Vec<_>>(),
         vec!["alice@example.com".to_string()]
     );
+    let mut ignored = access.list_ignored_root_entries().unwrap();
+    ignored.sort();
     assert_eq!(
-        access.list_ignored_root_entries().unwrap(),
-        vec!["linked outside".to_string()]
+        ignored,
+        vec!["not a member".to_string(), "notes.txt".to_string()]
     );
 }
 

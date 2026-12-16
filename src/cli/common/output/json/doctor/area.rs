@@ -19,6 +19,8 @@ pub(super) struct AreaOutput<'a> {
     status: &'static str,
     /// Absent for an area that has issues but nothing the report sums up.
     summary: Option<SummaryOutput<'a>>,
+    /// The issues the area points at: its own, and those of the checks that
+    /// kept its checks from running, so one issue may sit in several areas.
     issues: Vec<usize>,
 }
 
@@ -81,8 +83,9 @@ struct MemberKeyOutput<'a> {
 }
 
 /// Every area the report has something to say about: key and device once,
-/// members and secrets for each opened workspace, and any other area an
-/// issue is filed under, so that every issue sits in exactly one area.
+/// members and secrets for each opened workspace, any other area an issue is
+/// filed under, so that every issue sits in its own area, and any area whose
+/// checks another area's issue kept from running.
 pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
     let mut slots = vec![(DoctorArea::Key, None), (DoctorArea::Device, None)];
     for summary in report.workspaces() {
@@ -92,8 +95,11 @@ pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
             (DoctorArea::Secrets, workspace),
         ]);
     }
-    for issue in report.issues() {
-        let slot = (issue.area(), issue.workspace);
+    let filed = (report.issues().iter()).map(|issue| (issue.area(), issue.workspace));
+    let blocked = (report.checks().iter())
+        .filter(|check| check.blocked_by.as_ref().is_some_and(|by| !by.is_empty()))
+        .map(|check| (check.area(), report.workspace_of(check)));
+    for slot in filed.chain(blocked) {
         if !slots.contains(&slot) {
             slots.push(slot);
         }
@@ -105,8 +111,7 @@ pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
 }
 
 fn build_area(report: &DoctorReport, area: DoctorArea, workspace: Option<usize>) -> AreaOutput<'_> {
-    let issues = (report.issues().iter())
-        .filter(|issue| issue.area() == area && issue.workspace == workspace)
+    let issues = (report.area_issues(area, workspace).into_iter())
         .map(|issue| issue.number)
         .collect();
     let status = (report.area_severity(area, workspace)).map_or("ok", severity_name);

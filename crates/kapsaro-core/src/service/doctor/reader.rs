@@ -5,7 +5,6 @@
 //! The standing decides which issues the reader can act on and which they wait on.
 
 use super::action::DoctorFingerprint;
-use super::artifacts::StoreFacts;
 use super::finding::DoctorMemberKey;
 
 /// Where the reader's key comes from.
@@ -72,6 +71,27 @@ impl MemberRoster {
     }
 }
 
+/// What one store whose signature verified says about who can read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoreFacts {
+    pub(crate) name: String,
+    /// The member who signed the store last.
+    pub(crate) signer: DoctorMemberKey,
+    pub(crate) recipient_kids: Vec<String>,
+    /// The active members the store is not encrypted for, the reader
+    /// included; empty when the recipients were not judged.
+    pub(crate) left_out: Vec<DoctorMemberKey>,
+    /// Whether store.reader found the reader can read it.
+    pub(crate) readable: bool,
+}
+
+impl StoreFacts {
+    /// Whether the key `kid` names is one of the store's recipients.
+    pub(crate) fn is_readable_by(&self, kid: &str) -> bool {
+        self.recipient_kids.iter().any(|recipient| recipient == kid)
+    }
+}
+
 /// One opened workspace as the reader's issues see it.
 #[derive(Debug, Clone)]
 pub(crate) struct WorkspaceView {
@@ -96,7 +116,7 @@ impl WorkspaceView {
     pub(crate) fn count_readable_stores(&self, reader_kid: Option<&str>) -> usize {
         let stores = self.stores.iter();
         match (self.role, reader_kid) {
-            (ReaderRole::Ci, _) => stores.filter(|store| store.env_key_readable).count(),
+            (ReaderRole::Ci, _) => stores.filter(|store| store.readable).count(),
             (ReaderRole::Incoming, _) | (_, None) => 0,
             (_, Some(kid)) => stores.filter(|store| store.is_readable_by(kid)).count(),
         }
@@ -132,22 +152,6 @@ impl WorkspaceView {
             .find(|member| reads_all(member))
             .or(others.first());
         chosen.map(|member| member.key.member_handle.clone())
-    }
-}
-
-/// Judge the reader's standing from the kid they read with.
-pub(crate) fn derive_reader_role(
-    source: DoctorKeySource,
-    reader_kid: Option<&str>,
-    roster: &MemberRoster,
-) -> ReaderRole {
-    if source == DoctorKeySource::Environment {
-        return ReaderRole::Ci;
-    }
-    match reader_kid {
-        Some(kid) if roster.find_active(kid).is_some() => ReaderRole::Active,
-        Some(kid) if roster.find_incoming(kid).is_some() => ReaderRole::Incoming,
-        _ => ReaderRole::NonMember,
     }
 }
 

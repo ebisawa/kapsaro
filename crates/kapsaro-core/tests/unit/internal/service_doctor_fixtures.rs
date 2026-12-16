@@ -1,0 +1,439 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! Shared doctor test scenes: one home holding every member's key and one
+//! workspace listing them, run as a chosen reader, with helpers that put the
+//! local state and the workspace into the states the doctor tests diagnose.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::api::key::KeyContext;
+use crate::api::trust::{ApprovalConflictHandling, LocalTrustStore, TrustApproval};
+use crate::feature::context::crypto::SigningContext;
+use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
+use crate::feature::trust::signature::sign_trust_store;
+use crate::format::token::TokenCodec;
+use crate::io::keystore::paths::{
+    get_private_key_file_path_from_root, get_public_key_file_path_from_root,
+};
+use crate::io::ssh::protocol::build_sha256_fingerprint;
+use crate::model::identity::{Kid, MemberHandle};
+use crate::model::trust_store::TrustStoreProtected;
+use crate::model::wire::format::LOCAL_TRUST_V1;
+use crate::service::artifact::list_workspace_encrypted_artifacts_at;
+use crate::service::config::LocalStateSession;
+use crate::service::doctor::action::{DoctorAction, DoctorFingerprint};
+use crate::service::doctor::catalog::CheckId;
+use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
+use crate::service::doctor::finding::{DoctorIssueKind, DoctorMemberKey, Severity};
+use crate::service::doctor::issues::DoctorIssue;
+use crate::service::doctor::secrets::{check_store_integrity, StoreReading};
+use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorReport};
+use crate::service::doctor::{
+    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
+};
+use crate::service::key::EnvironmentKeyIdentity;
+use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
+use crate::test_support::storage::keystore::active::set_active_kid;
+use crate::test_support::storage::keystore::storage::load_public_key;
+use crate::test_support::storage::trust::store::save_trust_store;
+use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
+use crate::test_utils::{
+    load_fixture_public_key, restrict_local_state_file, setup_member_key_context,
+    setup_member_key_context_at, setup_test_workspace_from_fixtures,
+};
+use tempfile::TempDir;
+
+/// One home holding every member's key and one workspace listing them.
+///
+/// The fixture builds the workspace inside the home; it is moved out so the
+/// local state holds only what kapsaro writes there.
+pub(crate) struct Scene {
+    pub(crate) home: TempDir,
+    _checkout: TempDir,
+    pub(crate) workspace: PathBuf,
+}
+
+impl Scene {
+    pub(crate) fn new(members: &[&str]) -> Self {
+        let (home, fixture_workspace) = setup_test_workspace_from_fixtures(members);
+        let checkout = TempDir::new().unwrap();
+        let workspace = checkout.path().join("workspace");
+        fs::rename(fixture_workspace, &workspace).unwrap();
+        restrict_local_state_file(&home.path().join(".ssh/test_ed25519.pub"));
+        for member in members {
+            set_active_kid(member, &kid_of(member), &home.path().join("keys")).unwrap();
+        }
+        Self {
+            home,
+            _checkout: checkout,
+            workspace,
+        }
+    }
+
+    /// Keep the workspace the way kapsaro keeps a global one: owner-only
+    /// modes, and none of the fixture's own keystore copy.
+    pub(crate) fn restrict_workspace(&self) {
+        fs::remove_dir_all(self.workspace.join("keystore")).unwrap();
+        restrict_tree(&self.workspace);
+    }
+
+    pub(crate) fn move_to_incoming(&self, member: &str) {
+        let name = format!("{member}.json");
+        fs::rename(
+            self.workspace.join("members/active").join(&name),
+            self.workspace.join("members/incoming").join(&name),
+        )
+        .unwrap();
+    }
+
+    pub(crate) fn remove_member(&self, member: &str) {
+        fs::remove_file(self.member_file(member)).unwrap();
+    }
+
+    pub(crate) fn member_file(&self, member: &str) -> PathBuf {
+        self.workspace.join(format!("members/active/{member}.json"))
+    }
+
+    /// Record in `owner`'s local trust store that `owner` approved `member`'s key.
+    pub(crate) fn approve(&self, owner: &str, member: &str) {
+        let owner_kid = kid_of(owner);
+        let key_ctx = setup_member_key_context_at(self.home.path(), owner, Some(&owner_kid));
+        let store = LocalTrustStore::open(self.home.path(), MemberHandle::try_from(owner).unwrap());
+        store
+            .unwrap()
+            .apply_approvals_with_conflict_handling(
+                vec![TrustApproval::known_key_for_test(member, kid_of(member))],
+                &KeyContext::from_inner(key_ctx),
+                ApprovalConflictHandling::merge(),
+            )
+            .unwrap();
+    }
+
+    /// Sign an approval record for `owner` that approves nobody yet.
+    pub(crate) fn save_empty_trust_store(&self, owner: &str) {
+        let key_ctx = setup_member_key_context(&self.home, owner, Some(&kid_of(owner)));
+        let protected = TrustStoreProtected {
+            format: LOCAL_TRUST_V1.to_string(),
+            owner_handle: owner.to_string(),
+            created_at: "2026-05-10T00:00:00Z".to_string(),
+            updated_at: "2026-05-10T00:00:00Z".to_string(),
+            known_keys: Vec::new(),
+            recipient_sets: Vec::new(),
+        };
+        let document = sign_trust_store(&protected, key_ctx.signing_key(), key_ctx.kid()).unwrap();
+        save_trust_store(&self.trust_path(owner), &document).unwrap();
+    }
+
+    pub(crate) fn write_store(&self, name: &str, signer: &str, recipients: &[&str]) {
+        let content = encrypt_store(self.home.path(), signer, recipients);
+        fs::write(self.store_path(name), content).unwrap();
+    }
+
+    /// Read and verify the store `name` as store.integrity reads it.
+    pub(in crate::service::doctor) fn read_store(&self, name: &str) -> StoreReading {
+        let workspace = WorkspaceAccess::open(&self.workspace, WorkspaceKind::Regular).unwrap();
+        let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
+        let file = format!("{name}.kvenc");
+        let artifact = (listing.artifacts.iter())
+            .find(|artifact| artifact.name() == file)
+            .unwrap();
+        check_store_integrity(&mut DoctorCheckLog::new(), artifact).unwrap()
+    }
+
+    pub(crate) fn store_path(&self, name: &str) -> PathBuf {
+        self.workspace.join("secrets").join(format!("{name}.kvenc"))
+    }
+
+    pub(crate) fn keys_dir(&self) -> PathBuf {
+        self.home.path().join("keys")
+    }
+
+    pub(crate) fn private_key_path(&self, member: &str) -> PathBuf {
+        let kid = Kid::from_canonical(kid_of(member)).unwrap();
+        let handle = MemberHandle::try_from(member).unwrap();
+        get_private_key_file_path_from_root(&self.keys_dir(), &handle, &kid)
+    }
+
+    pub(crate) fn public_key_path(&self, member: &str) -> PathBuf {
+        let kid = Kid::from_canonical(kid_of(member)).unwrap();
+        let handle = MemberHandle::try_from(member).unwrap();
+        get_public_key_file_path_from_root(&self.keys_dir(), &handle, &kid)
+    }
+
+    pub(crate) fn trust_path(&self, owner: &str) -> PathBuf {
+        self.home.path().join("trust").join(format!("{owner}.json"))
+    }
+
+    pub(crate) fn config_path(&self) -> PathBuf {
+        self.home.path().join("config.toml")
+    }
+
+    pub(crate) fn run(&self, reader: &str) -> DoctorReport {
+        self.run_with(Ok(Some(reader.to_string())), DoctorCiReadiness::Inactive)
+    }
+
+    /// Run as `reader` with the scene's workspace selected as the global one.
+    pub(crate) fn run_global(&self, reader: &str) -> DoctorReport {
+        let member_handle = Ok(Some(reader.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::Global, member_handle, ci);
+        request.workspaces = vec![self.open_global(&self.workspace)];
+        execute_doctor(request)
+    }
+
+    /// Run as `reader` over the scene's workspace and a copy of it standing as
+    /// the global workspace at `global`.
+    pub(crate) fn run_with_global_copy(&self, reader: &str, global: &Path) -> DoctorReport {
+        self.copy_workspace_as_global(global);
+        let member_handle = Ok(Some(reader.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, member_handle, ci);
+        request.workspaces.push(self.open_global(global));
+        execute_doctor(request)
+    }
+
+    /// Copy the workspace to `global`, kept as kapsaro keeps a global one.
+    pub(crate) fn copy_workspace_as_global(&self, global: &Path) {
+        copy_dir(&self.workspace, global);
+        fs::remove_dir_all(global.join("keystore")).unwrap();
+        restrict_tree(global);
+    }
+
+    pub(crate) fn open_global(&self, path: &Path) -> DoctorWorkspaceResolution {
+        DoctorWorkspaceResolution::Selection {
+            access: WorkspaceAccess::open(path, WorkspaceKind::Global).unwrap(),
+            source: DoctorWorkspaceSource::Global,
+        }
+    }
+
+    pub(crate) fn run_with_env_key(&self, member: &str, strict: bool) -> DoctorReport {
+        let ci = DoctorCiReadiness::active(Ok(env_identity(member)));
+        let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, Ok(None), ci);
+        request.strict_key_checking = match strict {
+            true => DoctorStrictKeyChecking::Enabled,
+            false => DoctorStrictKeyChecking::Disabled,
+        };
+        execute_doctor(request)
+    }
+
+    pub(crate) fn run_with(
+        &self,
+        member_handle: crate::Result<Option<String>>,
+        ci: DoctorCiReadiness,
+    ) -> DoctorReport {
+        let request = self.build_request(DoctorWorkspaceSource::AutoDetect, member_handle, ci);
+        execute_doctor(request)
+    }
+
+    /// Run as `reader` with `selection` named on the command line.
+    pub(crate) fn run_selected(&self, reader: &str, selection: DoctorSelection) -> DoctorReport {
+        let member_handle = Ok(Some(reader.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::Cli, member_handle, ci);
+        request.selection = selection;
+        execute_doctor(request)
+    }
+
+    /// This scene's home, `reader` and its workspace, all named on the command line.
+    pub(crate) fn selection(&self, reader: &str) -> DoctorSelection {
+        DoctorSelection {
+            home: Some(self.home.path().to_path_buf()),
+            member_handle: Some(reader.to_string()),
+            workspace: Some(self.workspace.clone()),
+        }
+    }
+
+    /// The options a command repeats from [`Self::selection`].
+    pub(crate) fn selected_options(&self, reader: &str) -> Vec<String> {
+        let home = self.home.path().to_str().unwrap();
+        let workspace = self.workspace.to_str().unwrap();
+        argv(&["--home", home, "-m", reader, "-w", workspace])
+    }
+
+    pub(crate) fn build_request(
+        &self,
+        source: DoctorWorkspaceSource,
+        member_handle: crate::Result<Option<String>>,
+        ci: DoctorCiReadiness,
+    ) -> DoctorRequest {
+        DoctorRequest {
+            workspaces: vec![DoctorWorkspaceResolution::Selection {
+                access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Regular).unwrap(),
+                source,
+            }],
+            local_state: LocalStateSession::open(self.home.path().to_path_buf()),
+            member_handle,
+            ci,
+            strict_key_checking: DoctorStrictKeyChecking::Enabled,
+            selection: DoctorSelection::default(),
+            workspace_creatable: false,
+            current_dir: None,
+        }
+    }
+}
+
+fn restrict_tree(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    for entry in fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            restrict_tree(&entry.path());
+        } else {
+            fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+pub(crate) fn kid_of(member: &str) -> String {
+    load_fixture_public_key(member).protected.kid
+}
+
+pub(crate) fn member_key(member: &str) -> DoctorMemberKey {
+    DoctorMemberKey {
+        member_handle: member.to_string(),
+        kid: kid_of(member),
+    }
+}
+
+pub(crate) fn fingerprint_of(member: &str) -> DoctorFingerprint {
+    let document = load_fixture_public_key(member);
+    DoctorFingerprint {
+        member_handle: member.to_string(),
+        fingerprint: build_sha256_fingerprint(&document.protected.attestation.pub_).unwrap(),
+    }
+}
+
+pub(crate) fn env_identity(member: &str) -> EnvironmentKeyIdentity {
+    let document = load_fixture_public_key(member);
+    EnvironmentKeyIdentity {
+        member_handle: member.to_string(),
+        kid: document.protected.kid,
+        expires_at: document.protected.expires_at,
+    }
+}
+
+pub(crate) fn encrypt_store(home: &Path, signer: &str, recipients: &[&str]) -> String {
+    let keystore_root = home.join("keys");
+    let signer_kid = kid_of(signer);
+    let key_ctx = setup_member_key_context_at(home, signer, Some(&signer_kid));
+    let recipients = recipients
+        .iter()
+        .map(|member| load_public_key(&keystore_root, member, &kid_of(member)).unwrap())
+        .collect::<Vec<_>>();
+    let mut values = HashMap::new();
+    values.insert("API_TOKEN".to_string(), "secret".to_string());
+    let signing = SigningContext {
+        signing_key: key_ctx.signing_key(),
+        signer_kid: &signer_kid,
+        signer_pub: load_public_key(&keystore_root, signer, &signer_kid).unwrap(),
+    };
+    encrypt_kv_map_with_wrap_mutation(
+        &values,
+        &build_verified_recipient_keys(&recipients),
+        &signing,
+        TokenCodec::JsonJcs,
+        false,
+        |_| Ok(()),
+    )
+    .unwrap()
+}
+
+pub(crate) fn run(argv: &[&str]) -> DoctorAction {
+    DoctorAction::Run {
+        argv: argv.iter().map(ToString::to_string).collect(),
+    }
+}
+
+pub(crate) fn ask(member: &str, argv: &[&str]) -> DoctorAction {
+    DoctorAction::Ask {
+        member: member.to_string(),
+        argv: argv.iter().map(ToString::to_string).collect(),
+    }
+}
+
+pub(crate) fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(ToString::to_string).collect()
+}
+
+/// Run doctor over `request`, and check that every check the report skipped
+/// names a prerequisite issue.
+pub(crate) fn execute_doctor(request: DoctorRequest) -> DoctorReport {
+    let report = execute_doctor_command(request).unwrap();
+    assert_prerequisites_honored(&report);
+    report
+}
+
+/// The one issue a report holds, checked for its severity and kind, after
+/// checking that every check the report skipped names a prerequisite issue.
+pub(crate) fn assert_single_issue(
+    report: &DoctorReport,
+    severity: Severity,
+    matches: impl Fn(&DoctorIssueKind) -> bool,
+) -> &DoctorIssue {
+    assert_prerequisites_honored(report);
+    let [issue] = report.issues() else {
+        panic!("expected one issue, got {:#?}", report.issues());
+    };
+    assert!(matches(&issue.kind), "unexpected issue: {issue:#?}");
+    assert_eq!(issue.severity(), severity, "{issue:#?}");
+    issue
+}
+
+/// Every check that did not run points only at issues its declared
+/// prerequisites produced, and each of those is an issue of the report.
+pub(crate) fn assert_prerequisites_honored(report: &DoctorReport) {
+    for check in report.checks() {
+        let Some(blockers) = &check.blocked_by else {
+            continue;
+        };
+        assert_eq!(check.outcome, CheckOutcome::NotChecked, "{check:#?}");
+        for &index in blockers {
+            let blocker = &report.checks()[index];
+            assert!(
+                check.id.prerequisites().contains(&blocker.id),
+                "{} was stopped by {}, which is not a prerequisite",
+                check.id,
+                blocker.id
+            );
+            assert!(blocker.issue_kind().is_some(), "{blocker:#?}");
+            assert!(
+                (report.issues().iter()).any(|issue| issue.checks.contains(&index)),
+                "{} points at {} whose finding is not an issue",
+                check.id,
+                blocker.id
+            );
+        }
+    }
+}
+
+/// The checks of one id the report holds.
+pub(crate) fn checks_of(report: &DoctorReport, id: CheckId) -> Vec<&DoctorCheck> {
+    report
+        .checks()
+        .iter()
+        .filter(|check| check.id == id)
+        .collect()
+}
+
+/// Whether a check of `id` stayed out because of a prerequisite.
+pub(crate) fn is_blocked(report: &DoctorReport, id: CheckId) -> bool {
+    checks_of(report, id).iter().any(|check| check.is_blocked())
+}

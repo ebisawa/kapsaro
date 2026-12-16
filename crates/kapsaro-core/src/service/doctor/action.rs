@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a doctor issue tells the reader to do, as argv and values rather than text.
-//! Every command passes one check that refuses names a terminal would act on.
+//! Every command passes one check that refuses names a terminal would act on or hide.
 
 use std::path::Path;
 
 use super::DoctorSelection;
+pub use crate::support::display::is_undisplayable;
 
 /// One thing the reader is shown to do about an issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +34,9 @@ pub struct DoctorFingerprint {
 /// Why a command an issue would carry was left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionWithheld {
-    /// A name it would carry holds control characters.
-    ControlCharacters,
+    /// A name it would carry holds a control or format character, which a
+    /// terminal acts on or hides instead of showing.
+    UndisplayableCharacters,
     /// A path it would carry is not valid UTF-8.
     UndecodableName,
 }
@@ -46,10 +48,12 @@ pub(super) type Argv = std::result::Result<Vec<String>, ActionWithheld>;
 ///
 /// Names in a command come from whoever can write the workspace or the local
 /// state. A control character in one would let a copied command do something
-/// other than what the reader saw, so such a command is not offered at all.
+/// other than what the reader saw, and a bidirectional control or zero-width
+/// character would show the reader a different command than the one copied,
+/// so such a command is not offered at all.
 pub(super) fn build_argv(words: Vec<String>) -> Argv {
-    if words.iter().any(|word| word.chars().any(char::is_control)) {
-        return Err(ActionWithheld::ControlCharacters);
+    if words.iter().any(|word| word.chars().any(is_undisplayable)) {
+        return Err(ActionWithheld::UndisplayableCharacters);
     }
     Ok(words)
 }

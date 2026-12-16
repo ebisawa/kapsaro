@@ -1055,58 +1055,71 @@ fn test_doctor_text_quotes_a_store_name_in_the_command_it_names() {
     );
 }
 
-/// A command whose name holds control characters is not offered at all;
-/// the issue says why in its place.
+/// Characters a terminal acts on or hides: a control character, a
+/// bidirectional override and isolate, and a zero-width space.
+const UNDISPLAYABLE: [char; 4] = ['\u{1b}', '\u{202e}', '\u{2066}', '\u{200b}'];
+
+/// A command whose name holds a character that can't be displayed is not
+/// offered at all; the issue says why in its place, and the title shows the
+/// name with the character replaced.
 #[test]
 fn test_doctor_text_withheld_command_is_replaced_by_a_detail_line() {
-    let mut parts = Parts::alice();
-    let damaged = SecretIssue::StoreDamaged {
-        store: "evil\u{1b}[2J.kvenc".into(),
-        path: format!("{WORKSPACE}/secrets/evil\u{1b}[2J.kvenc").into(),
-    };
-    let mut damaged = issue(1, damaged, Some(PROJECT));
-    damaged.withheld = Some(ActionWithheld::ControlCharacters);
-    parts.issues = vec![damaged];
-    parts.state = OverallState::NotReady;
+    for character in UNDISPLAYABLE {
+        let mut parts = Parts::alice();
+        let damaged = SecretIssue::StoreDamaged {
+            store: format!("evil{character}x.kvenc"),
+            path: format!("{WORKSPACE}/secrets/evil{character}x.kvenc").into(),
+        };
+        let mut damaged = issue(1, damaged, Some(PROJECT));
+        damaged.withheld = Some(ActionWithheld::UndisplayableCharacters);
+        parts.issues = vec![damaged];
+        parts.state = OverallState::NotReady;
 
-    let output = parts.format_plain();
+        let output = parts.format_plain();
 
-    assert!(!output.contains('\u{1b}'), "{output:?}");
-    assert!(
-        output.contains(
-            "  1  secrets/evil?[2J.kvenc is damaged or was changed outside kapsaro\n\
-             \u{20}    kapsaro refuses to read it until it is restored.\n\
-             \u{20}    Detail  Command not shown: a name in it contains control characters\n"
-        ),
-        "{output}"
-    );
+        assert!(!output.contains(character), "{output:?}");
+        assert!(
+            output.contains(
+                "  1  secrets/evil?x.kvenc is damaged or was changed outside kapsaro\n\
+                 \u{20}    kapsaro refuses to read it until it is restored.\n\
+                 \u{20}    Detail  Command not shown: a name in it contains characters that \
+                 can't be displayed\n"
+            ),
+            "{output}"
+        );
+    }
 }
 
-/// An action the report hands over with a control character in its argv is
+/// An action the report hands over with such a character in its argv is
 /// refused the same way, so no path around the report's own check shows one.
 #[test]
-fn test_doctor_text_refuses_a_command_with_control_characters_itself() {
-    let mut parts = Parts::alice();
-    let path = format!("{LOCAL_STATE}/keys/\u{7}bell");
-    let mut exposed = issue(
-        1,
-        DeviceIssue::LocalStateExposed {
-            path: path.clone().into(),
-        },
-        None,
-    );
-    exposed.actions = vec![run(&["chmod", "go-rwx", "--", &path])];
-    parts.issues = vec![exposed];
-    parts.state = OverallState::ReadyWithActions(1);
+fn test_doctor_text_refuses_a_command_with_undisplayable_characters_itself() {
+    for character in UNDISPLAYABLE {
+        let mut parts = Parts::alice();
+        let path = format!("{LOCAL_STATE}/keys/{character}bell");
+        let mut exposed = issue(
+            1,
+            DeviceIssue::LocalStateExposed {
+                path: path.clone().into(),
+            },
+            None,
+        );
+        exposed.actions = vec![run(&["chmod", "go-rwx", "--", &path])];
+        parts.issues = vec![exposed];
+        parts.state = OverallState::ReadyWithActions(1);
 
-    let output = parts.format_plain();
+        let output = parts.format_plain();
 
-    assert!(
-        output
-            .contains("     Detail  Command not shown: a name in it contains control characters\n"),
-        "{output}"
-    );
-    assert!(!output.contains("Run "), "{output}");
+        assert!(
+            output.contains(
+                "     Detail  Command not shown: a name in it contains characters that can't be \
+                 displayed\n"
+            ),
+            "{output}"
+        );
+        assert!(!output.contains("Run "), "{output}");
+        assert!(!output.contains(character), "{output:?}");
+    }
 }
 
 /// Color only repeats the symbols and words: with it on, the text under the

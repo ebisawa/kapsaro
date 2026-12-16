@@ -104,8 +104,8 @@ fn find_reason(context: &TextContext<'_>, issue: &DoctorIssue) -> Option<String>
 /// Why a command is not shown, in place of the command.
 pub(super) fn format_withheld(reason: ActionWithheld) -> &'static str {
     match reason {
-        ActionWithheld::ControlCharacters => {
-            "Command not shown: a name in it contains control characters"
+        ActionWithheld::UndisplayableCharacters => {
+            "Command not shown: a name in it contains characters that can't be displayed"
         }
         ActionWithheld::UndecodableName => "Command not shown: a path in it is not valid UTF-8",
     }

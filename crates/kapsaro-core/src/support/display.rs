@@ -60,7 +60,7 @@ pub(crate) fn format_path_for_message(display: &str) -> String {
 fn escaped_len(ch: char) -> usize {
     match ch {
         '\n' | '\r' | '\t' => 2,
-        c if needs_placeholder(c) => 1,
+        c if is_undisplayable(c) => 1,
         c => c.len_utf8(),
     }
 }
@@ -70,34 +70,41 @@ fn push_escaped(out: &mut String, ch: char) {
         '\n' => out.push_str("\\n"),
         '\r' => out.push_str("\\r"),
         '\t' => out.push_str("\\t"),
-        c if needs_placeholder(c) => out.push('?'),
+        c if is_undisplayable(c) => out.push('?'),
         c => out.push(c),
     }
 }
 
-/// Whether a character stands for itself once it reaches a terminal.
-pub(crate) fn needs_placeholder(ch: char) -> bool {
+/// Whether a character does not stand for itself once it reaches a terminal:
+/// a control character, a format character, or a line or paragraph separator.
+pub fn is_undisplayable(ch: char) -> bool {
     ch.is_control() || reorders_or_hides_text(ch)
 }
 
-/// Characters that reorder the text around them, render as nothing, or break
-/// the line they sit on.
+/// Characters that reorder the text around them, render as nothing, change
+/// how their neighbours render, or break the line they sit on.
 ///
 /// A bidirectional override or isolate makes what follows appear in a different
 /// order than it is stored, and a zero-width or other format character occupies
 /// no space at all. Entry names, member handles and kids are chosen by whoever
 /// wrote the document being displayed, so either kind lets one name be shown as
 /// another — `alice` and `bob` can be arranged to read as one identifier while
-/// naming the other. The line and paragraph separators are the third case: they
-/// end a line wherever a reader renders them, and one inside a JSON string ends
-/// the literal as far as a JavaScript parser is concerned. `char::is_control`
-/// covers only the Cc block and passes all of these through, so they are named
-/// here.
+/// naming the other. The list is the whole of general category Cf, so the
+/// prepended marks that join the digits after them are named as well. The line
+/// and paragraph separators are the last case: they end a line wherever a
+/// reader renders them, and one inside a JSON string ends the literal as far as
+/// a JavaScript parser is concerned. `char::is_control` covers only the Cc
+/// block and passes all of these through, so they are named here.
 fn reorders_or_hides_text(ch: char) -> bool {
     matches!(
         ch,
         '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
             | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{2029}'
@@ -106,6 +113,10 @@ fn reorders_or_hides_text(ch: char) -> bool {
             | '\u{2066}'..='\u{206F}'
             | '\u{FEFF}'
             | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E007F}'
     )

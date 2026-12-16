@@ -4,7 +4,7 @@
 //! Repair commands an operator can paste into a shell.
 //! Quotes a path as one word so a name chosen by someone else cannot extend it.
 
-use crate::support::display::needs_placeholder;
+use crate::support::display::is_undisplayable;
 use std::path::{Path, PathBuf};
 
 /// One path quoted as a single POSIX shell word.
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// one that can be abused that way.
 pub(crate) fn quote_posix_argument(path: &Path) -> Option<String> {
     let raw = path.to_str()?;
-    if raw.chars().any(needs_placeholder) {
+    if raw.chars().any(is_undisplayable) {
         return None;
     }
     let mut quoted = String::with_capacity(raw.len() + 2);

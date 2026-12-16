@@ -6,18 +6,20 @@
 
 use std::path::Path;
 
+use kapsaro_core::api::doctor::is_undisplayable;
 use kapsaro_core::api::doctor::types::ActionWithheld;
 
 /// The command line for `argv`, or why it is not shown.
 ///
-/// A control character in a word would let the copied line do something other
-/// than what the reader saw, so such a command is not spelled at all.
+/// A control or format character in a word would let the copied line do, or
+/// look like, something other than what the reader saw, so such a command is
+/// not spelled at all.
 pub(super) fn format_shell_command(
     argv: &[String],
     home: Option<&Path>,
 ) -> Result<String, ActionWithheld> {
-    if argv.iter().any(|word| word.chars().any(char::is_control)) {
-        return Err(ActionWithheld::ControlCharacters);
+    if argv.iter().any(|word| word.chars().any(is_undisplayable)) {
+        return Err(ActionWithheld::UndisplayableCharacters);
     }
     let home = home
         .and_then(Path::to_str)

@@ -123,7 +123,7 @@ fn build_action(action: &DoctorAction) -> ActionOutput<'_> {
 
 fn withheld_name(reason: ActionWithheld) -> &'static str {
     match reason {
-        ActionWithheld::ControlCharacters => "control_characters",
+        ActionWithheld::UndisplayableCharacters => "undisplayable_characters",
         ActionWithheld::UndecodableName => "undecodable_name",
     }
 }

@@ -439,7 +439,10 @@ fn test_selected_home_with_a_control_character_withholds_the_commands_repeating_
 
     assert!(kapsaro_commands(&report).is_empty());
     let withheld: Vec<_> = report.issues().iter().map(|issue| issue.withheld).collect();
-    assert_eq!(withheld, vec![Some(ActionWithheld::ControlCharacters); 2]);
+    assert_eq!(
+        withheld,
+        vec![Some(ActionWithheld::UndisplayableCharacters); 2]
+    );
 }
 
 /// A command about the key alone takes the home and member but no workspace.
@@ -656,28 +659,36 @@ fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
     );
 }
 
-/// A store whose name holds a control character gets no command to copy; the
-/// issue says why instead.
+/// A store whose name holds a control character, or a format character that
+/// reorders or hides text, gets no command to copy: what a terminal shows of
+/// the command is not what it runs. The issue says why instead.
 #[test]
-fn test_damaged_store_with_a_control_character_in_its_name_offers_no_command() {
-    let scene = Scene::new(&[ALICE]);
-    fs::write(
-        scene.workspace.join("secrets/bad\u{1b}name.kvenc"),
-        "not an encrypted artifact",
-    )
-    .unwrap();
-
-    let report = scene.run(ALICE);
-
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::StoreDamaged { .. })
+fn test_damaged_store_with_an_undisplayable_character_in_its_name_offers_no_command() {
+    for character in ['\u{1b}', '\u{202e}', '\u{2066}', '\u{200b}'] {
+        let scene = Scene::new(&[ALICE]);
+        let name = format!("bad{character}name.kvenc");
+        fs::write(
+            scene.workspace.join("secrets").join(name),
+            "not an encrypted artifact",
         )
-    });
-    assert_eq!(issue.severity(), Severity::MustFix);
-    assert!(issue.actions.is_empty(), "{:#?}", issue.actions);
-    assert_eq!(issue.withheld, Some(ActionWithheld::ControlCharacters));
+        .unwrap();
+
+        let report = scene.run(ALICE);
+
+        let issue = find_issue(&report, |kind| {
+            matches!(
+                kind,
+                DoctorIssueKind::Secrets(SecretIssue::StoreDamaged { .. })
+            )
+        });
+        assert_eq!(issue.severity(), Severity::MustFix);
+        assert_eq!(issue.actions, Vec::new(), "{character:?}");
+        assert_eq!(
+            issue.withheld,
+            Some(ActionWithheld::UndisplayableCharacters),
+            "{character:?}"
+        );
+    }
 }
 
 /// A damaged store is restored from history, which the reader finds with git.

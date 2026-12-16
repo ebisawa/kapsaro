@@ -43,9 +43,14 @@ pub struct DoctorRequest {
     pub member_handle: Result<Option<String>>,
     pub ci: ci::DoctorCiReadiness,
     pub selection: DoctorSelection,
-    /// Whether `kapsaro init`, run from the same place with no workspace
-    /// option, finds where to create the workspace. Outside a Git repository
-    /// it does not, so it is not offered there.
+    /// Whether `kapsaro init`, run from the same place with the same
+    /// options, would find where to create the workspace.
+    ///
+    /// The caller answers it by resolving init's target the way init does:
+    /// the workspace named by option, environment or configuration when one
+    /// is, and otherwise the place init picks from the working directory,
+    /// which outside a Git repository there is none of. `kapsaro init` is
+    /// offered only when the answer is yes.
     pub workspace_creatable: bool,
     /// The working directory the caller started in. Paths in the offered
     /// commands are spelled against it, and in full when it is absent.

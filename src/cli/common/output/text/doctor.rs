@@ -6,10 +6,12 @@
 use console::Style;
 
 use crate::cli::common::output::text::layout;
-use kapsaro_core::api::doctor::types::{DoctorCheck, DoctorReport, DoctorStatus};
+use kapsaro_core::api::doctor::types::{
+    CheckOutcome, DoctorCheck, DoctorFinding, DoctorReport, OverallState, Severity,
+};
 
 pub(crate) fn format_doctor_report(report: &DoctorReport, verbose: bool) -> String {
-    let mut out = format!("Status: {}\n", report.overall_status().as_str());
+    let mut out = format!("Status: {}\n", format_state(report.overall_state()));
     push_targets(&mut out, report);
     push_findings(&mut out, report, verbose);
     out
@@ -17,7 +19,11 @@ pub(crate) fn format_doctor_report(report: &DoctorReport, verbose: bool) -> Stri
 
 fn push_findings(out: &mut String, report: &DoctorReport, verbose: bool) {
     out.push_str("\nFindings\n");
-    let findings = report.finding_checks().collect::<Vec<_>>();
+    let findings = report
+        .checks()
+        .iter()
+        .filter(|check| finding_label(&check.outcome).is_some())
+        .collect::<Vec<_>>();
     if findings.is_empty() {
         out.push_str("No findings.\n");
         return;
@@ -41,7 +47,10 @@ fn push_findings(out: &mut String, report: &DoctorReport, verbose: bool) {
 }
 
 fn push_finding(out: &mut String, check: &DoctorCheck, verbose: bool) {
-    let prefix = format!("{}  ", color_status(check.status));
+    let Some(label) = finding_label(&check.outcome) else {
+        return;
+    };
+    let prefix = format!("{label}  ");
     push_value(out, &prefix, &check.message);
     if verbose {
         push_value(out, "      Check: ", check.id);
@@ -82,22 +91,28 @@ fn push_value(out: &mut String, prefix: &str, value: &str) {
     }
 }
 
-fn color_status(status: DoctorStatus) -> String {
-    let label = status.as_str();
-    match status {
-        DoctorStatus::Ok => Style::new()
-            .green()
-            .for_stdout()
-            .apply_to(label)
-            .to_string(),
-        DoctorStatus::Warn => Style::new()
-            .yellow()
-            .for_stdout()
-            .apply_to(label)
-            .to_string(),
-        DoctorStatus::Fail => Style::new().red().for_stdout().apply_to(label).to_string(),
-        DoctorStatus::Skip => Style::new().dim().for_stdout().apply_to(label).to_string(),
+fn format_state(state: OverallState) -> String {
+    match state {
+        OverallState::Ready => "Ready".to_string(),
+        OverallState::ReadyWithActions(count) => format!("Ready \u{b7} {count} to do"),
+        OverallState::NotReady => "Not ready".to_string(),
+        OverallState::NoWorkspace => "No workspace".to_string(),
     }
+}
+
+/// The colored label a finding is listed under, or none for a check that
+/// found nothing to report.
+fn finding_label(outcome: &CheckOutcome) -> Option<String> {
+    let (label, style) = match outcome {
+        CheckOutcome::Finding(DoctorFinding::Issue(kind)) => match kind.severity() {
+            Severity::MustFix => ("MUST FIX", Style::new().red()),
+            Severity::ToDo => ("TO DO", Style::new().yellow()),
+        },
+        CheckOutcome::Finding(DoctorFinding::Note(_)) => ("NOTE", Style::new().dim()),
+        CheckOutcome::NotChecked => ("NOT CHECKED", Style::new().dim()),
+        CheckOutcome::Ok | CheckOutcome::NotApplicable => return None,
+    };
+    Some(style.for_stdout().apply_to(label).to_string())
 }
 
 #[cfg(test)]

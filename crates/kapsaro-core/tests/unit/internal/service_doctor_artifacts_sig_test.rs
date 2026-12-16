@@ -6,7 +6,8 @@
 use super::{build_signature_alg_check, check_signature_alg};
 use crate::format::content::{EncContent, FileEncContent};
 use crate::format::signature::SigAlg;
-use crate::service::doctor::types::{DoctorStatus, DoctorSubject};
+use crate::service::doctor::types::DoctorSubject;
+use crate::test_utils::doctor_grade::{grade, Grade};
 
 const FILE_ENC_ED25519: &str = include_str!("../../fixtures/golden/xwing/file_enc.json");
 
@@ -19,7 +20,7 @@ fn test_signature_alg_check_reports_the_composite_signature() {
     let check = build_signature_alg_check(SigAlg::MlDsa65Ed25519, &subject());
 
     assert_eq!(check.id, "artifact.signature_alg");
-    assert_eq!(check.status, DoctorStatus::Ok);
+    assert_eq!(grade(&check.outcome), Grade::Ok);
     assert_eq!(
         check.message,
         "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
@@ -32,7 +33,7 @@ fn test_signature_alg_check_reports_ed25519_for_a_stored_artifact() {
 
     let check = check_signature_alg(&content, &subject()).unwrap();
 
-    assert_eq!(check.status, DoctorStatus::Ok);
+    assert_eq!(grade(&check.outcome), Grade::Ok);
     assert_eq!(check.message, "Signed with Ed25519 (eddsa-ed25519)");
 }
 

@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::codes::LOCAL_STATE_WRITE_RESIDUE_RULE;
-use crate::service::doctor::types::{DoctorCategory, DoctorCheck, DoctorSubject, LocalStateHome};
+use crate::service::doctor::finding::{DeviceIssue, DoctorArea};
+use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::relative::{
     is_write_staging_name, open_scanned_child_dir, scan_child_entries_at, ChildType, DirectoryFd,
     ScanBudget, ScannedChild,
@@ -68,28 +69,38 @@ fn build_residue_checks(root: &Path, search: &ResidueSearch) -> Vec<DoctorCheck>
         .map(|path| build_residue_check(path))
         .collect();
     if let Some(gap) = search.gap {
-        checks.push(build_unsearched_check(root, gap, search.limits));
+        checks.push(build_unsearched_check(
+            root,
+            gap.describe(root, search.limits),
+        ));
         return checks;
     }
     if checks.is_empty() {
-        checks.push(DoctorCheck::ok(
-            CHECK_ID,
-            DoctorCategory::LocalState,
-            DoctorSubject::Path(format_finding_path(root)),
-            "No unfinished write left an entry behind",
-        ));
+        checks.push(build_no_residue_check(root));
     }
     checks
 }
 
-fn build_unsearched_check(root: &Path, gap: ResidueScanGap, limits: ResidueLimits) -> DoctorCheck {
-    DoctorCheck::skip(
+pub(in crate::service::doctor) fn build_no_residue_check(root: &Path) -> DoctorCheck {
+    DoctorCheck::ok(
         CHECK_ID,
-        DoctorCategory::LocalState,
+        DoctorArea::Device,
+        DoctorSubject::Path(format_finding_path(root)),
+        "No unfinished write left an entry behind",
+    )
+}
+
+pub(in crate::service::doctor) fn build_unsearched_check(
+    root: &Path,
+    reason: String,
+) -> DoctorCheck {
+    DoctorCheck::not_checked(
+        CHECK_ID,
+        DoctorArea::Device,
         DoctorSubject::Path(format_finding_path(root)),
         "Local state was not searched for staged entries across the whole tree",
     )
-    .with_reason(gap.describe(root, limits))
+    .with_reason(reason)
 }
 
 /// Name one staged entry and the removal that clears it.
@@ -99,11 +110,14 @@ fn build_unsearched_check(root: &Path, gap: ResidueScanGap, limits: ResidueLimit
 /// one that was interrupted. The two look alike from outside, and removing the
 /// staging of a write in progress destroys what that write was saving, so the
 /// removal is offered together with the condition it is safe under.
-fn build_residue_check(path: &Path) -> DoctorCheck {
-    DoctorCheck::warn(
+pub(in crate::service::doctor) fn build_residue_check(path: &Path) -> DoctorCheck {
+    let shown = format_finding_path(path);
+    DoctorCheck::issue(
         CHECK_ID,
-        DoctorCategory::LocalState,
-        DoctorSubject::Path(format_finding_path(path)),
+        DeviceIssue::WriteResidue {
+            path: shown.clone(),
+        },
+        DoctorSubject::Path(shown),
         "Local state holds an entry an unfinished write staged",
     )
     .with_reason(append_repair_command(

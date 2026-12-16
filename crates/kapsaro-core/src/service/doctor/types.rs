@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Result types shared by the doctor checks.
-//! Carries check outcomes and the opened local-state root between stages.
+//! Carries check outcomes, the overall state and the opened local-state root between stages.
 
 use std::borrow::Cow;
 
+use super::finding::{DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, Severity};
 use super::DoctorWorkspaceSource;
 use crate::support::fs::anchor::AnchoredDir;
 
@@ -23,48 +24,28 @@ impl LocalStateHome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DoctorStatus {
+/// What one check concluded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// Nothing wrong within what the check looked at.
     Ok,
-    Warn,
-    Fail,
-    Skip,
+    /// An issue to fix or do, or a note worth knowing.
+    Finding(DoctorFinding),
+    /// The feature is not in use, or the check's premise does not hold.
+    NotApplicable,
+    /// The check could not run, offline or because an earlier step failed.
+    NotChecked,
 }
 
-impl DoctorStatus {
-    pub fn as_str(self) -> &'static str {
+impl CheckOutcome {
+    /// The severity of the issue this outcome carries, when it carries one.
+    pub fn severity(&self) -> Option<Severity> {
         match self {
-            Self::Ok => "OK",
-            Self::Warn => "WARN",
-            Self::Fail => "FAIL",
-            Self::Skip => "SKIP",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DoctorCategory {
-    Workspace,
-    MembersActive,
-    MembersIncoming,
-    LocalState,
-    LocalKeystore,
-    LocalTrustStore,
-    Artifacts,
-    CiReadiness,
-}
-
-impl DoctorCategory {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Workspace => "Workspace structure",
-            Self::MembersActive => "Active members",
-            Self::MembersIncoming => "Incoming members",
-            Self::LocalState => "Local state",
-            Self::LocalKeystore => "Local keystore",
-            Self::LocalTrustStore => "Local trust store",
-            Self::Artifacts => "Artifacts",
-            Self::CiReadiness => "CI readiness",
+            Self::Finding(DoctorFinding::Issue(kind)) => Some(kind.severity()),
+            Self::Ok
+            | Self::Finding(DoctorFinding::Note(_))
+            | Self::NotApplicable
+            | Self::NotChecked => None,
         }
     }
 }
@@ -125,8 +106,8 @@ impl DoctorReason {
 pub struct DoctorCheck {
     pub target: Option<usize>,
     pub id: &'static str,
-    pub category: DoctorCategory,
-    pub status: DoctorStatus,
+    pub area: DoctorArea,
+    pub outcome: CheckOutcome,
     pub subject: DoctorSubject,
     pub message: String,
     pub reason: Option<DoctorReason>,
@@ -134,18 +115,18 @@ pub struct DoctorCheck {
 }
 
 impl DoctorCheck {
-    pub fn new(
+    fn with_outcome(
         id: &'static str,
-        category: DoctorCategory,
-        status: DoctorStatus,
+        area: DoctorArea,
+        outcome: CheckOutcome,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
         Self {
             target: None,
             id,
-            category,
-            status,
+            area,
+            outcome,
             subject,
             message: message.into(),
             reason: None,
@@ -155,38 +136,54 @@ impl DoctorCheck {
 
     pub fn ok(
         id: &'static str,
-        category: DoctorCategory,
+        area: DoctorArea,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
-        Self::new(id, category, DoctorStatus::Ok, subject, message)
+        Self::with_outcome(id, area, CheckOutcome::Ok, subject, message)
     }
 
-    pub fn warn(
+    pub fn not_applicable(
         id: &'static str,
-        category: DoctorCategory,
+        area: DoctorArea,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
-        Self::new(id, category, DoctorStatus::Warn, subject, message)
+        Self::with_outcome(id, area, CheckOutcome::NotApplicable, subject, message)
     }
 
-    pub fn fail(
+    pub fn not_checked(
         id: &'static str,
-        category: DoctorCategory,
+        area: DoctorArea,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
-        Self::new(id, category, DoctorStatus::Fail, subject, message)
+        Self::with_outcome(id, area, CheckOutcome::NotChecked, subject, message)
     }
 
-    pub fn skip(
+    /// A check that found an issue, filed under the area the issue belongs to.
+    pub fn issue(
         id: &'static str,
-        category: DoctorCategory,
+        kind: impl Into<DoctorIssueKind>,
         subject: DoctorSubject,
         message: impl Into<String>,
     ) -> Self {
-        Self::new(id, category, DoctorStatus::Skip, subject, message)
+        let kind = kind.into();
+        let area = kind.area();
+        let outcome = CheckOutcome::Finding(DoctorFinding::Issue(kind));
+        Self::with_outcome(id, area, outcome, subject, message)
+    }
+
+    /// A check that found something worth noting, filed under the note's area.
+    pub fn note(
+        id: &'static str,
+        kind: DoctorNoteKind,
+        subject: DoctorSubject,
+        message: impl Into<String>,
+    ) -> Self {
+        let area = kind.area();
+        let outcome = CheckOutcome::Finding(DoctorFinding::Note(kind));
+        Self::with_outcome(id, area, outcome, subject, message)
     }
 
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
@@ -208,16 +205,6 @@ impl DoctorCheck {
     pub fn with_rule(mut self, rule: Option<&str>) -> Self {
         self.rule = rule.map(ToOwned::to_owned);
         self
-    }
-
-    pub(crate) fn fail_with_reason(
-        id: &'static str,
-        category: DoctorCategory,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-        reason: impl Into<String>,
-    ) -> Self {
-        Self::fail(id, category, subject, message).with_reason(reason)
     }
 }
 
@@ -245,17 +232,33 @@ impl DoctorTargetKind {
     }
 }
 
+/// The answer to whether the reader can use the secrets now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverallState {
+    /// Nothing to fix or do.
+    Ready,
+    /// Usable, with this many issues to do.
+    ReadyWithActions(usize),
+    /// At least one issue must be fixed.
+    NotReady,
+    /// No workspace was found to diagnose.
+    NoWorkspace,
+}
+
 #[derive(Debug, Clone)]
 pub struct DoctorReport {
     targets: Vec<DoctorTarget>,
+    workspaces_opened: usize,
     current_target: Option<usize>,
     checks: Vec<DoctorCheck>,
 }
 
 impl DoctorReport {
-    pub fn new(targets: Vec<DoctorTarget>) -> Self {
+    /// A report over `targets`, of which `workspaces_opened` workspaces were found and opened.
+    pub fn new(targets: Vec<DoctorTarget>, workspaces_opened: usize) -> Self {
         Self {
             targets,
+            workspaces_opened,
             current_target: None,
             checks: Vec::new(),
         }
@@ -282,45 +285,30 @@ impl DoctorReport {
         self.current_target = Some(target);
     }
 
-    pub fn overall_status(&self) -> DoctorStatus {
-        if self
-            .checks
-            .iter()
-            .any(|check| check.status == DoctorStatus::Fail)
-        {
-            DoctorStatus::Fail
-        } else if self
-            .checks
-            .iter()
-            .any(|check| check.status == DoctorStatus::Warn)
-        {
-            DoctorStatus::Warn
-        } else if self
-            .checks
-            .iter()
-            .all(|check| check.status == DoctorStatus::Skip)
-        {
-            DoctorStatus::Skip
-        } else {
-            DoctorStatus::Ok
+    /// The overall state, where a must-fix issue outranks a missing workspace.
+    pub fn overall_state(&self) -> OverallState {
+        if self.count_issues(Severity::MustFix) > 0 {
+            return OverallState::NotReady;
+        }
+        if self.workspaces_opened == 0 {
+            return OverallState::NoWorkspace;
+        }
+        match self.count_issues(Severity::ToDo) {
+            0 => OverallState::Ready,
+            count => OverallState::ReadyWithActions(count),
         }
     }
 
+    /// 1 when an issue must be fixed, 0 otherwise.
     pub fn exit_code(&self) -> i32 {
-        if self.overall_status() == DoctorStatus::Fail {
-            1
-        } else {
-            0
-        }
+        i32::from(self.count_issues(Severity::MustFix) > 0)
     }
 
-    pub fn finding_checks(&self) -> impl Iterator<Item = &DoctorCheck> {
-        self.checks.iter().filter(|check| {
-            matches!(
-                check.status,
-                DoctorStatus::Fail | DoctorStatus::Warn | DoctorStatus::Skip
-            )
-        })
+    fn count_issues(&self, severity: Severity) -> usize {
+        self.checks
+            .iter()
+            .filter(|check| check.outcome.severity() == Some(severity))
+            .count()
     }
 }
 

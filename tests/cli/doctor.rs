@@ -49,7 +49,7 @@ fn test_doctor_json_groups_regular_global_and_local_targets() {
         .iter()
         .any(|check| check["target"] == target["id"]
             && check["id"] == "workspace.gitless"
-            && check["status"] == "ok"));
+            && check["result"] == "ok"));
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn test_doctor_invalid_home_preserves_regular_and_local_results() {
         let checks = value["checks"].as_array().unwrap();
         assert!(checks
             .iter()
-            .any(|check| check["id"] == "workspace.resolve" && check["status"] == "fail"));
+            .any(|check| check["id"] == "workspace.resolve" && check["severity"] == "must_fix"));
         assert!(checks
             .iter()
             .any(|check| check["id"] == "members.incoming.empty"));
@@ -85,7 +85,7 @@ fn test_doctor_invalid_home_preserves_regular_and_local_results() {
 }
 
 #[test]
-fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
+fn test_doctor_unused_workspaces_are_not_applicable_in_json_and_text() {
     let user_home = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
     let local = TempDir::new().unwrap();
@@ -101,7 +101,8 @@ fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
         if json {
             command.arg("--json");
         }
-        let output = command.assert().success().get_output().stdout.clone();
+        // The local state home holds no keystore, which must be fixed.
+        let output = command.assert().code(1).get_output().stdout.clone();
         if json {
             let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
             assert_eq!(
@@ -109,14 +110,15 @@ fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|check| check["id"] == "workspace.resolve" && check["status"] == "skip")
+                    .filter(|check| check["id"] == "workspace.resolve"
+                        && check["result"] == "not_applicable")
                     .count(),
                 2
             );
         } else {
             let output = String::from_utf8(output).unwrap();
-            assert!(output.contains("SKIP"));
             assert!(output.contains("global_workspace:"));
+            assert!(!output.contains("Workspace is not in use"), "{output}");
         }
     }
 }
@@ -177,10 +179,10 @@ fn test_doctor_global_path_failure_preserves_explicit_regular_diagnostics() {
     let checks = value["checks"].as_array().unwrap();
     assert!(checks.iter().any(|check| check["target"] == 0
         && check["id"] == "workspace.structure"
-        && check["status"] == "ok"));
+        && check["result"] == "ok"));
     assert!(checks.iter().any(|check| check["target"] == 1
         && check["id"] == "workspace.resolve"
-        && check["status"] == "fail"));
+        && check["severity"] == "must_fix"));
 }
 
 #[test]
@@ -202,10 +204,10 @@ fn test_doctor_missing_explicit_workspace_fails_and_keeps_global_skip() {
     let checks = value["checks"].as_array().unwrap();
     assert!(checks.iter().any(|check| check["target"] == 0
         && check["id"] == "workspace.resolve"
-        && check["status"] == "fail"));
+        && check["severity"] == "must_fix"));
     assert!(checks.iter().any(|check| check["target"] == 1
         && check["id"] == "workspace.resolve"
-        && check["status"] == "skip"));
+        && check["result"] == "not_applicable"));
 }
 
 #[test]
@@ -230,7 +232,7 @@ fn test_doctor_auto_detected_incomplete_workspace_is_a_failure() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| check["id"] == "workspace.structure" && check["status"] == "fail"));
+        .any(|check| check["id"] == "workspace.structure" && check["severity"] == "must_fix"));
 }
 
 #[test]
@@ -259,7 +261,7 @@ fn test_doctor_explicit_inputs_report_invalid_common_configuration() {
     );
     assert!(checks
         .iter()
-        .any(|check| check["id"] == "config.validation" && check["status"] == "fail"));
+        .any(|check| check["id"] == "config.validation" && check["severity"] == "must_fix"));
     assert!(checks
         .iter()
         .any(|check| check["id"] == "members.incoming.empty"));
@@ -275,7 +277,7 @@ fn assert_doctor_workspace_source(mut command: assert_cmd::Command, source: &str
 }
 
 #[test]
-fn test_doctor_missing_trust_store_warns_but_exits_zero() {
+fn test_doctor_missing_trust_store_does_not_fail() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     cmd()
@@ -288,7 +290,7 @@ fn test_doctor_missing_trust_store_warns_but_exits_zero() {
         .arg(TEST_MEMBER_HANDLE)
         .assert()
         .success()
-        .stdout(predicate::str::contains("Status: WARN"));
+        .stdout(predicate::str::contains("Status: Ready"));
 }
 
 #[test]
@@ -318,7 +320,7 @@ fn test_doctor_debug_logs_local_state_without_password_env_name() {
 }
 
 #[test]
-fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
+fn test_doctor_json_missing_trust_store_is_not_applicable() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     let output = cmd()
@@ -337,13 +339,12 @@ fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
         .clone();
 
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "warn");
     assert_eq!(value["exit_code"], 0);
     assert!(value["checks"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| check["id"] == "trust_store.present"));
+        .any(|check| check["id"] == "trust_store.present" && check["result"] == "not_applicable"));
 }
 
 #[test]
@@ -438,7 +439,7 @@ fn test_doctor_reports_workspace_resolution_failure_and_continues() {
     assert_eq!(value["targets"][0]["sources"][0], "global configuration");
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "workspace.resolve"
-            && check["status"] == "fail"
+            && check["severity"] == "must_fix"
             && check["reason"]
                 .as_str()
                 .is_some_and(|reason| reason.contains("Invalid TOML"))
@@ -467,7 +468,7 @@ fn test_doctor_incomplete_workspace_fails() {
         .arg("--verbose")
         .assert()
         .failure()
-        .stdout(predicate::str::contains("Status: FAIL"))
+        .stdout(predicate::str::contains("Status: Not ready"))
         .stdout(predicate::str::contains("workspace.structure"));
 }
 
@@ -493,13 +494,13 @@ fn test_doctor_json_incomplete_workspace_fails_with_json() {
         .clone();
 
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "fail");
+    assert_eq!(value["status"], "not_ready");
     assert_eq!(value["exit_code"], 1);
     assert!(value["checks"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| { check["id"] == "workspace.structure" && check["status"] == "fail" }));
+        .any(|check| { check["id"] == "workspace.structure" && check["severity"] == "must_fix" }));
 }
 
 /// Configuration and owner failures remain local diagnostics while the selected
@@ -523,7 +524,7 @@ fn test_doctor_reports_an_unreadable_owner_configuration() {
         .stdout
         .clone();
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(report["status"], "fail");
+    assert_eq!(report["status"], "not_ready");
     assert_eq!(report["exit_code"], 1);
     let targets = report["targets"].as_array().unwrap();
     let local = targets
@@ -538,7 +539,7 @@ fn test_doctor_reports_an_unreadable_owner_configuration() {
     for id in ["config.validation", "local_state.owner.resolve"] {
         let check = checks.iter().find(|check| check["id"] == id).unwrap();
         assert_eq!(check["target"], local["id"]);
-        assert_eq!(check["status"], "fail");
+        assert_eq!(check["severity"], "must_fix");
         assert!(check["reason"]
             .as_str()
             .unwrap()
@@ -546,7 +547,7 @@ fn test_doctor_reports_an_unreadable_owner_configuration() {
     }
     assert!(checks.iter().any(|check| check["target"] == workspace["id"]
         && check["id"] == "members.incoming.empty"
-        && check["status"] == "ok"));
+        && check["result"] == "ok"));
 }
 
 #[test]
@@ -594,13 +595,15 @@ fn test_doctor_env_key_without_explicit_member_keeps_local_owner_unresolved() {
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(report["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "keystore.member"
-            && check["status"] == "warn"
-            && check["message"] == "Member handle could not be resolved"
+            && check["result"] == "not_applicable"
+            && check["message"]
+                == "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
     }));
     assert!(report["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "trust_store.present"
-            && check["status"] == "warn"
-            && check["message"] == "Local trust store owner could not be resolved"
+            && check["result"] == "not_applicable"
+            && check["message"]
+                == "Local trust store is not used without an owner in environment-variable key mode"
     }));
 }
 
@@ -651,12 +654,12 @@ fn test_doctor_reports_each_insecure_local_state_entry_as_a_warning() {
         .filter(|check| check["id"] == "local_state.permissions")
         .collect();
 
-    assert_eq!(value["status"], "warn");
+    assert_eq!(value["status"], "ready_with_actions");
     assert_eq!(value["exit_code"], 0);
     assert_eq!(findings.len(), 2, "{findings:#?}");
     assert!(findings.iter().all(|check| {
-        check["status"] == "warn"
-            && check["category"] == "local_state"
+        check["severity"] == "to_do"
+            && check["area"] == "device"
             && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
             && check["message"] == "Local state entry is reachable by other users"
     }));
@@ -766,7 +769,7 @@ fn test_doctor_fails_on_an_exposed_private_key_and_names_the_chmod() {
         .clone();
 
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "fail");
+    assert_eq!(value["status"], "not_ready");
     assert_eq!(value["exit_code"], 1);
     let check = value["checks"]
         .as_array()
@@ -775,7 +778,7 @@ fn test_doctor_fails_on_an_exposed_private_key_and_names_the_chmod() {
         .find(|check| check["id"] == "keystore.private_key")
         .unwrap_or_else(|| panic!("{value:#}"));
 
-    assert_eq!(check["status"], "fail");
+    assert_eq!(check["severity"], "must_fix");
     assert_eq!(check["rule"], "E_LOCAL_STATE_PRIVATE_KEY_EXPOSED");
     assert_eq!(
         check["message"],
@@ -826,7 +829,7 @@ fn test_doctor_json_preserves_unsafe_rule_for_active_private_key() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "keystore.private_key"
-            && check["status"] == "fail"
+            && check["severity"] == "must_fix"
             && check["rule"] == "E_LOCAL_STATE_PATH_UNSAFE"
     }));
 }
@@ -856,16 +859,17 @@ fn test_doctor_reports_a_group_writable_home_ancestor() {
         .arg("--member-handle")
         .arg(TEST_MEMBER_HANDLE)
         .assert()
-        .code(0)
+        // The nested home holds no keystore, which must be fixed.
+        .code(1)
         .get_output()
         .stdout
         .clone();
 
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "warn");
+    assert_eq!(value["status"], "not_ready");
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
         check["id"] == "local_state.permissions"
-            && check["status"] == "warn"
+            && check["severity"] == "to_do"
             && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
             && check["message"] == "Local state ancestor directory is writable by other users"
             && check["reason"]
@@ -904,7 +908,8 @@ fn test_doctor_reports_a_group_writable_ancestor_behind_a_symlinked_home() {
         .arg("--member-handle")
         .arg(TEST_MEMBER_HANDLE)
         .assert()
-        .code(0)
+        // The nested home holds no keystore, which must be fixed.
+        .code(1)
         .get_output()
         .stdout
         .clone();
@@ -914,7 +919,7 @@ fn test_doctor_reports_a_group_writable_ancestor_behind_a_symlinked_home() {
     assert!(
         value["checks"].as_array().unwrap().iter().any(|check| {
             check["id"] == "local_state.permissions"
-                && check["status"] == "warn"
+                && check["severity"] == "to_do"
                 && check["message"] == "Local state ancestor directory is writable by other users"
                 && check["subject"] == resolved_shared
         }),
@@ -948,7 +953,7 @@ fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
     assert!(
         value["checks"].as_array().unwrap().iter().any(|check| {
             check["id"] == "local_state.permissions"
-                && check["status"] == "skip"
+                && check["result"] == "not_checked"
                 && check["message"] == "Local state permissions were not checked"
         }),
         "{value:#}"
@@ -981,7 +986,8 @@ fn test_doctor_names_an_ancestor_that_equals_the_working_directory() {
         .arg("--member-handle")
         .arg(TEST_MEMBER_HANDLE)
         .assert()
-        .code(0)
+        // The nested home holds no keystore, which must be fixed.
+        .code(1)
         .get_output()
         .stdout
         .clone();

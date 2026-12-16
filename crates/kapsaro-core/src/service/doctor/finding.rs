@@ -1,0 +1,405 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a doctor check found, as typed issue and note kinds.
+//! Each kind fixes its own severity and area, so no check can grade it otherwise.
+
+/// The part of the reader's setup a check speaks about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoctorArea {
+    /// The reader's own key, from the keystore or from the environment.
+    Key,
+    /// The workspace members and the reader's approval of them.
+    Members,
+    /// The encrypted stores the workspace holds.
+    Secrets,
+    /// The local state on this machine.
+    Device,
+    /// The workspace layout itself.
+    Workspace,
+}
+
+/// How soon an issue needs attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// Someone cannot read or write, or integrity or confidentiality is lost.
+    MustFix,
+    /// Left alone it becomes a problem, or a procedure stopped halfway.
+    ToDo,
+}
+
+/// A member key, named by the handle a person reads and the kid that identifies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorMemberKey {
+    pub member_handle: String,
+    pub kid: String,
+}
+
+/// What a check that did not come out clean found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctorFinding {
+    /// Something to fix or to do.
+    Issue(DoctorIssueKind),
+    /// Something worth knowing about how this workspace is run.
+    Note(DoctorNoteKind),
+}
+
+impl DoctorFinding {
+    pub fn area(&self) -> DoctorArea {
+        match self {
+            Self::Issue(kind) => kind.area(),
+            Self::Note(kind) => kind.area(),
+        }
+    }
+}
+
+/// One situation that needs fixing or doing, grouped by the area it belongs to.
+///
+/// The group is the area, so an issue cannot be filed under another one, and
+/// each group grades its own situations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctorIssueKind {
+    Key(KeyIssue),
+    Members(MemberIssue),
+    Secrets(SecretIssue),
+    Device(DeviceIssue),
+    Workspace(WorkspaceIssue),
+}
+
+impl DoctorIssueKind {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::Key(issue) => issue.severity(),
+            Self::Members(issue) => issue.severity(),
+            Self::Secrets(issue) => issue.severity(),
+            Self::Device(issue) => issue.severity(),
+            Self::Workspace(issue) => issue.severity(),
+        }
+    }
+
+    pub fn area(&self) -> DoctorArea {
+        match self {
+            Self::Key(_) => DoctorArea::Key,
+            Self::Members(_) => DoctorArea::Members,
+            Self::Secrets(_) => DoctorArea::Secrets,
+            Self::Device(_) => DoctorArea::Device,
+            Self::Workspace(_) => DoctorArea::Workspace,
+        }
+    }
+}
+
+impl From<KeyIssue> for DoctorIssueKind {
+    fn from(issue: KeyIssue) -> Self {
+        Self::Key(issue)
+    }
+}
+
+impl From<MemberIssue> for DoctorIssueKind {
+    fn from(issue: MemberIssue) -> Self {
+        Self::Members(issue)
+    }
+}
+
+impl From<SecretIssue> for DoctorIssueKind {
+    fn from(issue: SecretIssue) -> Self {
+        Self::Secrets(issue)
+    }
+}
+
+impl From<DeviceIssue> for DoctorIssueKind {
+    fn from(issue: DeviceIssue) -> Self {
+        Self::Device(issue)
+    }
+}
+
+impl From<WorkspaceIssue> for DoctorIssueKind {
+    fn from(issue: WorkspaceIssue) -> Self {
+        Self::Workspace(issue)
+    }
+}
+
+/// Issues with the reader's own key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyIssue {
+    /// No keystore exists under the local state root.
+    NoKeystore { path: String },
+    /// The keystore root exists but cannot be opened safely.
+    KeystoreRootUnsafe { path: String },
+    /// The keystore root holds entries member enumeration skips.
+    UnexpectedKeystoreEntries { path: String, entries: Vec<String> },
+    /// The member namespace cannot be inspected safely; the member is absent
+    /// when the failure came before an owner was named.
+    KeystoreMemberUninspectable { member: Option<String> },
+    /// The owner could not be named from the handle or the keystore.
+    OwnerUnresolvable,
+    /// The keystore holds no member key at all.
+    EmptyKeystore { path: String },
+    /// The owner has no key directory.
+    NoMemberKey { member: String },
+    /// The owner has no active key.
+    NoActiveKey { member: String },
+    /// The active private key is reachable by other users and was not read.
+    PrivateKeyExposed { path: String },
+    /// The active private key cannot be loaded.
+    PrivateKeyUnloadable { path: String },
+    /// The active key expires soon.
+    ActiveKeyExpiring {
+        expires_at: String,
+        days_remaining: i64,
+    },
+    /// The active key has expired.
+    ActiveKeyExpired { expires_at: String },
+    /// The active key's expiry cannot be determined.
+    ActiveKeyExpiryUnknown { path: String },
+    /// The key in KAPSARO_PRIVATE_KEY cannot be loaded.
+    EnvKeyUnloadable,
+}
+
+impl KeyIssue {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::UnexpectedKeystoreEntries { .. } | Self::ActiveKeyExpiring { .. } => {
+                Severity::ToDo
+            }
+            Self::NoKeystore { .. }
+            | Self::KeystoreRootUnsafe { .. }
+            | Self::KeystoreMemberUninspectable { .. }
+            | Self::OwnerUnresolvable
+            | Self::EmptyKeystore { .. }
+            | Self::NoMemberKey { .. }
+            | Self::NoActiveKey { .. }
+            | Self::PrivateKeyExposed { .. }
+            | Self::PrivateKeyUnloadable { .. }
+            | Self::ActiveKeyExpired { .. }
+            | Self::ActiveKeyExpiryUnknown { .. }
+            | Self::EnvKeyUnloadable => Severity::MustFix,
+        }
+    }
+}
+
+/// Issues with the workspace members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberIssue {
+    /// The member directories could not be listed.
+    MembersUninspectable,
+    /// The active members could not be listed to judge their approval.
+    ApprovalsUninspectable,
+    /// members/active holds no member.
+    NoActiveMembers { path: String },
+    /// An active member file does not parse or verify.
+    ActiveMemberFileInvalid { member: String, path: String },
+    /// An incoming member file does not parse or verify.
+    IncomingMemberFileInvalid { member: String, path: String },
+    /// Members are waiting in members/incoming.
+    IncomingMembersPending { members: Vec<String> },
+    /// Two member files carry the same kid.
+    DuplicateKid {
+        kid: String,
+        first: String,
+        second: String,
+    },
+    /// A member key expires soon.
+    KeyExpiring {
+        member: String,
+        expires_at: String,
+        days_remaining: i64,
+    },
+    /// A member key has expired.
+    KeyExpired { member: String, expires_at: String },
+    /// A member's GitHub binding does not match the account's SSH keys.
+    GithubVerificationFailed { member: String },
+    /// An active member is not in the reader's local approval cache.
+    NotApproved { member: DoctorMemberKey },
+}
+
+impl MemberIssue {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::IncomingMembersPending { .. }
+            | Self::KeyExpiring { .. }
+            | Self::NotApproved { .. } => Severity::ToDo,
+            Self::MembersUninspectable
+            | Self::ApprovalsUninspectable
+            | Self::NoActiveMembers { .. }
+            | Self::ActiveMemberFileInvalid { .. }
+            | Self::IncomingMemberFileInvalid { .. }
+            | Self::DuplicateKid { .. }
+            | Self::KeyExpired { .. }
+            | Self::GithubVerificationFailed { .. } => Severity::MustFix,
+        }
+    }
+}
+
+/// Issues with the encrypted stores, each named by its path below the workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretIssue {
+    /// secrets/ could not be listed.
+    ArtifactsUninspectable,
+    /// The active members could not be read, so signers and recipients went unjudged.
+    ActiveMembersUnreadable { path: String },
+    /// An entry in secrets/ could not be inspected.
+    EntryUninspectable,
+    /// A store could not be read or its format detected.
+    StoreUnreadable { store: String },
+    /// A store's signature does not verify.
+    StoreDamaged { store: String },
+    /// A store was signed by a key that is not an active member's.
+    SignerNotActive {
+        store: String,
+        signer: DoctorMemberKey,
+    },
+    /// A store's signer kid belongs to another active member.
+    SignerHandleConflict {
+        store: String,
+        signer: String,
+        active_member: String,
+    },
+    /// Active members are missing from a store's recipients.
+    MissingRecipients {
+        store: String,
+        members: Vec<DoctorMemberKey>,
+    },
+    /// A store still has recipients that are no longer active members.
+    StaleRecipients {
+        store: String,
+        recipients: Vec<DoctorMemberKey>,
+    },
+    /// A store labels a recipient kid with another member's handle.
+    RecipientHandleConflict {
+        store: String,
+        kid: String,
+        artifact_handle: String,
+        active_handle: String,
+    },
+    /// A store records recipients that were removed and may know its values.
+    DisclosureHistory { store: String, removed: usize },
+}
+
+impl SecretIssue {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::MissingRecipients { .. } | Self::DisclosureHistory { .. } => Severity::ToDo,
+            Self::ArtifactsUninspectable
+            | Self::ActiveMembersUnreadable { .. }
+            | Self::EntryUninspectable
+            | Self::StoreUnreadable { .. }
+            | Self::StoreDamaged { .. }
+            | Self::SignerNotActive { .. }
+            | Self::SignerHandleConflict { .. }
+            | Self::StaleRecipients { .. }
+            | Self::RecipientHandleConflict { .. } => Severity::MustFix,
+        }
+    }
+}
+
+/// Issues with the local state on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceIssue {
+    /// The local state root could not be resolved.
+    LocalStateUnresolvable,
+    /// The local state could not be inspected.
+    LocalStateUninspectable,
+    /// The owner member handle setting could not be read.
+    OwnerSettingUnreadable,
+    /// config.toml could not be loaded.
+    ConfigInvalid { path: String },
+    /// The local trust store exists but cannot be verified.
+    TrustStoreUnverifiable {
+        path: String,
+        fault: TrustStoreFault,
+    },
+    /// A local state entry is reachable by other users.
+    LocalStateExposed { path: String },
+    /// A directory above the local state root is writable by other users.
+    AncestorWritable { path: String },
+    /// A local state entry is owned by another user.
+    ForeignOwner { path: String },
+    /// An interrupted write left a staged entry behind.
+    WriteResidue { path: String },
+    /// KAPSARO_STRICT_KEY_CHECKING holds a value that cannot be read.
+    StrictKeyCheckingInvalid,
+}
+
+impl DeviceIssue {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::LocalStateExposed { .. }
+            | Self::AncestorWritable { .. }
+            | Self::WriteResidue { .. } => Severity::ToDo,
+            Self::LocalStateUnresolvable
+            | Self::LocalStateUninspectable
+            | Self::OwnerSettingUnreadable
+            | Self::ConfigInvalid { .. }
+            | Self::TrustStoreUnverifiable { .. }
+            | Self::ForeignOwner { .. }
+            | Self::StrictKeyCheckingInvalid => Severity::MustFix,
+        }
+    }
+}
+
+/// Why a local trust store that exists could not be verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustStoreFault {
+    /// The keystore holding the owner's key is gone.
+    KeystoreMissing,
+    /// The public key that signed the store is gone.
+    SignerKeyMissing,
+    /// A path on the way to the store is unsafe.
+    UnsafePath,
+    /// The store's signature, format or owner does not verify.
+    Invalid,
+}
+
+/// Issues with the workspace layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceIssue {
+    /// Two selections could not be compared to tell whether they are one directory.
+    IdentityUnknown,
+    /// The workspace that was asked for does not exist.
+    SelectedWorkspaceMissing { path: Option<String> },
+    /// The workspace could not be resolved.
+    Unresolvable,
+    /// members/active, members/incoming or secrets/ is missing.
+    Incomplete { path: String },
+    /// A global workspace entry is reachable by or owned by other users.
+    GlobalPermissionsExposed { path: String },
+}
+
+impl WorkspaceIssue {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::GlobalPermissionsExposed { .. } => Severity::ToDo,
+            Self::IdentityUnknown
+            | Self::SelectedWorkspaceMissing { .. }
+            | Self::Unresolvable
+            | Self::Incomplete { .. } => Severity::MustFix,
+        }
+    }
+}
+
+/// Something worth knowing that needs no action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctorNoteKind {
+    /// A member's key is not bound to a GitHub account.
+    GithubUnbound { member: String },
+    /// The workspace is not inside a git checkout.
+    GitlessWorkspace { path: String },
+    /// A directory above the local state root belongs to a third account.
+    AncestorOwner { path: String, owner: u32 },
+    /// KAPSARO_STRICT_KEY_CHECKING is set to no.
+    StrictKeyCheckingOff,
+    /// doctor cannot prove the CI runner, ref or workflow is trusted.
+    CiTrustUnproven,
+}
+
+impl DoctorNoteKind {
+    pub fn area(&self) -> DoctorArea {
+        match self {
+            Self::GithubUnbound { .. } => DoctorArea::Members,
+            Self::GitlessWorkspace { .. } => DoctorArea::Workspace,
+            Self::AncestorOwner { .. } | Self::StrictKeyCheckingOff | Self::CiTrustUnproven => {
+                DoctorArea::Device
+            }
+        }
+    }
+}

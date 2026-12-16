@@ -2,166 +2,109 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Text renderer for doctor reports.
+//! Answers first whether the secrets can be used now, then what to do and who does it.
 
-use console::Style;
+mod area;
+mod context;
+mod issue;
+mod note;
+mod path;
+mod shell;
+mod start;
+mod status;
+mod style;
+mod verbose;
+mod wording;
 
-use crate::cli::common::output::text::layout;
+use std::path::PathBuf;
+
 use kapsaro_core::api::doctor::types::{
-    CheckOutcome, DoctorAction, DoctorCheck, DoctorFinding, DoctorIssue, DoctorReport,
-    OverallState, Severity,
+    DoctorCheck, DoctorDeviceSummary, DoctorIssue, DoctorKeySummary, DoctorNote, DoctorReport,
+    DoctorTarget, DoctorWorkspaceSummary, OverallState,
 };
+use kapsaro_core::api::doctor::DoctorSelection;
 
-pub(crate) fn format_doctor_report(report: &DoctorReport, verbose: bool) -> String {
-    let mut out = format!("Status: {}\n", format_state(report.overall_state()));
-    push_targets(&mut out, report);
-    push_issues(&mut out, report);
-    push_notes(&mut out, report);
-    push_findings(&mut out, report, verbose);
-    out
+use self::context::TextContext;
+
+/// Where the local state root came from, which the report does not record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalStateSource {
+    /// --home
+    Cli,
+    /// KAPSARO_HOME
+    Environment,
+    /// Below the home directory.
+    Default,
 }
 
-fn push_issues(out: &mut String, report: &DoctorReport) {
-    if report.issues().is_empty() {
-        return;
-    }
-    out.push_str("\nIssues\n");
-    for issue in report.issues() {
-        push_issue(out, issue);
-    }
+/// What the text output depends on besides the report.
+#[derive(Debug, Clone)]
+pub(crate) struct DoctorTextOptions {
+    pub(crate) verbose: bool,
+    pub(crate) color: bool,
+    /// The working directory regular workspaces are named from.
+    pub(crate) current_dir: Option<PathBuf>,
+    /// The home directory `~` stands for.
+    pub(crate) home_dir: Option<PathBuf>,
+    /// The targets the caller named, which the commands the output offers repeat.
+    pub(crate) selection: DoctorSelection,
+    pub(crate) local_state_source: LocalStateSource,
 }
 
-fn push_issue(out: &mut String, issue: &DoctorIssue) {
-    let prefix = format!("{}  {:?}  ", issue.number, issue.severity());
-    push_value(out, &prefix, &format!("{:?}", issue.kind));
-    for action in &issue.actions {
-        push_value(out, "      ", &format_action(action));
-    }
-    if let Some(withheld) = issue.withheld {
-        push_value(out, "      Withheld: ", &format!("{withheld:?}"));
-    }
+/// The parts of a doctor report the text output reads.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DoctorReportView<'a> {
+    pub(crate) state: OverallState,
+    pub(crate) targets: &'a [DoctorTarget],
+    pub(crate) checks: &'a [DoctorCheck],
+    pub(crate) issues: &'a [DoctorIssue],
+    pub(crate) notes: &'a [DoctorNote],
+    pub(crate) key: &'a DoctorKeySummary,
+    pub(crate) device: &'a DoctorDeviceSummary,
+    pub(crate) workspaces: &'a [DoctorWorkspaceSummary],
 }
 
-fn format_action(action: &DoctorAction) -> String {
-    match action {
-        DoctorAction::Run { argv } => format!("Run: {}", argv.join(" ")),
-        DoctorAction::Ask { member, argv } => format!("Ask {member}: {}", argv.join(" ")),
-        DoctorAction::Verify { value } => {
-            format!("Verify: {} {}", value.member_handle, value.fingerprint)
-        }
-        DoctorAction::Share { value } => format!("Share: {}", value.fingerprint),
-        DoctorAction::Find { argv } => format!("Find: {}", argv.join(" ")),
-    }
-}
-
-fn push_notes(out: &mut String, report: &DoctorReport) {
-    if report.notes().is_empty() {
-        return;
-    }
-    out.push_str("\nNotes\n");
-    for note in report.notes() {
-        push_value(out, "NOTE  ", &format!("{:?}", note.kind));
-    }
-}
-
-fn push_findings(out: &mut String, report: &DoctorReport, verbose: bool) {
-    out.push_str("\nFindings\n");
-    let findings = report
-        .checks()
-        .iter()
-        .filter(|check| finding_label(&check.outcome).is_some())
-        .collect::<Vec<_>>();
-    if findings.is_empty() {
-        out.push_str("No findings.\n");
-        return;
-    }
-    for (target, descriptor) in report.targets().iter().enumerate() {
-        let group: Vec<_> = findings
-            .iter()
-            .filter(|check| check.target == Some(target))
-            .collect();
-        if group.is_empty() {
-            continue;
-        }
-        push_value(out, "\n", descriptor.kind.as_str());
-        for check in group {
-            push_finding(out, check, verbose);
+impl<'a> From<&'a DoctorReport> for DoctorReportView<'a> {
+    fn from(report: &'a DoctorReport) -> Self {
+        Self {
+            state: report.overall_state(),
+            targets: report.targets(),
+            checks: report.checks(),
+            issues: report.issues(),
+            notes: report.notes(),
+            key: report.key(),
+            device: report.device(),
+            workspaces: report.workspaces(),
         }
     }
-    for check in findings.iter().filter(|check| check.target.is_none()) {
-        push_finding(out, check, verbose);
-    }
 }
 
-fn push_finding(out: &mut String, check: &DoctorCheck, verbose: bool) {
-    let Some(label) = finding_label(&check.outcome) else {
-        return;
-    };
-    let prefix = format!("{label}  ");
-    push_value(out, &prefix, &check.message);
-    if verbose {
-        push_value(out, "      Check: ", check.id);
-        if let Some(rule) = check.rule.as_deref() {
-            push_value(out, "      Rule: ", rule);
-        }
+/// The whole text output: blocks of lines separated by one blank line.
+pub(crate) fn format_doctor_report(
+    view: &DoctorReportView<'_>,
+    options: &DoctorTextOptions,
+) -> String {
+    let context = TextContext::new(view, options);
+    let mut blocks = vec![vec![status::format_status_line(&context)]];
+    blocks.extend(area::format_area_blocks(&context));
+    if view.state == OverallState::NoWorkspace {
+        blocks.push(start::format_start_block(&context));
     }
-    push_value(out, "      Target: ", check.subject.as_str());
-    if let Some(reason) = check.reason_line() {
-        push_value(out, "      Reason: ", &reason);
+    blocks.extend(issue::format_issue_blocks(&context));
+    blocks.extend(note::format_note_block(&context));
+    if options.verbose {
+        blocks.push(verbose::format_paths_block(&context));
+    } else if view.issues.is_empty() {
+        let hint = context.palette.dim("kapsaro doctor -v lists every check");
+        blocks.push(vec![format!("  {hint}")]);
     }
+    let mut out = blocks
+        .into_iter()
+        .map(|block| block.join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     out.push('\n');
-}
-
-fn push_targets(out: &mut String, report: &DoctorReport) {
-    for target in report.targets() {
-        let sources = target
-            .sources
-            .iter()
-            .map(|source| source.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        push_value(
-            out,
-            &format!("{}: ", target.kind.as_str()),
-            target.path.as_deref().unwrap_or("(unresolved)"),
-        );
-        if !sources.is_empty() {
-            push_value(out, "  Sources: ", &sources);
-        }
-    }
-}
-
-fn push_value(out: &mut String, prefix: &str, value: &str) {
-    for line in layout::format_value_lines(prefix, value) {
-        out.push_str(&line);
-        out.push('\n');
-    }
-}
-
-fn format_state(state: OverallState) -> String {
-    match state {
-        OverallState::Ready => "Ready".to_string(),
-        OverallState::ReadyWithActions(count) => format!("Ready \u{b7} {count} to do"),
-        OverallState::PartlyReady => "Partly ready".to_string(),
-        OverallState::Waiting => "Waiting for approval".to_string(),
-        OverallState::NotReady => "Not ready".to_string(),
-        OverallState::NoWorkspace => "No workspace".to_string(),
-    }
-}
-
-/// The colored label a finding is listed under, or none for a check that
-/// found nothing to report.
-fn finding_label(outcome: &CheckOutcome) -> Option<String> {
-    let (label, style) = match outcome {
-        CheckOutcome::Finding(DoctorFinding::Issue(kind)) => match kind.severity() {
-            Severity::MustFix => ("MUST FIX", Style::new().red()),
-            Severity::ToDo => ("TO DO", Style::new().yellow()),
-            Severity::Waiting => ("WAITING", Style::new().dim()),
-        },
-        CheckOutcome::Finding(DoctorFinding::Note(_)) => ("NOTE", Style::new().dim()),
-        CheckOutcome::NotChecked => ("NOT CHECKED", Style::new().dim()),
-        CheckOutcome::Ok | CheckOutcome::NotApplicable => return None,
-    };
-    Some(style.for_stdout().apply_to(label).to_string())
+    out
 }
 
 #[cfg(test)]

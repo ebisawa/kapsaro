@@ -102,6 +102,21 @@ pub(crate) fn format_kid_display_text(kid: &str, fallback: KidDisplayFallback) -
     }
 }
 
+/// A value chosen by someone else, with control characters spelled out so a
+/// terminal shows them instead of acting on them.
+pub(crate) fn escape_field(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|ch| match ch {
+            '\n' => "\\n".chars().collect::<Vec<_>>(),
+            '\r' => "\\r".chars().collect(),
+            '\t' => "\\t".chars().collect(),
+            ch if ch.is_control() => vec!['?'],
+            ch => vec![ch],
+        })
+        .collect()
+}
+
 pub(crate) fn visible_width(value: &str) -> usize {
     strip_ansi_codes(value).chars().count()
 }

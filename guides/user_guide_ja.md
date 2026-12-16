@@ -1114,7 +1114,7 @@ $ kapsaro doctor
 
   To do
   2  Your key directory can be read by other users
-     Run     chmod go-rwx -- ~/.config/kapsaro/keys
+     Run     chmod -- go-rwx ~/.config/kapsaro/keys
 
   · GitHub  Keys are not bound to GitHub accounts. Compare SSH
             fingerprints in person before you approve a new member.

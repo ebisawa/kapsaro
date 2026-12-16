@@ -286,7 +286,7 @@ fn test_doctor_text_damaged_store_and_exposed_keys_point_rows_at_numbered_issues
     let mut signature = DoctorCheck::issue(
         "artifact.signature",
         damaged.clone(),
-        DoctorSubject::Artifact(".kapsaro/secrets/default.kvenc".into()),
+        DoctorSubject::Artifact("default.kvenc".into()),
         "Artifact signature verification failed",
     )
     .with_reason("entry DB_PASS: nonce is malformed");
@@ -955,7 +955,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             DoctorCheck::ok(
                 "artifact.signature",
                 DoctorArea::Secrets,
-                DoctorSubject::Artifact(".kapsaro/secrets/default.kvenc".into()),
+                DoctorSubject::Artifact("default.kvenc".into()),
                 "Artifact signature is valid",
             ),
         ),
@@ -986,7 +986,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             "  \u{2713} Members       1 active",
             "      \u{2713} Key has sufficient validity \u{b7} alice                       key.expiry",
             "  \u{2713} Secrets       1 store \u{b7} every member can read it",
-            "      \u{2713} Artifact signature is valid \u{b7} .kapsaro/secrets/default.kvenc  artifact.signature",
+            "      \u{2713} Artifact signature is valid \u{b7} secrets/default.kvenc       artifact.signature",
             "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
             "      \u{2713} Local state permissions are owner-only                    local_state.permissions",
             "",

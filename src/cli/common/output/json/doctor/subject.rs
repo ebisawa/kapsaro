@@ -1,7 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! The members, stores and paths each doctor issue and note is about.
+//! The members, stores and paths each doctor issue, note and check is about.
 //! A member named only by handle gets its kid from the workspace's member lists when they have it.
 
 use std::borrow::Cow;
@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use kapsaro_core::api::doctor::types::{
     DeviceIssue, DoctorIssueKind, DoctorKeySummary, DoctorMemberKey, DoctorNoteKind, DoctorReport,
-    KeyIssue, MemberIssue, MemberRoster, SecretIssue, WorkspaceIssue,
+    DoctorSubject, KeyIssue, MemberIssue, MemberRoster, SecretIssue, WorkspaceIssue,
 };
 
 /// One thing an issue or a note is about.
@@ -27,6 +27,9 @@ pub(super) enum SubjectOutput<'a> {
     },
     Path {
         path: Cow<'a, str>,
+    },
+    Environment {
+        environment: &'a str,
     },
 }
 
@@ -90,6 +93,21 @@ fn build_path_subject(path: &str) -> SubjectOutput<'_> {
 fn build_path_buf_subject(path: &Path) -> SubjectOutput<'_> {
     SubjectOutput::Path {
         path: path.to_string_lossy(),
+    }
+}
+
+/// What one check looked at; a check that covers a scope as a whole names
+/// no single member, store, path or variable.
+pub(super) fn build_check_subject<'a>(
+    subject: &'a DoctorSubject,
+    context: &SubjectContext<'a>,
+) -> Option<SubjectOutput<'a>> {
+    match subject {
+        DoctorSubject::Member(member) => Some(context.build_member_subject(member)),
+        DoctorSubject::Artifact(name) => Some(build_store_subject(name)),
+        DoctorSubject::Path(entry) => Some(build_path_subject(entry)),
+        DoctorSubject::Environment(name) => Some(SubjectOutput::Environment { environment: name }),
+        DoctorSubject::General(_) => None,
     }
 }
 

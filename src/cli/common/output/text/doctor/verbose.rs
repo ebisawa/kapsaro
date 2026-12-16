@@ -58,7 +58,8 @@ pub(super) fn format_check_line(context: &TextContext<'_>, check: &DoctorCheck) 
 /// store or file inside the workspace. Absolute paths are left to the Paths block.
 fn format_subject(subject: &DoctorSubject) -> Option<String> {
     match subject {
-        DoctorSubject::Member(value) | DoctorSubject::Artifact(value) => Some(escape_field(value)),
+        DoctorSubject::Member(value) => Some(escape_field(value)),
+        DoctorSubject::Artifact(store) => Some(format!("secrets/{}", escape_field(store))),
         DoctorSubject::Path(value) if !Path::new(value).is_absolute() => Some(escape_field(value)),
         DoctorSubject::Path(_) | DoctorSubject::Environment(_) | DoctorSubject::General(_) => None,
     }

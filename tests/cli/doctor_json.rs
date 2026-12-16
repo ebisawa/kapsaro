@@ -242,6 +242,27 @@ fn test_doctor_json_reports_a_fresh_workspace_as_ready() {
     );
 }
 
+/// Each check names what it looked at the way issues do, a member by handle
+/// and kid and a store by its name under secrets/, and carries no code when
+/// nothing was attached to it.
+#[test]
+fn test_doctor_json_checks_name_their_member_and_store_subjects() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let report = doctor_fixture(&fixture, TEST_MEMBER_HANDLE);
+
+    let kid = load_active_kid(TEST_MEMBER_HANDLE, &fixture.home.path().join("keys"))
+        .unwrap()
+        .unwrap();
+    let expiry = find_checks(&report, "key.expiry")[0];
+    assert_eq!(
+        expiry["subject"],
+        json!({ "member_handle": TEST_MEMBER_HANDLE, "kid": kid })
+    );
+    let signature = find_checks(&report, "artifact.signature")[0];
+    assert_eq!(signature["subject"], json!({ "store": "default.kvenc" }));
+    assert_eq!(signature["code"], Value::Null);
+}
+
 /// The active member who can re-encrypt every store compares the newcomer's
 /// fingerprint and runs the rewrap that accepts them.
 #[test]
@@ -745,7 +766,9 @@ fn test_doctor_json_reports_each_exposed_local_state_entry() {
             check["message"],
             "Local state entry is reachable by other users"
         );
+        assert_eq!(check["code"], "W_LOCAL_STATE_PERMISSIONS");
         let issue = issue_of(&report, check);
+        assert_eq!(check["subject"], issue["subjects"][0]);
         assert_eq!(issue["code"], "local_state_exposed");
         assert_eq!(issue["severity"], "to_do");
         assert_eq!(issue["area"], "device");

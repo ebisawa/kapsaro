@@ -7,6 +7,7 @@
 use serde::Serialize;
 
 use super::area_name;
+use super::subject::{build_check_subject, SubjectContext, SubjectOutput};
 use kapsaro_core::api::doctor::types::{
     CheckOutcome, DoctorCheck, DoctorFinding, DoctorReason, DoctorReport, DoctorTargetKind,
 };
@@ -16,8 +17,11 @@ pub(super) struct CheckOutput<'a> {
     id: &'static str,
     area: &'static str,
     workspace: Option<usize>,
+    subject: Option<SubjectOutput<'a>>,
     result: &'static str,
     issue: Option<usize>,
+    /// The warning or error code attached to the check.
+    code: Option<&'a str>,
     message: &'a str,
     reason: Option<&'a str>,
     /// The names a reason was built from, kept apart.
@@ -41,15 +45,19 @@ pub(super) fn build_checks(report: &DoctorReport) -> Vec<CheckOutput<'_>> {
     (report.checks().iter().zip(shown))
         .map(|(check, shown)| {
             let (reason, reason_entries) = split_reason(check.reason.as_ref());
+            let workspace = find_workspace(report, check);
+            let context = SubjectContext::new(report, workspace);
             CheckOutput {
                 id: check.id,
                 area: area_name(check.area),
-                workspace: find_workspace(report, check),
+                workspace,
+                subject: build_check_subject(&check.subject, &context),
                 result: derive_result(check, shown),
                 issue: match shown {
                     Some(Shown::Issue(number)) => Some(number),
                     Some(Shown::Note) | None => None,
                 },
+                code: check.rule.as_deref(),
                 message: &check.message,
                 reason,
                 reason_entries,

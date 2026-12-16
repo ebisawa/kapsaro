@@ -1031,10 +1031,10 @@ kapsaro doctor --workspace .kapsaro --home ~/.config/kapsaro
 - active メンバーの KEM 鍵と署名鍵の種類、暗号化ファイルの署名方式、全 wrap ハイブリッドかどうか。結果は `doctor -v` と `doctor --json` だけに表示します。X25519 の鍵を持つ受信者や Ed25519 の署名鍵を持つメンバーがいても結果は問題なし（✓）で、該当するメンバーをメッセージに挙げます。これらについて `doctor` はコンテンツ鍵のローテーションを勧めません
 - ローカルキーストアの利用可否と有効な秘密鍵の読み取り
 - ローカル信頼ストアの承認状態
-- `<KAPSARO_HOME>` 配下の権限と所有者
+- `<KAPSARO_HOME>` 配下とグローバルワークスペースの権限と所有者
 - 中断された書き込みで残った一時ファイル
 - `.kapsaro/secrets/` 配下の暗号化ファイルの完全性と署名
-- `KAPSARO_PRIVATE_KEY` に設定した環境変数鍵
+- `KAPSARO_PRIVATE_KEY` に設定した環境変数鍵と `KAPSARO_STRICT_KEY_CHECKING` の値
 
 ### 診断ステータスの見方
 
@@ -1070,7 +1070,7 @@ $ kapsaro doctor
 
 終了ステータスは、必須の指摘が 1 件以上あれば `1`、それ以外は `0` です。推奨、待ち、参考、確認できなかったチェックは終了ステータスに影響しません。--json を付けた場合も同じです。問題なしが示すのは、そのチェックで確認した範囲です。
 
-領域の一覧は Your key（自分の鍵）、Members（メンバー）、Secrets（暗号化したストア）、This device（この端末のローカル状態）の状態を 1 行ずつ示します。ワークスペース自体に指摘がある場合と -v を付けた場合は、Workspace の行も加わります。行末の → に続く数字は、その領域の指摘の番号です。通常ワークスペースとグローバルワークスペースの両方が対象の場合は、Members と Secrets をワークスペースごとに示します。環境変数鍵モードでは Your key の代わりに CI key を示し、This device は示しません。
+領域の一覧は Your key（自分の鍵）、Members（メンバー）、Secrets（暗号化したストア）、This device（この端末のローカル状態）の状態を 1 行ずつ示します。ワークスペース自体に指摘がある場合と -v を付けた場合は、Workspace の行も加わります。行末の → に続く数字は、その行の状態の元になった指摘の番号です。その領域のチェックが出した指摘のほか、前提のチェックが指摘を出したためにその領域のチェックを実行しなかった場合は、その指摘の番号も示します。各チェックは 1 つの対象の 1 つの性質を判定するので、1 つの状態は 1 件の指摘になります。たとえば他人が読める秘密鍵ファイルは This device の指摘 1 件になります。doctor は安全でない鍵ファイルを読み込まないため、Your key の行も同じ番号を示します。通常ワークスペースとグローバルワークスペースの両方が対象の場合は、Members と Secrets をワークスペースごとに示します。環境変数鍵モードでは Your key の代わりに CI key を示し、This device は示しません。
 
 記号と指摘の段階は次のとおりです。
 
@@ -1122,13 +1122,13 @@ $ kapsaro doctor
 
 Run、Ask、Find のコマンドはコピーしてそのまま実行できる形で示し、各引数を POSIX シェル向けに引用します。doctor に --home、-m、-w を指定した場合は、Run で示す kapsaro のコマンドにも同じ指定を付けます。ストア名、メンバーハンドル、パスに表示できない文字が含まれる場合と、パスが UTF-8 として読めない場合は、コマンドを示さず、Detail でその旨を伝えます。
 
-参考は運用方針として知っておくとよい情報と確認できなかったチェックを、1 件につき 1〜2 行で示します。指摘がない場合は、最後に -v ですべてのチェックを表示できることを示します。
+参考は運用方針として知っておくとよい情報と、オフラインでの GitHub 照合のように確認できなかったチェックを、1 件につき 1〜2 行で示します。前提のチェックが問題を見つけたために実行しなかったチェックは参考に含めず、その領域の行がその指摘を示します。指摘がない場合は、最後に -v ですべてのチェックを表示できることを示します。
 
 ### 詳細表示と JSON 出力
 
--v（--verbose）は各領域の下に、属するチェックを 1 行ずつ、記号、内容、チェック ID の順に示します。該当なしと確認できなかったチェックも含めます。最後の Paths にはワークスペース、ローカル状態、グローバルワークスペースの絶対パスと選択元を示します。
+-v（--verbose）は各領域の下に、属するチェックを 1 行ずつ、記号、内容、チェック ID の順に示します。該当なしと確認できなかったチェックも含めます。前提のチェックが問題を見つけたために実行しなかったチェックには – を付けます。最後の Paths にはワークスペース、ローカル状態、グローバルワークスペースの絶対パスと選択元を示します。
 
---json は kapsaro-doctor/2 形式の JSON オブジェクトを 1 つ出力します。トップレベルのフィールドは format、status、exit_code、reader、workspaces、areas、issues、notes、checks です。status は先頭行の状態を ready、ready_with_actions、partly_ready、waiting、not_ready、no_workspace のいずれかで示し、exit_code は終了ステータスを示します。workspaces の各要素は id、kind（project または global）、path（絶対パス）、source（選択元）、role（読み手の立場）を持ち、areas、issues、notes、checks の workspace がその id を参照します。issues の番号は text 出力の番号と同じです。--json の出力は -v の有無にかかわらず、すべてのチェックを含みます。機械処理では title や message の文言を使わず、指摘と参考は code、チェックは id で識別してください。
+--json は kapsaro-doctor/2 形式の JSON オブジェクトを 1 つ出力します。トップレベルのフィールドは format、status、exit_code、reader、workspaces、areas、issues、notes、checks です。status は先頭行の状態を ready、ready_with_actions、partly_ready、waiting、not_ready、no_workspace のいずれかで示し、exit_code は終了ステータスを示します。workspaces の各要素は id、kind（project または global）、path（絶対パス）、source（選択元）、role（読み手の立場）を持ち、areas、issues、notes、checks の workspace がその id を参照します。issues の番号は text 出力の番号と同じで、areas の各要素の issues は、その領域の行が示す番号を並べます。前提のチェックが問題を見つけたために実行しなかったチェックの result は not_checked です。--json の出力は -v の有無にかかわらず、すべてのチェックを含みます。機械処理では title や message の文言を使わず、指摘と参考は code、チェックは id で識別してください。
 
 ### ローカル状態のパーミッション設定
 

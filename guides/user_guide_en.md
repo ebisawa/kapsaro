@@ -1030,10 +1030,10 @@ The checks cover:
 - The KEM key type and the signing key type of active members, the signature method of each encrypted file, and whether each file is fully hybrid. Only `doctor -v` and `doctor --json` show these results. Recipients that still use X25519 keys and members with Ed25519 signing keys leave the result ok (✓), and the message names them. `doctor` does not suggest content key rotation for them
 - Local keystore readiness and active private key access
 - Local trust store approvals
-- Permissions and ownership under `<KAPSARO_HOME>`
+- Permissions and ownership under `<KAPSARO_HOME>` and in the global workspace
 - Temporary files left by interrupted writes
 - Integrity and signatures of encrypted files under `.kapsaro/secrets/`
-- The environment key when `KAPSARO_PRIVATE_KEY` is configured
+- The environment key when `KAPSARO_PRIVATE_KEY` is configured, and the value of `KAPSARO_STRICT_KEY_CHECKING`
 
 ### Diagnostic Status Meanings
 
@@ -1069,7 +1069,7 @@ In environment-key mode, Ready appears as CI ready and Not ready as CI not ready
 
 The exit status is `1` when at least one must-fix issue exists and `0` otherwise. To-do and waiting issues, notes, and checks that could not run do not affect it. The same holds with --json. An ok result covers only what that check examined.
 
-The area list shows one line each for Your key, Members, Secrets (the encrypted stores), and This device (the local state on this device). A Workspace row is added when the workspace itself has an issue, and with -v. The numbers after → on a line are the numbers of that area's issues. When both a regular workspace and the global workspace are diagnosed, Members and Secrets appear for each workspace. In environment-key mode, CI key replaces Your key, and This device is not shown.
+The area list shows one line each for Your key, Members, Secrets (the encrypted stores), and This device (the local state on this device). A Workspace row is added when the workspace itself has an issue, and with -v. The numbers after → on a line are the issues behind it: the area's own issues, and the issue of any check that kept one of the area's checks from running. Each check judges one property of one thing, so one state is one issue. For example, a private key file that other users can read is one issue under This device, and the Your key line points at the same number because doctor does not load a key file it found unsafe. When both a regular workspace and the global workspace are diagnosed, Members and Secrets appear for each workspace. In environment-key mode, CI key replaces Your key, and This device is not shown.
 
 The symbols and the issue levels are:
 
@@ -1079,7 +1079,7 @@ The symbols and the issue levels are:
 | ! | To do: it becomes a problem if left alone, or a procedure stopped halfway | To do |
 | ○ | Waiting: you cannot proceed yourself and are waiting for another member. It also marks No workspace on the first line | Next |
 | ✓ | No problem found | |
-| · | A note, or a check that could not run | |
+| · | A note, or a check that could not be confirmed | |
 | – | Not applicable; shown only with -v | |
 
 Each issue has a number, a title, an explanation, and action lines with these labels:
@@ -1121,13 +1121,13 @@ $ kapsaro doctor
 
 Run, Ask, and Find commands are shown complete, ready to copy and run, with each argument quoted for a POSIX shell. When you pass --home, -m, or -w to doctor, the kapsaro commands under Run repeat them. When a store name, member handle, or path holds characters that cannot be displayed, or a path is not valid UTF-8, doctor does not show the command and says so on the Detail line.
 
-Notes take one or two lines each and cover operational information worth knowing and checks that could not run. When there are no issues, the last line says that -v lists every check.
+Notes take one or two lines each and cover operational information worth knowing and checks that could not be confirmed, such as a GitHub check while offline. A check that did not run because another check found a problem is not repeated as a note; its area line points at that problem. When there are no issues, the last line says that -v lists every check.
 
 ### Verbose and JSON Output
 
--v (--verbose) lists the checks under each area, one per line, with the symbol, the description, and the check ID. Not applicable checks and checks that could not run are included. The final Paths list shows the absolute paths and selection sources of the workspace, the local state, and the global workspace.
+-v (--verbose) lists the checks under each area, one per line, with the symbol, the description, and the check ID. Not applicable checks and checks that could not run are included; a check that did not run because a check it depends on found a problem is marked –. The final Paths list shows the absolute paths and selection sources of the workspace, the local state, and the global workspace.
 
---json prints one JSON object in the kapsaro-doctor/2 format. Its top-level fields are format, status, exit_code, reader, workspaces, areas, issues, notes, and checks. status gives the first-line status as ready, ready_with_actions, partly_ready, waiting, not_ready, or no_workspace, and exit_code gives the exit status. Each workspaces entry has id, kind (project or global), path (absolute path), source (selection source), and role (your role in that workspace); the workspace field of areas, issues, notes, and checks refers to that id. Issue numbers match those in the text output. The JSON output includes every check, with or without -v. For automation, identify issues and notes by code and checks by id, not by the wording of title or message.
+--json prints one JSON object in the kapsaro-doctor/2 format. Its top-level fields are format, status, exit_code, reader, workspaces, areas, issues, notes, and checks. status gives the first-line status as ready, ready_with_actions, partly_ready, waiting, not_ready, or no_workspace, and exit_code gives the exit status. Each workspaces entry has id, kind (project or global), path (absolute path), source (selection source), and role (your role in that workspace); the workspace field of areas, issues, notes, and checks refers to that id. Issue numbers match those in the text output, and the issues field of each areas entry lists the numbers its line points at. A check that did not run because a check it depends on found a problem has the result not_checked. The JSON output includes every check, with or without -v. For automation, identify issues and notes by code and checks by id, not by the wording of title or message.
 
 ### Local State Permissions
 

@@ -6,10 +6,10 @@ use kapsaro_core::api::diagnostics::{
     DiagnosticBatch, DiagnosticCode, DiagnosticCompleteness, DiagnosticTruncation,
     LocalStateDiagnostic,
 };
+use kapsaro_core::api::display::is_undisplayable;
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, format_command_path, is_undisplayable, DoctorCiReadiness,
-    DoctorRequest, DoctorSelection, DoctorStrictKeyChecking, DoctorWorkspaceResolution,
-    DoctorWorkspaceSource,
+    execute_doctor_command, format_command_path, DoctorCiReadiness, DoctorRequest, DoctorSelection,
+    DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
     ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
@@ -1054,6 +1054,7 @@ mod every_public_name {
         take_local_state_warnings as _, DiagnosticBatch as _, DiagnosticCode as _,
         DiagnosticCompleteness as _, DiagnosticTruncation as _, LocalStateDiagnostic as _,
     };
+    use kapsaro_core::api::display::is_undisplayable as _;
     use kapsaro_core::api::doctor::types::{
         ActionWithheld as _, CheckOutcome as _, DeviceIssue as _, DoctorAction as _,
         DoctorArea as _, DoctorCheck as _, DoctorDeviceSummary as _, DoctorFinding as _,
@@ -1066,9 +1067,9 @@ mod every_public_name {
         Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
-        execute_doctor_command as _, format_command_path as _, is_undisplayable as _,
-        DoctorCiReadiness as _, DoctorRequest as _, DoctorSelection as _,
-        DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
+        execute_doctor_command as _, format_command_path as _, DoctorCiReadiness as _,
+        DoctorRequest as _, DoctorSelection as _, DoctorStrictKeyChecking as _,
+        DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,

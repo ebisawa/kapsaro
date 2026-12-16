@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::DoctorSelection;
-pub use crate::support::display::is_undisplayable;
+use crate::support::display::is_undisplayable;
 
 /// One thing the reader is shown to do about an issue.
 #[derive(Debug, Clone, PartialEq, Eq)]

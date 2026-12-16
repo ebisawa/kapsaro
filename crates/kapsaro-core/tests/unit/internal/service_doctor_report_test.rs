@@ -115,6 +115,18 @@ impl Scene {
         self.run_with(Ok(Some(reader.to_string())), DoctorCiReadiness::Inactive)
     }
 
+    /// Run as `reader` with the scene's workspace selected as the global one.
+    fn run_global(&self, reader: &str) -> DoctorReport {
+        let member_handle = Ok(Some(reader.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::Global, member_handle, ci);
+        request.workspaces = vec![DoctorWorkspaceResolution::Selection {
+            access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Global).unwrap(),
+            source: DoctorWorkspaceSource::Global,
+        }];
+        execute_doctor_command(request).unwrap()
+    }
+
     fn run_with_env_key(&self, member: &str, strict: bool) -> DoctorReport {
         let ci = DoctorCiReadiness::active(strict, Ok(env_identity(member)));
         self.run_with(Ok(None), ci)
@@ -554,6 +566,27 @@ fn test_report_counts_the_stores_a_reader_outside_the_workspace_still_reads() {
     assert_eq!(role(&report), ReaderRole::NonMember);
     let secrets = &report.workspaces()[0].secrets;
     assert_eq!((secrets.readable, secrets.stores), (1, 2));
+}
+
+/// A command about the global workspace names it by --global, which no
+/// command takes with -w.
+#[test]
+fn test_commands_for_the_global_workspace_name_it_by_its_flag() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE]);
+
+    let report = scene.run_global(ALICE);
+
+    let missing = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { .. })
+        )
+    });
+    assert_eq!(
+        missing.actions,
+        vec![run(&["kapsaro", "rewrap", "--global"])]
+    );
 }
 
 /// Unapproved members become one issue listing them all.

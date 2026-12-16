@@ -609,3 +609,67 @@ fn test_doctor_states_when_write_residue_is_safe_to_remove() {
     let explanation = residue["explanation"].as_str().unwrap();
     assert!(explanation.contains(precondition), "{explanation}");
 }
+
+/// The local state line of the -v paths that a doctor run printed.
+#[cfg(unix)]
+fn find_local_state_path_line(output: &[u8]) -> String {
+    let text = String::from_utf8(output.to_vec()).unwrap();
+    let line = text.lines().find(|line| line.starts_with("  local state "));
+    line.unwrap_or_else(|| panic!("no local state path:\n{text}"))
+        .to_string()
+}
+
+/// -v names where the local state root was chosen from: the --home option
+/// when one was given.
+#[cfg(unix)]
+#[test]
+fn test_doctor_verbose_names_home_option_as_the_local_state_source() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("-v")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(home_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env_remove("KAPSARO_HOME")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+
+    let line = find_local_state_path_line(&output.stdout);
+    assert!(
+        line.contains(&home_dir.path().display().to_string()),
+        "{line}"
+    );
+    assert!(line.ends_with("   --home"), "{line}");
+}
+
+/// -v names KAPSARO_HOME as the source when the root came from it.
+#[cfg(unix)]
+#[test]
+fn test_doctor_verbose_names_kapsaro_home_as_the_local_state_source() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("-v")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+
+    let line = find_local_state_path_line(&output.stdout);
+    assert!(
+        line.contains(&home_dir.path().display().to_string()),
+        "{line}"
+    );
+    assert!(line.ends_with("   KAPSARO_HOME"), "{line}");
+}

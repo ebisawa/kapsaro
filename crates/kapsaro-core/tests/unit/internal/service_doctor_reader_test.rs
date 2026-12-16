@@ -63,3 +63,30 @@ fn test_rewrap_member_is_named_by_the_roster_not_by_the_signature() {
 
     assert_eq!(member.as_deref(), Some("bob"));
 }
+
+/// Once the last signer has left, the reader asks an active member who can
+/// open every store, since re-encrypting reads each one.
+#[test]
+fn test_rewrap_member_is_one_who_reads_every_store_once_the_signer_has_left() {
+    let departed = member_key("dave", &kid_of("dave"));
+    let stores = vec![
+        store(departed.clone(), &[READER, "carol"]),
+        store(departed, &["bob", "carol"]),
+    ];
+    let workspace = view(&[READER, "bob", "carol"], stores);
+
+    let member = workspace.select_rewrap_member(Some(READER), workspace.stores.first());
+
+    assert_eq!(member.as_deref(), Some("carol"));
+}
+
+/// With no other active member there is nobody to ask.
+#[test]
+fn test_rewrap_member_is_nobody_when_the_reader_is_the_only_active_member() {
+    let departed = member_key("dave", &kid_of("dave"));
+    let workspace = view(&[READER], vec![store(departed, &[READER])]);
+
+    let member = workspace.select_rewrap_member(Some(READER), workspace.stores.first());
+
+    assert_eq!(member, None);
+}

@@ -863,11 +863,14 @@ pub(super) fn check_missing_active_kid(member_handle: &str) -> DoctorCheck {
     )
 }
 
-/// An active key marker that cannot be read leaves open whether one is set.
+/// An active key marker that cannot be read leaves no key known to be active,
+/// so nothing can be decrypted until it is repaired.
 pub(super) fn check_unreadable_active_kid(member_handle: &str, reason: &str) -> DoctorCheck {
-    DoctorCheck::not_checked(
+    DoctorCheck::issue(
         "keystore.active_key",
-        DoctorArea::Key,
+        KeyIssue::ActiveKeySettingUnreadable {
+            member: member_handle.to_string(),
+        },
         DoctorSubject::Member(member_handle.to_string()),
         "Active key could not be read",
     )

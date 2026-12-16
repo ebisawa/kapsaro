@@ -1014,7 +1014,8 @@ mod every_public_name {
         CheckOutcome as _, DeviceIssue as _, DoctorArea as _, DoctorCheck as _, DoctorFinding as _,
         DoctorIssueKind as _, DoctorMemberKey as _, DoctorNoteKind as _, DoctorReason as _,
         DoctorReport as _, DoctorSubject as _, KeyIssue as _, MemberIssue as _, OverallState as _,
-        SecretIssue as _, Severity as _, TrustStoreFault as _, WorkspaceIssue as _,
+        SecretIssue as _, Severity as _, TrustStoreFault as _, UnsafeEntryReason as _,
+        WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,

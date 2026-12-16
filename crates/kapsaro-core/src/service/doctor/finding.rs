@@ -138,6 +138,8 @@ pub enum KeyIssue {
     NoMemberKey { member: String },
     /// The owner has no active key.
     NoActiveKey { member: String },
+    /// The owner's active key setting cannot be read, so no key is known to be active.
+    ActiveKeySettingUnreadable { member: String },
     /// The active private key is reachable by other users and was not read.
     PrivateKeyExposed { path: String },
     /// The active private key cannot be loaded.
@@ -168,6 +170,7 @@ impl KeyIssue {
             | Self::EmptyKeystore { .. }
             | Self::NoMemberKey { .. }
             | Self::NoActiveKey { .. }
+            | Self::ActiveKeySettingUnreadable { .. }
             | Self::PrivateKeyExposed { .. }
             | Self::PrivateKeyUnloadable { .. }
             | Self::ActiveKeyExpired { .. }
@@ -206,6 +209,8 @@ pub enum MemberIssue {
     },
     /// A member key has expired.
     KeyExpired { member: String, expires_at: String },
+    /// A member key's expiry cannot be determined.
+    KeyExpiryUnknown { member: String, path: String },
     /// A member's GitHub binding does not match the account's SSH keys.
     GithubVerificationFailed { member: String },
     /// An active member is not in the reader's local approval cache.
@@ -225,6 +230,7 @@ impl MemberIssue {
             | Self::IncomingMemberFileInvalid { .. }
             | Self::DuplicateKid { .. }
             | Self::KeyExpired { .. }
+            | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. } => Severity::MustFix,
         }
     }
@@ -254,6 +260,8 @@ pub enum SecretIssue {
         signer: String,
         active_member: String,
     },
+    /// A store's recipients could not be read, so who can decrypt it is unknown.
+    RecipientsUninspectable { store: String },
     /// Active members are missing from a store's recipients.
     MissingRecipients {
         store: String,
@@ -273,6 +281,8 @@ pub enum SecretIssue {
     },
     /// A store records recipients that were removed and may know its values.
     DisclosureHistory { store: String, removed: usize },
+    /// A store's disclosure history could not be read, so who may know its values is unknown.
+    DisclosureHistoryUninspectable { store: String },
 }
 
 impl SecretIssue {
@@ -286,8 +296,10 @@ impl SecretIssue {
             | Self::StoreDamaged { .. }
             | Self::SignerNotActive { .. }
             | Self::SignerHandleConflict { .. }
+            | Self::RecipientsUninspectable { .. }
             | Self::StaleRecipients { .. }
-            | Self::RecipientHandleConflict { .. } => Severity::MustFix,
+            | Self::RecipientHandleConflict { .. }
+            | Self::DisclosureHistoryUninspectable { .. } => Severity::MustFix,
         }
     }
 }
@@ -314,6 +326,11 @@ pub enum DeviceIssue {
     AncestorWritable { path: String },
     /// A local state entry is owned by another user.
     ForeignOwner { path: String },
+    /// A local state entry is one kapsaro cannot vouch for.
+    UnsafeEntry {
+        path: String,
+        reason: UnsafeEntryReason,
+    },
     /// An interrupted write left a staged entry behind.
     WriteResidue { path: String },
     /// KAPSARO_STRICT_KEY_CHECKING holds a value that cannot be read.
@@ -332,9 +349,23 @@ impl DeviceIssue {
             | Self::ConfigInvalid { .. }
             | Self::TrustStoreUnverifiable { .. }
             | Self::ForeignOwner { .. }
+            | Self::UnsafeEntry { .. }
             | Self::StrictKeyCheckingInvalid => Severity::MustFix,
         }
     }
+}
+
+/// Why a permission walk cannot vouch for an entry it reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsafeEntryReason {
+    /// The entry is of a type kapsaro never writes, such as a symlink.
+    UnexpectedType,
+    /// The entry was replaced while it was being inspected.
+    Replaced,
+    /// The entry's name cannot be decoded.
+    UndecodableName,
+    /// The entry's metadata cannot be read.
+    Unreadable,
 }
 
 /// Why a local trust store that exists could not be verified.
@@ -361,18 +392,31 @@ pub enum WorkspaceIssue {
     Unresolvable,
     /// members/active, members/incoming or secrets/ is missing.
     Incomplete { path: String },
-    /// A global workspace entry is reachable by or owned by other users.
+    /// A global workspace entry is reachable by other users.
     GlobalPermissionsExposed { path: String },
+    /// A directory above the global workspace is writable by other users.
+    GlobalAncestorWritable { path: String },
+    /// A global workspace entry is owned by another user.
+    GlobalForeignOwner { path: String },
+    /// A global workspace entry is one kapsaro cannot vouch for.
+    GlobalEntryUnsafe {
+        path: String,
+        reason: UnsafeEntryReason,
+    },
 }
 
 impl WorkspaceIssue {
     pub fn severity(&self) -> Severity {
         match self {
-            Self::GlobalPermissionsExposed { .. } => Severity::ToDo,
+            Self::GlobalPermissionsExposed { .. } | Self::GlobalAncestorWritable { .. } => {
+                Severity::ToDo
+            }
             Self::IdentityUnknown
             | Self::SelectedWorkspaceMissing { .. }
             | Self::Unresolvable
-            | Self::Incomplete { .. } => Severity::MustFix,
+            | Self::Incomplete { .. }
+            | Self::GlobalForeignOwner { .. }
+            | Self::GlobalEntryUnsafe { .. } => Severity::MustFix,
         }
     }
 }

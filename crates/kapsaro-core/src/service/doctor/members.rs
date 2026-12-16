@@ -419,7 +419,7 @@ fn check_member_expiry(member_handle: &str, path: &Path, public_key: &PublicKey)
     build_member_expiry_check(member_handle, path, result)
 }
 
-/// Grade a member key's expiry; an expiry that cannot be read leaves the check undone.
+/// Grade a member key's expiry; an expiry that cannot be read is as unusable as an expired one.
 pub(super) fn build_member_expiry_check(
     member_handle: &str,
     path: &Path,
@@ -427,7 +427,7 @@ pub(super) fn build_member_expiry_check(
 ) -> DoctorCheck {
     let status = match result {
         Ok(status) => status,
-        Err(error) => return build_unknown_member_expiry_check(path, &error),
+        Err(error) => return build_unknown_member_expiry_check(member_handle, path, &error),
     };
     let member = member_handle.to_string();
     let subject = DoctorSubject::Member(member.clone());
@@ -457,11 +457,19 @@ pub(super) fn build_member_expiry_check(
     DoctorCheck::issue("key.expiry", kind, subject, message).with_reason(reason)
 }
 
-fn build_unknown_member_expiry_check(path: &Path, error: &Error) -> DoctorCheck {
-    DoctorCheck::not_checked(
+fn build_unknown_member_expiry_check(
+    member_handle: &str,
+    path: &Path,
+    error: &Error,
+) -> DoctorCheck {
+    let shown = format_path_relative_to_cwd(path);
+    DoctorCheck::issue(
         "key.expiry",
-        DoctorArea::Members,
-        DoctorSubject::Path(format_path_relative_to_cwd(path)),
+        MemberIssue::KeyExpiryUnknown {
+            member: member_handle.to_string(),
+            path: shown.clone(),
+        },
+        DoctorSubject::Path(shown),
         "Key expiry could not be checked",
     )
     .with_reason(error.format_user_message())

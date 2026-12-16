@@ -49,7 +49,8 @@ fn test_doctor_distinguishes_global_permissions_from_unsafe_entries() {
             && check.rule.as_deref() == Some("W_GLOBAL_WORKSPACE_PERMISSIONS")));
     assert!(checks
         .iter()
-        .any(|check| grade(&check.outcome) == Grade::NotChecked && check.rule.is_none()));
+        .any(|check| grade(&check.outcome) == Grade::MustFix
+            && check.rule.as_deref() == Some("W_GLOBAL_WORKSPACE_PERMISSIONS")));
     assert_eq!(
         std::fs::metadata(&exposed).unwrap().permissions().mode() & 0o777,
         0o644

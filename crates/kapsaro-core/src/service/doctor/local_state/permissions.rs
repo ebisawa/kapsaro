@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::error::codes::{LOCAL_STATE_ANCESTOR_OWNER_RULE, LOCAL_STATE_PERMISSIONS_RULE};
-use crate::service::doctor::finding::{DeviceIssue, DoctorArea, DoctorNoteKind};
+use crate::service::doctor::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, UnsafeEntryReason};
 use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::permission::{
     collect_local_state_tree_violations, walk_local_state_ancestry, AncestorOwnerFinding,
@@ -155,16 +155,48 @@ fn build_violation_check(violation: &PermissionViolation) -> DoctorCheck {
     )
 }
 
-/// Grade one permission finding.
+/// What one permission finding means for the reader, in local state and in
+/// the global workspace alike.
 ///
-/// Local state another account owns is not protected whatever its mode says:
-/// that account can rewrite or replace it at any moment, and the operator
-/// cannot repair it from their own session, so it must be fixed. A mode that
-/// lets others in, on an entry or on a directory above the root, is to be
-/// fixed by the operator. An entry or an ancestor the walk could not read, an
-/// entry replaced during an ordinary concurrent write, and a scan that ran out
-/// of budget mean the check did not reach the entry rather than that it found
-/// something there.
+/// A mode that lets others in, on an entry or on a directory above the root,
+/// is for the operator to tighten. An entry another account owns is not
+/// protected whatever its mode says: that account can rewrite or replace it at
+/// any moment. An entry the walk reached but cannot vouch for (a type kapsaro
+/// never writes, an entry swapped mid-inspection, a name that does not decode,
+/// metadata that cannot be read) is unsafe for the same reason, so it must be
+/// fixed rather than passed over. Only an ancestry that could not be walked and
+/// a scan that ran out of budget leave the entries unreached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::service::doctor) enum PermissionGrade {
+    Exposed,
+    AncestorWritable,
+    ForeignOwner,
+    Unsafe(UnsafeEntryReason),
+    Unreached,
+}
+
+impl From<PermissionViolationKind> for PermissionGrade {
+    fn from(kind: PermissionViolationKind) -> Self {
+        match kind {
+            PermissionViolationKind::InsecureMode => Self::Exposed,
+            PermissionViolationKind::InsecureAncestor => Self::AncestorWritable,
+            PermissionViolationKind::ForeignOwner => Self::ForeignOwner,
+            PermissionViolationKind::UnexpectedEntryType => {
+                Self::Unsafe(UnsafeEntryReason::UnexpectedType)
+            }
+            PermissionViolationKind::ReplacedEntry => Self::Unsafe(UnsafeEntryReason::Replaced),
+            PermissionViolationKind::UndecodableName => {
+                Self::Unsafe(UnsafeEntryReason::UndecodableName)
+            }
+            PermissionViolationKind::Unreadable => Self::Unsafe(UnsafeEntryReason::Unreadable),
+            PermissionViolationKind::UnreadableAncestor
+            | PermissionViolationKind::UnresolvableAncestry
+            | PermissionViolationKind::IncompleteScan => Self::Unreached,
+        }
+    }
+}
+
+/// Grade one local state permission finding as [`PermissionGrade`] reads it.
 pub(in crate::service::doctor) fn build_permission_check(
     kind: PermissionViolationKind,
     subject: DoctorSubject,
@@ -172,34 +204,19 @@ pub(in crate::service::doctor) fn build_permission_check(
 ) -> DoctorCheck {
     let message = violation_message(kind);
     let path = subject.as_str().to_string();
-    let check = match kind {
-        PermissionViolationKind::InsecureMode => DoctorCheck::issue(
-            CHECK_ID,
-            DeviceIssue::LocalStateExposed { path },
-            subject,
-            message,
-        ),
-        PermissionViolationKind::InsecureAncestor => DoctorCheck::issue(
-            CHECK_ID,
-            DeviceIssue::AncestorWritable { path },
-            subject,
-            message,
-        ),
-        PermissionViolationKind::ForeignOwner => DoctorCheck::issue(
-            CHECK_ID,
-            DeviceIssue::ForeignOwner { path },
-            subject,
-            message,
-        ),
-        PermissionViolationKind::Unreadable
-        | PermissionViolationKind::UndecodableName
-        | PermissionViolationKind::UnexpectedEntryType
-        | PermissionViolationKind::ReplacedEntry
-        | PermissionViolationKind::UnreadableAncestor
-        | PermissionViolationKind::UnresolvableAncestry
-        | PermissionViolationKind::IncompleteScan => {
-            DoctorCheck::not_checked(CHECK_ID, DoctorArea::Device, subject, message)
-        }
+    let issue = match PermissionGrade::from(kind) {
+        PermissionGrade::Exposed => Some(DeviceIssue::LocalStateExposed { path }),
+        PermissionGrade::AncestorWritable => Some(DeviceIssue::AncestorWritable { path }),
+        PermissionGrade::ForeignOwner => Some(DeviceIssue::ForeignOwner { path }),
+        PermissionGrade::Unsafe(cause) => Some(DeviceIssue::UnsafeEntry {
+            path,
+            reason: cause,
+        }),
+        PermissionGrade::Unreached => None,
+    };
+    let check = match issue {
+        Some(issue) => DoctorCheck::issue(CHECK_ID, issue, subject, message),
+        None => DoctorCheck::not_checked(CHECK_ID, DoctorArea::Device, subject, message),
     };
     check
         .with_reason(reason)

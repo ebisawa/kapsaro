@@ -12,8 +12,8 @@ use super::artifacts::{
     build_damaged_artifact_check, build_disclosure_history_check, build_discovered_check,
     build_hpke_suite_check, build_recipient_handle_mismatch_check, build_recipient_set_checks,
     build_signature_alg_check, build_signer_active_check, build_skipped_entry_check,
-    build_unreadable_active_members_check, build_unreadable_artifact_check, check_artifact_format,
-    check_valid_artifact_signature,
+    build_uninspectable_recipients_check, build_unreadable_active_members_check,
+    build_unreadable_artifact_check, check_artifact_format, check_valid_artifact_signature,
 };
 use super::build_inspection_failure;
 use super::ci::{check_ci_readiness, DoctorCiReadiness, DoctorStrictKeyChecking};
@@ -252,33 +252,67 @@ fn workspace_rows() -> Vec<Row> {
             ToDo,
             WORKSPACE,
             "global_workspace.permissions: entry reachable by others",
-            build_global_permission_check(
-                PermissionViolationKind::InsecureMode,
-                &path("/g/secrets"),
-                "mode",
-            ),
+            global_permission(PermissionViolationKind::InsecureMode),
         ),
         row(
             ToDo,
             WORKSPACE,
+            "global_workspace.permissions: ancestor writable by others",
+            global_permission(PermissionViolationKind::InsecureAncestor),
+        ),
+        row(
+            MustFix,
+            WORKSPACE,
             "global_workspace.permissions: entry owned by another user",
-            build_global_permission_check(
-                PermissionViolationKind::ForeignOwner,
-                &path("/g/secrets"),
-                "owner",
-            ),
+            global_permission(PermissionViolationKind::ForeignOwner),
+        ),
+        row(
+            MustFix,
+            WORKSPACE,
+            "global_workspace.permissions: entry could not be read",
+            global_permission(PermissionViolationKind::Unreadable),
+        ),
+        row(
+            MustFix,
+            WORKSPACE,
+            "global_workspace.permissions: undecodable entry name",
+            global_permission(PermissionViolationKind::UndecodableName),
+        ),
+        row(
+            MustFix,
+            WORKSPACE,
+            "global_workspace.permissions: unexpected entry type",
+            global_permission(PermissionViolationKind::UnexpectedEntryType),
+        ),
+        row(
+            MustFix,
+            WORKSPACE,
+            "global_workspace.permissions: entry replaced during scan",
+            global_permission(PermissionViolationKind::ReplacedEntry),
         ),
         row(
             NotChecked,
             WORKSPACE,
-            "global_workspace.permissions: entry could not be read",
-            build_global_permission_check(
-                PermissionViolationKind::Unreadable,
-                &path("/g/secrets"),
-                "unreadable",
-            ),
+            "global_workspace.permissions: ancestor unreadable",
+            global_permission(PermissionViolationKind::UnreadableAncestor),
+        ),
+        row(
+            NotChecked,
+            WORKSPACE,
+            "global_workspace.permissions: ancestry unresolvable",
+            global_permission(PermissionViolationKind::UnresolvableAncestry),
+        ),
+        row(
+            NotChecked,
+            WORKSPACE,
+            "global_workspace.permissions: scan stopped at its bounds",
+            global_permission(PermissionViolationKind::IncompleteScan),
         ),
     ]
+}
+
+fn global_permission(kind: PermissionViolationKind) -> DoctorCheck {
+    build_global_permission_check(kind, &path("/g/secrets"), "reason")
 }
 
 fn local_state_rows() -> Vec<Row> {
@@ -370,19 +404,19 @@ fn local_state_rows() -> Vec<Row> {
             build_unscanned_check(&base),
         ),
         row(
-            NotChecked,
+            MustFix,
             DEVICE,
             "local_state.permissions: entry unreadable",
             build_permission_check(PermissionViolationKind::Unreadable, subject(), "unreadable"),
         ),
         row(
-            NotChecked,
+            MustFix,
             DEVICE,
             "local_state.permissions: undecodable entry name",
             build_permission_check(PermissionViolationKind::UndecodableName, subject(), "name"),
         ),
         row(
-            NotChecked,
+            MustFix,
             DEVICE,
             "local_state.permissions: unexpected entry type",
             build_permission_check(
@@ -392,7 +426,7 @@ fn local_state_rows() -> Vec<Row> {
             ),
         ),
         row(
-            NotChecked,
+            MustFix,
             DEVICE,
             "local_state.permissions: entry replaced during scan",
             build_permission_check(
@@ -566,7 +600,7 @@ fn keystore_rows() -> Vec<Row> {
             check_missing_active_kid(ALICE_MEMBER_HANDLE),
         ),
         row(
-            NotChecked,
+            MustFix,
             KEY,
             "keystore.active_key: marker unreadable",
             check_unreadable_active_kid(ALICE_MEMBER_HANDLE, "corrupt"),
@@ -711,13 +745,23 @@ fn trust_store_rows() -> Vec<Row> {
     ]
 }
 
-/// A workspace whose active directory holds a document under another member's name.
-fn renamed_member_checks() -> Vec<DoctorCheck> {
+/// The member checks of a workspace holding alice and bob as fixtures.
+fn fixture_member_checks() -> Vec<DoctorCheck> {
+    let (_home, workspace) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
+    check_members(access.directory()).unwrap()
+}
+
+/// A workspace whose `status` directory holds alice's document under another
+/// member's name.
+fn renamed_member_checks(status: &str) -> Vec<DoctorCheck> {
     let (_home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
-    let active = workspace.join("members/active");
     fs::rename(
-        active.join(format!("{ALICE_MEMBER_HANDLE}.json")),
-        active.join("mallory.json"),
+        workspace
+            .join("members/active")
+            .join(format!("{ALICE_MEMBER_HANDLE}.json")),
+        workspace.join("members").join(status).join("mallory.json"),
     )
     .unwrap();
     let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
@@ -777,7 +821,7 @@ fn members_rows() -> Vec<Row> {
             MustFix,
             MEMBERS,
             "members.active.file: file stem differs from subject handle",
-            only(renamed_member_checks(), "members.active.file"),
+            only(renamed_member_checks("active"), "members.active.file"),
         ),
         row(
             Grade::Ok,
@@ -798,6 +842,12 @@ fn members_rows() -> Vec<Row> {
             ),
         ),
         row(
+            MustFix,
+            MEMBERS,
+            "members.incoming.file: file stem differs from subject handle",
+            only(renamed_member_checks("incoming"), "members.incoming.file"),
+        ),
+        row(
             Grade::Ok,
             MEMBERS,
             "members.incoming.empty: no incoming member",
@@ -808,6 +858,12 @@ fn members_rows() -> Vec<Row> {
             MEMBERS,
             "members.incoming.pending: incoming member waiting",
             check_pending_incoming_members(vec![BOB_MEMBER_HANDLE.to_string()]),
+        ),
+        row(
+            Grade::Ok,
+            MEMBERS,
+            "members.kid_unique: every kid distinct",
+            only(fixture_member_checks(), "members.kid_unique"),
         ),
         row(
             MustFix,
@@ -851,7 +907,7 @@ fn members_rows() -> Vec<Row> {
             })),
         ),
         row(
-            NotChecked,
+            MustFix,
             MEMBERS,
             "key.expiry: expiry undeterminable",
             expiry(Err(io_error(None))),
@@ -1034,6 +1090,12 @@ fn artifact_rows() -> Vec<Row> {
         row(
             MustFix,
             SECRETS,
+            "artifact.recipients_active: recipients uninspectable",
+            build_uninspectable_recipients_check(store, &subject(), &io_error(None)),
+        ),
+        row(
+            MustFix,
+            SECRETS,
             "artifact.recipient_handle: handle label conflicts",
             build_recipient_handle_mismatch_check(store, &mismatch, &subject()),
         ),
@@ -1050,7 +1112,7 @@ fn artifact_rows() -> Vec<Row> {
             disclosure(Ok(2)),
         ),
         row(
-            NotChecked,
+            MustFix,
             SECRETS,
             "disclosure_history.present: history unreadable",
             disclosure(Err(io_error(None))),
@@ -1189,7 +1251,7 @@ fn test_every_doctor_situation_has_its_result_severity_and_area() {
 /// The renamed member document is reported as the handle mismatch it is.
 #[test]
 fn test_renamed_member_file_names_the_handle_mismatch() {
-    let check = only(renamed_member_checks(), "members.active.file");
+    let check = only(renamed_member_checks("active"), "members.active.file");
     assert!(
         check
             .reason_line()

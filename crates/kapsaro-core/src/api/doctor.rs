@@ -12,7 +12,8 @@ pub use crate::service::doctor::{
 pub mod types {
     pub use crate::service::doctor::finding::{
         DeviceIssue, DoctorArea, DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind,
-        KeyIssue, MemberIssue, SecretIssue, Severity, TrustStoreFault, WorkspaceIssue,
+        KeyIssue, MemberIssue, SecretIssue, Severity, TrustStoreFault, UnsafeEntryReason,
+        WorkspaceIssue,
     };
     pub use crate::service::doctor::types::{
         CheckOutcome, DoctorCheck, DoctorReason, DoctorReport, DoctorSubject, DoctorTarget,

@@ -7,6 +7,8 @@
 use std::path::Path;
 
 use super::finding::{DoctorArea, DoctorNoteKind, WorkspaceIssue};
+#[cfg(unix)]
+use super::local_state::permissions::PermissionGrade;
 use super::types::{DoctorCheck, DoctorSubject};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
 use crate::error::codes::GLOBAL_WORKSPACE_PERMISSIONS_RULE;
@@ -170,11 +172,7 @@ fn check_global_permissions(_directory: &AnchoredDir) -> Vec<DoctorCheck> {
     Vec::new()
 }
 
-/// Grade one global workspace permission finding.
-///
-/// A mode or an owner that lets someone else in is the deviation the global
-/// workspace is checked for. An entry the walk could not judge says the check
-/// did not reach it rather than that something is wrong there.
+/// Grade one global workspace permission finding as [`PermissionGrade`] reads it.
 #[cfg(unix)]
 pub(super) fn build_global_permission_check(
     kind: PermissionViolationKind,
@@ -182,32 +180,26 @@ pub(super) fn build_global_permission_check(
     message: &str,
 ) -> DoctorCheck {
     let shown = format_path_relative_to_cwd(path);
-    match kind {
-        PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => {
-            DoctorCheck::issue(
+    let subject = DoctorSubject::Path(shown.clone());
+    let issue = match PermissionGrade::from(kind) {
+        PermissionGrade::Exposed => WorkspaceIssue::GlobalPermissionsExposed { path: shown },
+        PermissionGrade::AncestorWritable => WorkspaceIssue::GlobalAncestorWritable { path: shown },
+        PermissionGrade::ForeignOwner => WorkspaceIssue::GlobalForeignOwner { path: shown },
+        PermissionGrade::Unsafe(reason) => WorkspaceIssue::GlobalEntryUnsafe {
+            path: shown,
+            reason,
+        },
+        PermissionGrade::Unreached => {
+            return DoctorCheck::not_checked(
                 "global_workspace.permissions",
-                WorkspaceIssue::GlobalPermissionsExposed {
-                    path: shown.clone(),
-                },
-                DoctorSubject::Path(shown),
+                DoctorArea::Workspace,
+                subject,
                 message,
             )
-            .with_rule(Some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
         }
-        PermissionViolationKind::Unreadable
-        | PermissionViolationKind::UndecodableName
-        | PermissionViolationKind::UnexpectedEntryType
-        | PermissionViolationKind::ReplacedEntry
-        | PermissionViolationKind::UnreadableAncestor
-        | PermissionViolationKind::InsecureAncestor
-        | PermissionViolationKind::UnresolvableAncestry
-        | PermissionViolationKind::IncompleteScan => DoctorCheck::not_checked(
-            "global_workspace.permissions",
-            DoctorArea::Workspace,
-            DoctorSubject::Path(shown),
-            message,
-        ),
-    }
+    };
+    DoctorCheck::issue("global_workspace.permissions", issue, subject, message)
+        .with_rule(Some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
 }
 
 fn is_gitless_layout(workspace_root: &Path) -> bool {

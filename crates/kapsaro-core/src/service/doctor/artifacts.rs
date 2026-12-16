@@ -384,15 +384,7 @@ fn check_recipients(
 ) -> Vec<DoctorCheck> {
     let evidence = match artifact_recipient_evidence(content) {
         Ok(evidence) => evidence,
-        Err(error) => {
-            return vec![DoctorCheck::not_checked(
-                "artifact.recipients_active",
-                DoctorArea::Secrets,
-                subject.clone(),
-                "Artifact recipients could not be inspected",
-            )
-            .with_reason(error.format_user_message())]
-        }
+        Err(error) => return vec![build_uninspectable_recipients_check(store, subject, &error)],
     };
 
     let mut checks = Vec::new();
@@ -406,6 +398,23 @@ fn check_recipients(
     let (missing, stale) = collect_recipient_differences(&evidence, active_members_by_kid);
     checks.extend(build_recipient_set_checks(store, subject, missing, stale));
     checks
+}
+
+/// Recipients that cannot be read leave unknown who can decrypt the store.
+pub(super) fn build_uninspectable_recipients_check(
+    store: &str,
+    subject: &DoctorSubject,
+    error: &Error,
+) -> DoctorCheck {
+    DoctorCheck::issue(
+        "artifact.recipients_active",
+        SecretIssue::RecipientsUninspectable {
+            store: store.to_string(),
+        },
+        subject.clone(),
+        "Artifact recipients could not be inspected",
+    )
+    .with_reason(error.format_user_message())
 }
 
 pub(super) fn build_recipient_handle_mismatch_check(
@@ -534,7 +543,8 @@ fn format_member_keys(members: &[DoctorMemberKey]) -> String {
         .join(", ")
 }
 
-/// Grade a store's disclosure history: removed members may know its values.
+/// Grade a store's disclosure history: removed members may know its values,
+/// and a history that cannot be read leaves unknown who does.
 pub(super) fn build_disclosure_history_check(
     store: &str,
     subject: &DoctorSubject,
@@ -557,9 +567,11 @@ pub(super) fn build_disclosure_history_check(
             "Disclosure history is present",
         )
         .with_reason(format!("{removed} removed recipient record(s)")),
-        Err(error) => DoctorCheck::not_checked(
+        Err(error) => DoctorCheck::issue(
             "disclosure_history.present",
-            DoctorArea::Secrets,
+            SecretIssue::DisclosureHistoryUninspectable {
+                store: store.to_string(),
+            },
             subject.clone(),
             "Disclosure history could not be inspected",
         )

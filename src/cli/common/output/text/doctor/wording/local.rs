@@ -33,6 +33,12 @@ const WORKSPACE_UNRESOLVABLE: FixedWording =
 const WORKSPACE_INCOMPLETE: FixedWording = FixedWording::new("The workspace is incomplete")
     .explain("members/active, members/incoming or secrets/ is missing.")
     .phrase("incomplete");
+/// The file is named by the chmod offered with it; a key directory path in
+/// the title would not fit an 80-column terminal.
+const PRIVATE_KEY_FILE_EXPOSED: FixedWording =
+    FixedWording::new("A private key file can be read by other users")
+        .explain("Whoever can read a private key holds it, active or not.")
+        .phrase("a private key can be read by other users");
 const RESIDUE_PRECONDITION: &str =
     "Check that no other kapsaro command is running before you remove it.";
 
@@ -49,7 +55,7 @@ pub(super) fn build_device_wording(
         DeviceIssue::ConfigInvalid { path } => build_config_wording(context, path),
         DeviceIssue::TrustStoreUnverifiable { fault, .. } => build_trust_store_wording(*fault),
         DeviceIssue::LocalStateExposed { path } => build_exposed_wording(context, path),
-        DeviceIssue::PrivateKeyFileExposed { path } => build_private_key_wording(context, path),
+        DeviceIssue::PrivateKeyFileExposed { .. } => PRIVATE_KEY_FILE_EXPOSED.build(),
         DeviceIssue::AncestorWritable { path } => {
             build_writable_ancestor_wording(context, path, "your local state")
         }
@@ -172,13 +178,6 @@ fn build_exposed_wording(context: &WordingContext<'_>, path: &Path) -> IssueWord
     };
     IssueWording::new(format!("{title} can be read by other users"))
         .phrase(format!("{phrase} can be read by other users"))
-}
-
-fn build_private_key_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
-    let path = context.text.paths.format_home(path);
-    IssueWording::new(format!("{path} can be read by other users"))
-        .explain("Whoever can read a private key holds it, active or not.")
-        .phrase("a private key can be read by other users")
 }
 
 fn format_trust_store_fault(fault: TrustStoreFault) -> &'static str {

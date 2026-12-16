@@ -4,8 +4,7 @@
 //! The Start block the doctor text output shows where there is no workspace.
 //! Lists the ways in, repeating the --home and -m the caller gave so each command acts on the same local state.
 
-use std::path::Path;
-
+use kapsaro_core::api::doctor::format_command_path;
 use kapsaro_core::api::doctor::types::ActionWithheld;
 
 use super::context::TextContext;
@@ -80,7 +79,10 @@ fn format_start_command(
         .collect();
     if let Some(home) = selection.home.as_deref() {
         argv.push("--home".to_string());
-        argv.push(derive_path_word(context, home)?);
+        argv.push(format_command_path(
+            home,
+            context.options.current_dir.as_deref(),
+        )?);
     }
     if let Some(member) = selection.member_handle.as_deref() {
         argv.push("-m".to_string());
@@ -88,15 +90,4 @@ fn format_start_command(
     }
     argv.extend(scope.iter().map(ToString::to_string));
     format_shell_command(&argv, context.options.home_dir.as_deref())
-}
-
-/// A path the caller gave, relative to the working directory when it lies below it.
-fn derive_path_word(context: &TextContext<'_>, path: &Path) -> Result<String, ActionWithheld> {
-    let cwd = context.options.current_dir.as_deref();
-    let relative = cwd
-        .and_then(|cwd| path.strip_prefix(cwd).ok())
-        .filter(|relative| !relative.as_os_str().is_empty());
-    (relative.unwrap_or(path).to_str())
-        .map(ToString::to_string)
-        .ok_or(ActionWithheld::UndecodableName)
 }

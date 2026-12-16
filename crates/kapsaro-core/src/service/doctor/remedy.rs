@@ -4,7 +4,7 @@
 //! The actions each issue kind offers, chosen by what the reader can do.
 //! A command is offered to the reader only when running it resolves the issue.
 
-use super::action::{build_argv, build_path_command, ActionList, Argv, CommandOptions};
+use super::action::{build_argv, ActionList, Argv, CommandOptions};
 use super::artifacts::StoreFacts;
 use super::finding::{
     DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
@@ -39,8 +39,10 @@ pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>
         DoctorIssueKind::Key(issue) => derive_key_actions(issue, context, &mut list),
         DoctorIssueKind::Members(issue) => derive_member_actions(issue, context, &mut list),
         DoctorIssueKind::Secrets(issue) => derive_secret_actions(issue, context, &mut list),
-        DoctorIssueKind::Device(issue) => derive_device_actions(issue, &mut list),
-        DoctorIssueKind::Workspace(issue) => derive_workspace_actions(issue, &mut list),
+        DoctorIssueKind::Device(issue) => derive_device_actions(issue, context.options, &mut list),
+        DoctorIssueKind::Workspace(issue) => {
+            derive_workspace_actions(issue, context.options, &mut list)
+        }
     }
     list
 }
@@ -58,7 +60,7 @@ fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut 
             list.run(build_kapsaro(&["key", "activate"], options));
         }
         KeyIssue::PrivateKeyExposed { path } => {
-            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
+            list.run(context.options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         _ => {}
     }
@@ -118,7 +120,8 @@ fn derive_incoming_actions(
 
 fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
     if let SecretIssue::StoreDamaged { path, .. } = issue {
-        list.find(build_path_command(&["git", "log", "--oneline", "--"], path));
+        let words = ["git", "log", "--oneline", "--"];
+        list.find(context.options.build_path_command(&words, path));
         return;
     }
     let Some(workspace) = context.workspace else {
@@ -222,21 +225,25 @@ fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
     })
 }
 
-fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
+fn derive_device_actions(issue: &DeviceIssue, options: &CommandOptions, list: &mut ActionList) {
     match issue {
         DeviceIssue::LocalStateExposed { path } | DeviceIssue::PrivateKeyFileExposed { path } => {
-            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
+            list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {
-            list.run(build_path_command(&["rm", "-r", "--"], path));
+            list.run(options.build_path_command(&["rm", "-r", "--"], path));
         }
         _ => {}
     }
 }
 
-fn derive_workspace_actions(issue: &WorkspaceIssue, list: &mut ActionList) {
+fn derive_workspace_actions(
+    issue: &WorkspaceIssue,
+    options: &CommandOptions,
+    list: &mut ActionList,
+) {
     if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
-        list.run(build_path_command(&RESTRICT_TO_OWNER, path));
+        list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
     }
 }
 

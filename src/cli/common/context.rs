@@ -492,7 +492,8 @@ impl CliContext {
             .map_err(Error::build_config_error)
     }
 
-    fn current_dir(&self) -> Result<&Path> {
+    /// The working directory the command started in.
+    pub(crate) fn current_dir(&self) -> Result<&Path> {
         self.current_dir.as_deref().map_err(|error| {
             Error::build_config_error(format!("Failed to get current directory: {error}"))
         })

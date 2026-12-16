@@ -39,6 +39,7 @@ fn test_doctor_distinguishes_global_permissions_from_unsafe_entries() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     let checks: Vec<_> = report
@@ -102,6 +103,7 @@ fn test_doctor_reports_both_workspace_targets_and_common_state_once() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     assert_eq!(report.targets().len(), 3);
@@ -151,6 +153,7 @@ fn test_doctor_merges_alias_targets_and_retains_global_kind_and_sources() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     assert_eq!(report.targets().len(), 2);
@@ -188,6 +191,7 @@ fn test_doctor_continues_workspace_checks_after_local_and_global_resolution_fail
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     assert_eq!(report.exit_code(), 1);
@@ -223,6 +227,7 @@ fn test_doctor_keeps_selected_root_after_path_replacement() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     assert!(report
@@ -247,6 +252,7 @@ fn test_doctor_keeps_local_state_selected_before_path_replacement() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     assert!(report
@@ -288,6 +294,7 @@ fn test_doctor_reports_selected_workspace_structure_failure() {
             ci: DoctorCiReadiness::Inactive,
             selection: DoctorSelection::default(),
             workspace_creatable: false,
+            current_dir: None,
         })
         .unwrap();
         assert!(
@@ -329,6 +336,7 @@ fn test_doctor_reports_empty_incoming_as_ok() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
 
@@ -356,6 +364,7 @@ fn test_doctor_reports_auto_detected_workspace_source() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
 
@@ -385,6 +394,7 @@ fn test_doctor_uses_unresolved_workspace_and_continues_diagnostics() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
 
@@ -415,6 +425,7 @@ fn test_doctor_reports_workspace_resolution_failure_and_continues_diagnostics() 
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
 

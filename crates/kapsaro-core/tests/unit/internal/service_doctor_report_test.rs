@@ -173,6 +173,7 @@ impl Scene {
             ci,
             selection: DoctorSelection::default(),
             workspace_creatable: false,
+            current_dir: None,
         }
     }
 }
@@ -463,6 +464,29 @@ fn test_key_command_repeats_the_selected_home_and_member() {
     );
 }
 
+/// A path an offered command repeats is spelled against the working directory
+/// the caller started in, which the request names.
+#[test]
+fn test_offered_commands_spell_paths_against_the_callers_working_directory() {
+    let scene = Scene::new(&[ALICE]);
+    fs::remove_file(scene.home.path().join("keys").join(ALICE).join("active")).unwrap();
+    let member_handle = Ok(Some(ALICE.to_string()));
+    let ci = DoctorCiReadiness::Inactive;
+    let mut request = scene.build_request(DoctorWorkspaceSource::Cli, member_handle, ci);
+    request.selection = scene.selection(ALICE);
+    request.current_dir = scene.home.path().parent().map(Path::to_path_buf);
+
+    let report = execute_doctor_command(request).unwrap();
+
+    let home = scene.home.path().file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        kapsaro_commands(&report),
+        vec![&argv(&[
+            "kapsaro", "key", "activate", "--home", home, "-m", ALICE
+        ])]
+    );
+}
+
 /// With neither a key nor a workspace, the reader is offered `kapsaro init`
 /// only where it can create the workspace, which outside a Git repository it
 /// cannot.
@@ -483,6 +507,7 @@ fn test_reader_without_a_key_or_workspace_is_offered_init_where_it_can_create_on
             ci: DoctorCiReadiness::Inactive,
             selection: DoctorSelection::default(),
             workspace_creatable,
+            current_dir: None,
         })
         .unwrap();
 

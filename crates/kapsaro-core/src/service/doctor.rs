@@ -47,6 +47,9 @@ pub struct DoctorRequest {
     /// option, finds where to create the workspace. Outside a Git repository
     /// it does not, so it is not offered there.
     pub workspace_creatable: bool,
+    /// The working directory the caller started in. Paths in the offered
+    /// commands are spelled against it, and in full when it is absent.
+    pub current_dir: Option<PathBuf>,
 }
 
 /// The targets the caller named on its command line.
@@ -74,6 +77,7 @@ impl std::fmt::Debug for DoctorRequest {
             .field("ci", &self.ci)
             .field("selection", &self.selection)
             .field("workspace_creatable", &self.workspace_creatable)
+            .field("current_dir", &self.current_dir)
             .finish()
     }
 }
@@ -151,6 +155,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         ci,
         selection,
         workspace_creatable,
+        current_dir,
     } = request;
     let mut merged = merge_workspace_targets(workspaces);
     let local_target = merged.targets.len();
@@ -175,7 +180,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         targets: merged.targets,
         local_target,
         home: local_state.ok().map(|state| state.base_dir().to_path_buf()),
-        options: CommandOptions::derive(&selection),
+        options: CommandOptions::derive(&selection, current_dir.as_deref()),
         workspace_creatable,
     };
     Ok(assemble_report(log, parts, views, reader))

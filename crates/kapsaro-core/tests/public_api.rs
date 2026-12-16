@@ -7,8 +7,9 @@ use kapsaro_core::api::diagnostics::{
     LocalStateDiagnostic,
 };
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, is_undisplayable, DoctorCiReadiness, DoctorRequest, DoctorSelection,
-    DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, format_command_path, is_undisplayable, DoctorCiReadiness,
+    DoctorRequest, DoctorSelection, DoctorStrictKeyChecking, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
     ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
@@ -137,6 +138,23 @@ fn api_exposes_use_case_modules() {
     );
 }
 
+/// A caller spells a path in a command the way a report's offered commands
+/// spell it, against the working directory the caller started in.
+#[test]
+fn test_doctor_command_paths_are_spelled_against_the_callers_directory() {
+    let path = std::path::Path::new("/home/alice/src/app/.kapsaro");
+    let current_dir = std::path::Path::new("/home/alice/src/app");
+
+    assert_eq!(
+        format_command_path(path, Some(current_dir)).unwrap(),
+        ".kapsaro"
+    );
+    assert_eq!(
+        format_command_path(path, None).unwrap(),
+        "/home/alice/src/app/.kapsaro"
+    );
+}
+
 #[test]
 fn test_doctor_request_exposes_caller_resolved_workspace() {
     let root = tempfile::TempDir::new().unwrap();
@@ -155,6 +173,7 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
             workspace: None,
         },
         workspace_creatable: true,
+        current_dir: None,
     };
     let _execute: fn(DoctorRequest) -> Result<kapsaro_core::api::doctor::types::DoctorReport> =
         execute_doctor_command;
@@ -1047,9 +1066,9 @@ mod every_public_name {
         Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
-        execute_doctor_command as _, is_undisplayable as _, DoctorCiReadiness as _,
-        DoctorRequest as _, DoctorSelection as _, DoctorStrictKeyChecking as _,
-        DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
+        execute_doctor_command as _, format_command_path as _, is_undisplayable as _,
+        DoctorCiReadiness as _, DoctorRequest as _, DoctorSelection as _,
+        DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,

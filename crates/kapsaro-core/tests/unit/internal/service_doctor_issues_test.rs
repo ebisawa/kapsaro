@@ -108,7 +108,7 @@ fn assemble(
     views: Vec<WorkspaceView>,
 ) -> (Vec<DoctorIssue>, OverallState) {
     let reader = reader();
-    let options = CommandOptions::derive(&DoctorSelection::default());
+    let options = CommandOptions::derive(&DoctorSelection::default(), None);
     let input = AssemblyInput {
         checks: &checks,
         local_target: LOCAL,

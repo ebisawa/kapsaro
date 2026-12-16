@@ -292,6 +292,7 @@ fn test_local_state_resolution_failure_preserves_its_reason() {
         ci: DoctorCiReadiness::Inactive,
         selection: DoctorSelection::default(),
         workspace_creatable: false,
+        current_dir: None,
     })
     .unwrap();
     let check = report

@@ -7,12 +7,14 @@
 use std::path::Path;
 
 use crate::error::codes::{LOCAL_STATE_ANCESTOR_OWNER_RULE, LOCAL_STATE_PERMISSIONS_RULE};
+use crate::io::keystore::paths::{get_keystore_root_from_base, is_private_key_file_path};
 use crate::service::doctor::finding::{DeviceIssue, DoctorArea, DoctorNoteKind, UnsafeEntryReason};
 use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::permission::{
     collect_local_state_tree_violations, walk_local_state_ancestry, AncestorOwnerFinding,
     LocalStateAncestryScan, PermissionViolation, PermissionViolationKind,
 };
+use crate::support::fs::relative::DirectoryFd;
 use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
 
 const CHECK_ID: &str = "local_state.permissions";
@@ -74,10 +76,11 @@ pub(super) fn check_local_state_permissions(
 ) -> Vec<DoctorCheck> {
     let mut checks = ancestry_violation_checks(base_dir, ancestry);
     if let Some(opened) = home.opened() {
+        let keystore_root = get_keystore_root_from_base(opened.path());
         checks.extend(
             collect_local_state_tree_violations(opened)
                 .iter()
-                .map(build_violation_check),
+                .map(|violation| build_tree_violation_check(&keystore_root, violation)),
         );
     }
     append_tree_scan_verdict(base_dir, home, &mut checks);
@@ -149,6 +152,30 @@ pub(in crate::service::doctor) fn build_owner_only_check(base_dir: &Path) -> Doc
 
 fn build_violation_check(violation: &PermissionViolation) -> DoctorCheck {
     build_permission_check(violation.kind(), violation.path(), violation.message())
+}
+
+/// Grade one entry below the root.
+///
+/// Whoever can read a private key holds it, so a private key file other users
+/// can read must be fixed whether or not its key is the active one.
+fn build_tree_violation_check(
+    keystore_root: &Path,
+    violation: &PermissionViolation,
+) -> DoctorCheck {
+    let path = violation.path();
+    if !(violation.is_readable_by_others() && is_private_key_file_path(keystore_root, path)) {
+        return build_violation_check(violation);
+    }
+    DoctorCheck::issue(
+        CHECK_ID,
+        DeviceIssue::PrivateKeyFileExposed {
+            path: path.to_path_buf(),
+        },
+        entry_subject(path),
+        "Local state private key file is readable by other users",
+    )
+    .with_reason(violation.message())
+    .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE))
 }
 
 /// What one permission finding means for the reader, in local state and in

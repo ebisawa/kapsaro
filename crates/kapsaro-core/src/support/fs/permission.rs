@@ -54,6 +54,8 @@ pub(crate) struct PermissionViolation {
     path: PathBuf,
     kind: PermissionViolationKind,
     message: String,
+    /// The mode an insecure-mode finding judged; absent for every other kind.
+    mode: Option<u32>,
 }
 
 #[cfg(unix)]
@@ -63,7 +65,13 @@ impl PermissionViolation {
             path: path.to_path_buf(),
             kind,
             message,
+            mode: None,
         }
+    }
+
+    /// Whether the mode this finding judged lets group or other read the entry.
+    pub(crate) fn is_readable_by_others(&self) -> bool {
+        self.mode.is_some_and(|mode| mode & 0o044 != 0)
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -103,11 +111,14 @@ fn build_insecure_mode_violation(
         base.finding(display_path),
         expected,
     );
-    PermissionViolation::new(
-        display_path,
-        PermissionViolationKind::InsecureMode,
-        append_repair_command(&explanation, &format!("chmod {expected}"), display_path),
-    )
+    PermissionViolation {
+        mode: Some(mode),
+        ..PermissionViolation::new(
+            display_path,
+            PermissionViolationKind::InsecureMode,
+            append_repair_command(&explanation, &format!("chmod {expected}"), display_path),
+        )
+    }
 }
 
 /// Report an entry a different user owns.

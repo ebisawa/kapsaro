@@ -282,7 +282,9 @@ fn build_device_subjects(issue: &DeviceIssue) -> Vec<SubjectOutput<'_>> {
         | DeviceIssue::AncestorWritable { path: entry }
         | DeviceIssue::ForeignOwner { path: entry }
         | DeviceIssue::UnsafeEntry { path: entry, .. } => vec![build_path_subject(entry)],
-        DeviceIssue::LocalStateExposed { path } | DeviceIssue::WriteResidue { path } => {
+        DeviceIssue::LocalStateExposed { path }
+        | DeviceIssue::PrivateKeyFileExposed { path }
+        | DeviceIssue::WriteResidue { path } => {
             vec![build_path_buf_subject(path)]
         }
     }

@@ -49,6 +49,7 @@ pub(super) fn build_device_wording(
         DeviceIssue::ConfigInvalid { path } => build_config_wording(context, path),
         DeviceIssue::TrustStoreUnverifiable { fault, .. } => build_trust_store_wording(*fault),
         DeviceIssue::LocalStateExposed { path } => build_exposed_wording(context, path),
+        DeviceIssue::PrivateKeyFileExposed { path } => build_private_key_wording(context, path),
         DeviceIssue::AncestorWritable { path } => {
             build_writable_ancestor_wording(context, path, "your local state")
         }
@@ -171,6 +172,13 @@ fn build_exposed_wording(context: &WordingContext<'_>, path: &Path) -> IssueWord
     };
     IssueWording::new(format!("{title} can be read by other users"))
         .phrase(format!("{phrase} can be read by other users"))
+}
+
+fn build_private_key_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
+    let path = context.text.paths.format_home(path);
+    IssueWording::new(format!("{path} can be read by other users"))
+        .explain("Whoever can read a private key holds it, active or not.")
+        .phrase("a private key can be read by other users")
 }
 
 fn format_trust_store_fault(fault: TrustStoreFault) -> &'static str {

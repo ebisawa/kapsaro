@@ -15,7 +15,8 @@ use super::{
     build_permission_check, check_local_state_ancestor_owner, check_local_state_permissions,
     LocalStateAncestry,
 };
-use crate::service::doctor::types::{DoctorCheck, DoctorSubject, LocalStateHome};
+use crate::service::doctor::finding::{DeviceIssue, DoctorFinding};
+use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorSubject, LocalStateHome};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::permission::PermissionViolationKind;
 use crate::support::fs::relative::DirectoryScope;
@@ -89,6 +90,55 @@ fn test_local_state_permissions_report_one_check_per_reachable_entry() {
     assert!(checks
         .iter()
         .any(|check| check.subject == subject_path(&document)));
+}
+
+/// Save a private key document for a key that is not the active one, with `mode`.
+fn save_inactive_private_key(home: &TempDir, mode: u32) -> std::path::PathBuf {
+    let key_dir = home.path().join("keys/alice/OLDKID");
+    for dir in ["keys", "keys/alice", "keys/alice/OLDKID"] {
+        ensure_local_state_dir(&home.path().join(dir));
+    }
+    let document = key_dir.join("private.json");
+    save_local_state_file(&document, "{}");
+    fs::set_permissions(&document, fs::Permissions::from_mode(mode)).unwrap();
+    document
+}
+
+/// Whoever can read a private key holds it, so a private key file other users
+/// can read must be fixed whether or not its key is the active one.
+#[test]
+fn test_local_state_permissions_require_fixing_a_private_key_others_can_read() {
+    let _guard = LocalStateWarningGuard::new();
+    let home = local_state_temp_dir();
+    let document = save_inactive_private_key(&home, 0o640);
+    let opened = open_home(&home);
+
+    let checks = permission_checks(home.path(), &LocalStateHome::Opened(opened));
+
+    assert_eq!(checks.len(), 1, "{checks:#?}");
+    assert_eq!(grade(&checks[0].outcome), Grade::MustFix);
+    assert_eq!(checks[0].subject, subject_path(&document));
+    assert_eq!(checks[0].rule.as_deref(), Some(PERMISSIONS_RULE));
+    let issue = DeviceIssue::PrivateKeyFileExposed { path: document };
+    assert_eq!(
+        checks[0].outcome,
+        CheckOutcome::Finding(DoctorFinding::Issue(issue.into()))
+    );
+}
+
+/// A private key file other users can write but not read is a mode to tighten,
+/// like any other local state entry.
+#[test]
+fn test_local_state_permissions_grade_a_private_key_others_can_only_write_as_to_do() {
+    let _guard = LocalStateWarningGuard::new();
+    let home = local_state_temp_dir();
+    save_inactive_private_key(&home, 0o620);
+    let opened = open_home(&home);
+
+    let checks = permission_checks(home.path(), &LocalStateHome::Opened(opened));
+
+    assert_eq!(checks.len(), 1, "{checks:#?}");
+    assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
 }
 
 /// The reason repeats the message the command would print as a warning, so the

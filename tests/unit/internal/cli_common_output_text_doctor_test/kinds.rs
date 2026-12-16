@@ -176,6 +176,9 @@ fn device_kinds() -> Vec<DeviceIssue> {
         DeviceIssue::LocalStateExposed {
             path: config.clone().into(),
         },
+        DeviceIssue::PrivateKeyFileExposed {
+            path: format!("{LOCAL_STATE}/keys/alice/OLDKID/private.json").into(),
+        },
         DeviceIssue::AncestorWritable {
             path: "/home/alice/.config".into(),
         },

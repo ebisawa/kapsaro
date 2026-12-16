@@ -224,7 +224,7 @@ fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
 
 fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
     match issue {
-        DeviceIssue::LocalStateExposed { path } => {
+        DeviceIssue::LocalStateExposed { path } | DeviceIssue::PrivateKeyFileExposed { path } => {
             list.run(build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {

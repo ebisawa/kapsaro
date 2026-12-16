@@ -316,6 +316,10 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
             format!("{} can be read by other users", path.display()),
             "Local state should be reachable by you alone.",
         ),
+        DeviceIssue::PrivateKeyFileExposed { path } => build_issue_text(
+            format!("{} can be read by other users", path.display()),
+            "Whoever can read a private key holds it, whether or not it is the active key.",
+        ),
         DeviceIssue::AncestorWritable { path } => build_issue_text(
             format!("{path} can be written by other users"),
             "Another user could replace your local state below it.",

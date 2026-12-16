@@ -100,6 +100,7 @@ fn derive_device_code(issue: &DeviceIssue) -> &'static str {
         DeviceIssue::ConfigInvalid { .. } => "config_invalid",
         DeviceIssue::TrustStoreUnverifiable { .. } => "trust_store_unverifiable",
         DeviceIssue::LocalStateExposed { .. } => "local_state_exposed",
+        DeviceIssue::PrivateKeyFileExposed { .. } => "local_state_private_key_exposed",
         DeviceIssue::AncestorWritable { .. } => "local_state_ancestor_writable",
         DeviceIssue::ForeignOwner { .. } => "local_state_foreign_owner",
         DeviceIssue::UnsafeEntry { .. } => "local_state_unsafe_entry",

@@ -481,6 +481,9 @@ pub enum DeviceIssue {
     },
     /// A local state entry is reachable by other users.
     LocalStateExposed { path: PathBuf },
+    /// A private key file other users can read, whether or not its key is the
+    /// active one.
+    PrivateKeyFileExposed { path: PathBuf },
     /// A directory above the local state root is writable by other users.
     AncestorWritable { path: String },
     /// A local state entry is owned by another user.
@@ -507,6 +510,7 @@ impl DeviceIssue {
             | Self::OwnerSettingUnreadable
             | Self::ConfigInvalid { .. }
             | Self::TrustStoreUnverifiable { .. }
+            | Self::PrivateKeyFileExposed { .. }
             | Self::ForeignOwner { .. }
             | Self::UnsafeEntry { .. }
             | Self::StrictKeyCheckingInvalid => Severity::MustFix,
@@ -521,6 +525,7 @@ impl DeviceIssue {
             | Self::ConfigInvalid { .. }
             | Self::TrustStoreUnverifiable { .. } => true,
             Self::LocalStateExposed { .. }
+            | Self::PrivateKeyFileExposed { .. }
             | Self::AncestorWritable { .. }
             | Self::ForeignOwner { .. }
             | Self::UnsafeEntry { .. }

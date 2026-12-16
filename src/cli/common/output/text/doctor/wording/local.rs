@@ -12,17 +12,14 @@ use kapsaro_core::api::doctor::types::{
 
 use super::{FixedWording, IssueWording, WordingContext};
 
-const LOCAL_STATE_MISSING: FixedWording = FixedWording::new("Your local state can't be found")
-    .phrase("local state can't be found")
-    .with_reason();
+const LOCAL_STATE_MISSING: FixedWording =
+    FixedWording::new("Your local state can't be found").phrase("local state can't be found");
 const LOCAL_STATE_UNINSPECTABLE: FixedWording =
     FixedWording::new("Your local state can't be inspected")
-        .phrase("local state can't be inspected")
-        .with_reason();
+        .phrase("local state can't be inspected");
 const OWNER_SETTING_UNREADABLE: FixedWording =
     FixedWording::new("Your member handle setting can't be read")
-        .phrase("member handle setting can't be read")
-        .with_reason();
+        .phrase("member handle setting can't be read");
 const STRICT_CHECKING_INVALID: FixedWording =
     FixedWording::new("KAPSARO_STRICT_KEY_CHECKING has an invalid value")
         .explain("Set it to yes or no.")
@@ -30,11 +27,9 @@ const STRICT_CHECKING_INVALID: FixedWording =
 const IDENTITY_UNKNOWN: FixedWording =
     FixedWording::new("Two workspace selections can't be compared")
         .explain("kapsaro can't tell whether they are one directory.")
-        .phrase("can't be compared")
-        .with_reason();
-const WORKSPACE_UNRESOLVABLE: FixedWording = FixedWording::new("The workspace can't be resolved")
-    .phrase("can't be resolved")
-    .with_reason();
+        .phrase("can't be compared");
+const WORKSPACE_UNRESOLVABLE: FixedWording =
+    FixedWording::new("The workspace can't be resolved").phrase("can't be resolved");
 const WORKSPACE_INCOMPLETE: FixedWording = FixedWording::new("The workspace is incomplete")
     .explain("members/active, members/incoming or secrets/ is missing.")
     .phrase("incomplete");
@@ -96,14 +91,12 @@ fn build_config_wording(context: &WordingContext<'_>, path: &str) -> IssueWordin
     IssueWording::new(format!("{} can't be loaded", context.path(path)))
         .explain("Fix the file, or remove it to use the defaults.")
         .phrase("config.toml can't be loaded")
-        .with_reason()
 }
 
 fn build_trust_store_wording(fault: TrustStoreFault) -> IssueWording {
     IssueWording::new("Your approvals of members can't be verified")
         .explain(format_trust_store_fault(fault))
         .phrase("approvals can't be verified")
-        .with_reason()
 }
 
 fn build_writable_ancestor_wording(
@@ -117,7 +110,6 @@ fn build_writable_ancestor_wording(
     ))
     .explain(format!("They could replace {below} through it."))
     .phrase("a parent directory is writable by others")
-    .with_reason()
 }
 
 fn build_foreign_owner_wording(context: &WordingContext<'_>, path: &str) -> IssueWording {

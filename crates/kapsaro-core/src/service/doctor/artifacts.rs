@@ -208,7 +208,7 @@ fn check_artifact(
     let store = StoreUnderCheck {
         name: artifact.name().to_string(),
         path: artifact.path(),
-        subject: DoctorSubject::Artifact(format_path_relative_to_cwd(artifact.path())),
+        subject: DoctorSubject::Artifact(artifact.name().to_string()),
     };
     let content = match load_artifact_content(artifact) {
         Ok(content) => content,

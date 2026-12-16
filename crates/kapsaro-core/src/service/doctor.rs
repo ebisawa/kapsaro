@@ -24,7 +24,7 @@ use self::artifacts::EnvKeyReader;
 use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
 use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
 use self::local_state::{KeySource, LocalStateDiagnostics};
-use self::reader::{derive_reader_role, MemberRoster, WorkspaceView};
+use self::reader::{derive_reader_role, MemberRoster, ReaderRole, WorkspaceView};
 use self::summary::{build_key_summary, summarize_device, summarize_workspace, DoctorKeySummary};
 use self::types::{
     DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
@@ -32,6 +32,7 @@ use self::types::{
 use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::service::config::LocalStateSession;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
+use crate::support::fs::anchor::AnchoredDir;
 use crate::support::warning::clear_local_state_warnings;
 use crate::{Error, ErrorKind, Result};
 
@@ -436,16 +437,10 @@ fn collect_workspace(
         MemberIssue::MembersUninspectable,
         members::check_members(directory).map(|members| (members.checks, members.roster)),
     );
-    let approvals = context
-        .local
-        .and_then(|local| Some((local.owner.as_ref()?, local.approvals.known_keys()?)));
-    if let Some((owner, known_keys)) = approvals {
-        let checks =
-            local_state::check_active_member_approvals(directory, owner.as_str(), known_keys);
-        let checks = checks.map(|checks| (checks, ()));
-        let id = ("trust.inspect", "member approvals");
-        record_diagnosis(log, id, MemberIssue::ApprovalsUninspectable, checks);
-    }
+    let reader = context.reader;
+    let role = (roster.as_ref())
+        .map(|roster| derive_reader_role(reader.source, reader.kid.as_deref(), roster));
+    collect_member_approvals(log, directory, context, role);
     let artifacts = record_diagnosis(
         log,
         ("artifacts.inspect", "artifacts"),
@@ -456,18 +451,43 @@ fn collect_workspace(
         }),
     );
     let found = artifacts.unwrap_or_default();
-    Some(build_workspace_view(target, context.reader, roster?, found))
+    Some(build_workspace_view(target, (roster?, role?), found))
+}
+
+/// Judge the reader's approval of the active members.
+///
+/// A reader waiting to join is accepted by the active members rather than the
+/// other way round, so their approvals are judged once they have joined.
+fn collect_member_approvals(
+    log: &mut DoctorCheckLog,
+    directory: &AnchoredDir,
+    context: &WorkspaceContext<'_>,
+    role: Option<ReaderRole>,
+) {
+    if role == Some(ReaderRole::Incoming) {
+        log.extend([local_state::build_incoming_reader_approval_check()]);
+        return;
+    }
+    let approvals = context
+        .local
+        .and_then(|local| Some((local.owner.as_ref()?, local.approvals.known_keys()?)));
+    if let Some((owner, known_keys)) = approvals {
+        let checks =
+            local_state::check_active_member_approvals(directory, owner.as_str(), known_keys);
+        let checks = checks.map(|checks| (checks, ()));
+        let id = ("trust.inspect", "member approvals");
+        record_diagnosis(log, id, MemberIssue::ApprovalsUninspectable, checks);
+    }
 }
 
 fn build_workspace_view(
     (target, descriptor): (usize, &DoctorTarget),
-    reader: &DoctorKeySummary,
-    roster: MemberRoster,
+    (roster, role): (MemberRoster, ReaderRole),
     (discovered, stores): (usize, Vec<artifacts::StoreFacts>),
 ) -> WorkspaceView {
     WorkspaceView {
         target,
-        role: derive_reader_role(reader.source, reader.kid.as_deref(), &roster),
+        role,
         roster,
         discovered,
         stores,

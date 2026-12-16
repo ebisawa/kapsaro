@@ -62,10 +62,9 @@ fn format_issue(context: &TextContext<'_>, issue: &DoctorIssue) -> Vec<String> {
     for line in wording.explanation.iter().flat_map(|text| text.lines()) {
         lines.push(format!("{BODY_INDENT}{line}"));
     }
-    if wording.shows_reason {
-        lines.extend(
-            find_reason(context, issue).map(|reason| format_labelled(context, "Detail", &reason)),
-        );
+    if let Some(detail) = &issue.detail {
+        let detail = escape_field(&detail.as_line());
+        lines.push(format_labelled(context, "Detail", &detail));
     }
     let mut withheld = issue.withheld;
     for action in &issue.actions {
@@ -93,19 +92,11 @@ fn format_title(context: &TextContext<'_>, issue: &DoctorIssue, wording: &IssueW
     }
 }
 
-/// The first reason the issue's checks recorded, on one line.
-fn find_reason(context: &TextContext<'_>, issue: &DoctorIssue) -> Option<String> {
-    let checks = context.checks_of(issue);
-    let reasons = checks.iter().filter_map(|check| check.reason_line());
-    let reason = reasons.into_iter().find(|reason| !reason.is_empty())?;
-    Some(escape_field(&reason))
-}
-
 /// Why a command is not shown, in place of the command.
 pub(super) fn format_withheld(reason: ActionWithheld) -> &'static str {
     match reason {
-        ActionWithheld::ControlCharacters => {
-            "Command not shown: a name in it contains control characters"
+        ActionWithheld::UndisplayableCharacters => {
+            "Command not shown: a name holds characters that can't be displayed"
         }
         ActionWithheld::UndecodableName => "Command not shown: a path in it is not valid UTF-8",
     }

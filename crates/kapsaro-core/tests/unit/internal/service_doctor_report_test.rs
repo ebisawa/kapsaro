@@ -26,7 +26,7 @@ use crate::service::doctor::finding::{
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{DoctorReport, OverallState};
+use crate::service::doctor::types::{CheckOutcome, DoctorReport, OverallState};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
     DoctorWorkspaceSource,
@@ -332,7 +332,9 @@ fn test_incoming_member_seen_by_an_active_member_is_a_to_do_with_verify_and_rewr
 }
 
 /// The member waiting to join cannot accept themself; they wait, asking an
-/// active member to re-encrypt and handing over their own fingerprint.
+/// active member to re-encrypt and handing over their own fingerprint. Their
+/// approval of the active members is judged once they have joined, so the
+/// wait is the one issue they are shown.
 #[test]
 fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -342,14 +344,19 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     let report = scene.run(BOB);
 
     assert_eq!(role(&report), ReaderRole::Incoming);
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Members(MemberIssue::AwaitingApproval { .. })
-        )
+    let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
+    let awaiting = DoctorIssueKind::Members(MemberIssue::AwaitingApproval {
+        member: BOB.to_string(),
     });
+    assert_eq!(kinds, vec![&awaiting]);
+    let issue = &report.issues()[0];
+    assert_eq!(issue.number, 1);
     assert_eq!(issue.severity(), Severity::Waiting);
-    assert_eq!(issue.number, report.issues().len());
+    let approvals: Vec<&CheckOutcome> = (report.checks().iter())
+        .filter(|check| check.id == "trust_store.active_approval")
+        .map(|check| &check.outcome)
+        .collect();
+    assert_eq!(approvals, vec![&CheckOutcome::NotApplicable]);
     assert_eq!(
         issue.actions,
         vec![
@@ -432,7 +439,10 @@ fn test_selected_home_with_a_control_character_withholds_the_commands_repeating_
 
     assert!(kapsaro_commands(&report).is_empty());
     let withheld: Vec<_> = report.issues().iter().map(|issue| issue.withheld).collect();
-    assert_eq!(withheld, vec![Some(ActionWithheld::ControlCharacters); 2]);
+    assert_eq!(
+        withheld,
+        vec![Some(ActionWithheld::UndisplayableCharacters); 2]
+    );
 }
 
 /// A command about the key alone takes the home and member but no workspace.
@@ -530,7 +540,8 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
 }
 
 /// An environment key must read every store; a store it is not a recipient of
-/// is named as a must fix, while what only other members can do is a note.
+/// is named once, as a must fix, while what only other members can do is a
+/// note.
 #[test]
 fn test_env_key_names_the_store_it_cannot_read_and_notes_other_members_work() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -540,31 +551,33 @@ fn test_env_key_names_the_store_it_cannot_read_and_notes_other_members_work() {
     let report = scene.run_with_env_key(BOB, true);
 
     assert_eq!(role(&report), ReaderRole::Ci);
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient { .. })
-        )
+    let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
+    let not_recipient = DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
+        stores: vec!["default.kvenc".to_string()],
     });
-    assert_eq!(
-        issue.kind,
-        DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
-            stores: vec!["default.kvenc".to_string()]
-        })
-    );
+    assert_eq!(kinds, vec![&not_recipient]);
+    let issue = &report.issues()[0];
     assert_eq!(issue.severity(), Severity::MustFix);
     assert_eq!(issue.actions, vec![ask(ALICE, &["kapsaro", "rewrap"])]);
-    assert!(report.notes().iter().any(|note| note.kind
-        == DoctorNoteKind::ForOtherMembers {
-            issue: Box::new(DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
-                store: "deploy.kvenc".to_string(),
-                members: vec![member_key(ALICE)],
-            }))
-        }));
-    assert!(report
-        .issues()
-        .iter()
-        .all(|issue| issue.severity() == Severity::MustFix));
+    let mut ids: Vec<&str> = (issue.checks.iter())
+        .map(|index| report.checks()[*index].id)
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["artifact.env_key_readable", "artifact.recipients_active"]
+    );
+    let for_others: Vec<&DoctorNoteKind> = (report.notes().iter())
+        .map(|note| &note.kind)
+        .filter(|kind| matches!(kind, DoctorNoteKind::ForOtherMembers { .. }))
+        .collect();
+    let alice_missing = DoctorNoteKind::ForOtherMembers {
+        issue: Box::new(DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
+            store: "deploy.kvenc".to_string(),
+            members: vec![member_key(ALICE)],
+        })),
+    };
+    assert_eq!(for_others, vec![&alice_missing]);
     assert_eq!(report.overall_state(), OverallState::NotReady);
     assert_eq!(report.exit_code(), 1);
 }
@@ -646,28 +659,36 @@ fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
     );
 }
 
-/// A store whose name holds a control character gets no command to copy; the
-/// issue says why instead.
+/// A store whose name holds a control character, or a format character that
+/// reorders or hides text, gets no command to copy: what a terminal shows of
+/// the command is not what it runs. The issue says why instead.
 #[test]
-fn test_damaged_store_with_a_control_character_in_its_name_offers_no_command() {
-    let scene = Scene::new(&[ALICE]);
-    fs::write(
-        scene.workspace.join("secrets/bad\u{1b}name.kvenc"),
-        "not an encrypted artifact",
-    )
-    .unwrap();
-
-    let report = scene.run(ALICE);
-
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::StoreDamaged { .. })
+fn test_damaged_store_with_an_undisplayable_character_in_its_name_offers_no_command() {
+    for character in ['\u{1b}', '\u{202e}', '\u{2066}', '\u{200b}'] {
+        let scene = Scene::new(&[ALICE]);
+        let name = format!("bad{character}name.kvenc");
+        fs::write(
+            scene.workspace.join("secrets").join(name),
+            "not an encrypted artifact",
         )
-    });
-    assert_eq!(issue.severity(), Severity::MustFix);
-    assert!(issue.actions.is_empty(), "{:#?}", issue.actions);
-    assert_eq!(issue.withheld, Some(ActionWithheld::ControlCharacters));
+        .unwrap();
+
+        let report = scene.run(ALICE);
+
+        let issue = find_issue(&report, |kind| {
+            matches!(
+                kind,
+                DoctorIssueKind::Secrets(SecretIssue::StoreDamaged { .. })
+            )
+        });
+        assert_eq!(issue.severity(), Severity::MustFix);
+        assert_eq!(issue.actions, Vec::new(), "{character:?}");
+        assert_eq!(
+            issue.withheld,
+            Some(ActionWithheld::UndisplayableCharacters),
+            "{character:?}"
+        );
+    }
 }
 
 /// A damaged store is restored from history, which the reader finds with git.

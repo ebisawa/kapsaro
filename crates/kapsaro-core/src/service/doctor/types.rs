@@ -52,12 +52,18 @@ impl CheckOutcome {
     }
 }
 
+/// What one check looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoctorSubject {
+    /// A file or directory, relative to the working directory below it.
     Path(String),
+    /// A member, by handle.
     Member(String),
+    /// A store, by its name below secrets/.
     Artifact(String),
+    /// An environment variable, by name.
     Environment(String),
+    /// A scope the check covers as a whole.
     General(String),
 }
 

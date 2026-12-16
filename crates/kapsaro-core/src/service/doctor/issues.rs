@@ -6,12 +6,13 @@
 
 use super::action::{ActionWithheld, CommandOptions, DoctorAction};
 use super::finding::{
-    DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, MemberIssue, Severity,
+    DoctorArea, DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, MemberIssue,
+    SecretIssue, Severity,
 };
 use super::reader::{ReaderRole, WorkspaceView};
 use super::remedy::{derive_actions, RemedyContext};
 use super::summary::DoctorKeySummary;
-use super::types::{CheckOutcome, DoctorCheck, OverallState};
+use super::types::{CheckOutcome, DoctorCheck, DoctorReason, OverallState};
 
 /// One event the reader has to fix, do or wait on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,9 @@ pub struct DoctorIssue {
     pub actions: Vec<DoctorAction>,
     /// Why a command the issue would offer was left out.
     pub withheld: Option<ActionWithheld>,
+    /// The cause, taken from the checks the issue came from, when their
+    /// reason explains it.
+    pub detail: Option<DoctorReason>,
     /// Positions in the report's checks of the checks the issue came from.
     pub checks: Vec<usize>,
 }
@@ -137,7 +141,9 @@ fn collect_membership_drafts<'a>(
 ///
 /// The member waiting to join cannot accept themself, so the pending members
 /// become their own wait. A reader with an environment key cannot sign, so a
-/// to-do on members or stores is someone else's and becomes a note.
+/// to-do on members or stores is someone else's and becomes a note. A store
+/// that leaves out the environment key itself is the key's own must fix, so
+/// it joins that issue instead of being said again as a note.
 fn read_finding(
     finding: &DoctorFinding,
     view: Option<&WorkspaceView>,
@@ -160,12 +166,25 @@ fn read_finding(
                 MemberIssue::AwaitingApproval { member }.into(),
             ))
         }
+        (
+            ReaderRole::Ci,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { store, members }),
+        ) if members.iter().any(|member| is_reader(member, reader)) => {
+            let stores = vec![store.clone()];
+            Some(Reading::Issue(
+                SecretIssue::EnvKeyNotRecipient { stores }.into(),
+            ))
+        }
         (ReaderRole::Ci, kind) if is_for_other_members(kind) => {
             let issue = Box::new(kind.clone());
             Some(Reading::Note(DoctorNoteKind::ForOtherMembers { issue }))
         }
         (_, kind) => Some(Reading::Issue(kind.clone())),
     }
+}
+
+fn is_reader(member: &DoctorMemberKey, reader: &DoctorKeySummary) -> bool {
+    reader.kid.as_deref() == Some(member.kid.as_str())
 }
 
 fn is_for_other_members(kind: &DoctorIssueKind) -> bool {
@@ -196,7 +215,6 @@ fn add_draft<T>(
 /// Fold `from` into `into` when both describe one event, listing every member
 /// or store the event names.
 fn merge_issue(into: &mut DoctorIssueKind, from: &DoctorIssueKind) -> bool {
-    use super::finding::SecretIssue;
     match (into, from) {
         (
             DoctorIssueKind::Members(MemberIssue::NotApproved { members }),
@@ -258,6 +276,7 @@ fn number_issues(
             let list = derive_actions(&draft.kind, &context);
             DoctorIssue {
                 number: index + 1,
+                detail: find_detail(&draft.kind, &draft.checks, input.checks),
                 kind: draft.kind,
                 workspace: draft.workspace,
                 actions: list.actions,
@@ -266,6 +285,21 @@ fn number_issues(
             }
         })
         .collect()
+}
+
+/// The first reason the issue's checks recorded, when it is the issue's cause.
+fn find_detail(
+    kind: &DoctorIssueKind,
+    indexes: &[usize],
+    checks: &[DoctorCheck],
+) -> Option<DoctorReason> {
+    if !kind.reason_is_cause() {
+        return None;
+    }
+    (indexes.iter())
+        .filter_map(|index| checks.get(*index)?.reason.as_ref())
+        .find(|reason| !reason.as_line().is_empty())
+        .cloned()
 }
 
 /// The answer to whether the reader can use the secrets now.

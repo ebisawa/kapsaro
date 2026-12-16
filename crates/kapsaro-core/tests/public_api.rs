@@ -7,7 +7,7 @@ use kapsaro_core::api::diagnostics::{
     LocalStateDiagnostic,
 };
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorSelection,
+    execute_doctor_command, is_undisplayable, DoctorCiReadiness, DoctorRequest, DoctorSelection,
     DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
@@ -209,7 +209,8 @@ fn test_doctor_outcome_model_is_public() {
             },
         },
     ];
-    let _withheld = ActionWithheld::ControlCharacters;
+    let _withheld = ActionWithheld::UndisplayableCharacters;
+    assert!(is_undisplayable('\u{202e}'));
     let _roles = [ReaderRole::Active, ReaderRole::Ci];
     let _issues: fn(&DoctorReport) -> &[DoctorIssue] = DoctorReport::issues;
     let _notes: fn(&DoctorReport) -> &[DoctorNote] = DoctorReport::notes;
@@ -1045,9 +1046,9 @@ mod every_public_name {
         Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
-        execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,
-        DoctorSelection as _, DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _,
-        DoctorWorkspaceSource as _,
+        execute_doctor_command as _, is_undisplayable as _, DoctorCiReadiness as _,
+        DoctorRequest as _, DoctorSelection as _, DoctorStrictKeyChecking as _,
+        DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,

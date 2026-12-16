@@ -84,12 +84,17 @@ fn test_doctor_shell_command_writes_safe_home_paths_from_tilde() {
     assert_eq!(line, "chmod go-rwx -- ~/.config/kapsaro/keys");
 }
 
+/// A word holding a control character, or a format character that reorders
+/// or hides text, would be shown as something other than what runs.
 #[test]
-fn test_doctor_shell_command_refuses_words_with_control_characters() {
-    let argv = vec!["rm".to_string(), "a\nb".to_string()];
+fn test_doctor_shell_command_refuses_words_with_undisplayable_characters() {
+    for word in ["a\nb", "a\u{202e}b", "a\u{2066}b", "a\u{200b}b"] {
+        let argv = vec!["rm".to_string(), word.to_string()];
 
-    assert_eq!(
-        format_shell_command(&argv, None),
-        Err(ActionWithheld::ControlCharacters)
-    );
+        assert_eq!(
+            format_shell_command(&argv, None),
+            Err(ActionWithheld::UndisplayableCharacters),
+            "{word:?}"
+        );
+    }
 }

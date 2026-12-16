@@ -87,19 +87,14 @@ impl Fixture {
     }
 }
 
-/// Finds the doctor check with `id`, narrowed to subjects containing `subject_suffix` when given.
-pub fn find_doctor_check<'a>(
-    report: &'a Value,
-    id: &str,
-    subject_suffix: Option<&str>,
-) -> &'a Value {
+/// Finds the doctor check with `id`, narrowed to the one reporting `message` when given.
+pub fn find_doctor_check<'a>(report: &'a Value, id: &str, message: Option<&str>) -> &'a Value {
     report["checks"]
         .as_array()
         .unwrap()
         .iter()
         .find(|check| {
-            check["id"] == id
-                && subject_suffix.is_none_or(|suffix| check["subject"].to_string().contains(suffix))
+            check["id"] == id && message.is_none_or(|message| check["message"] == message)
         })
         .unwrap_or_else(|| panic!("doctor reported no {id} check: {report}"))
 }

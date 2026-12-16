@@ -4,6 +4,7 @@
 //! Public local and workspace diagnostics API.
 //! Re-exports the stable service contract without implementation logic.
 
+pub use crate::service::doctor::action::is_undisplayable;
 pub use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 pub use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,

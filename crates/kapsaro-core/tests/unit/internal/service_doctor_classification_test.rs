@@ -113,7 +113,7 @@ fn path(value: &str) -> PathBuf {
 }
 
 fn subject() -> DoctorSubject {
-    DoctorSubject::Artifact("secrets/default.kvenc".to_string())
+    DoctorSubject::Artifact("default.kvenc".to_string())
 }
 
 fn store_under_check() -> StoreUnderCheck<'static> {

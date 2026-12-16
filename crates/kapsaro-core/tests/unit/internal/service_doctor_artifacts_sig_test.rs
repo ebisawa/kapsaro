@@ -12,7 +12,7 @@ use crate::test_utils::doctor_grade::{grade, Grade};
 const FILE_ENC_ED25519: &str = include_str!("../../fixtures/golden/xwing/file_enc.json");
 
 fn subject() -> DoctorSubject {
-    DoctorSubject::Artifact("secrets/file.encrypted".to_string())
+    DoctorSubject::Artifact("file.encrypted".to_string())
 }
 
 #[test]

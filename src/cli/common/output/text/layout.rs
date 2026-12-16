@@ -5,6 +5,7 @@
 //! Preserves explicit line breaks without applying terminal-width wrapping.
 
 use console::strip_ansi_codes;
+use kapsaro_core::api::doctor::is_undisplayable;
 use kapsaro_core::api::key::{format_kid_display, format_kid_display_lossy};
 
 const PAIR_SEPARATOR: &str = "  ";
@@ -102,8 +103,9 @@ pub(crate) fn format_kid_display_text(kid: &str, fallback: KidDisplayFallback) -
     }
 }
 
-/// A value chosen by someone else, with control characters spelled out so a
-/// terminal shows them instead of acting on them.
+/// A value chosen by someone else, with control and format characters spelled
+/// out or replaced, so a terminal shows them instead of acting on them or
+/// letting them reorder or hide the text.
 pub(crate) fn escape_field(value: &str) -> String {
     value
         .chars()
@@ -111,7 +113,7 @@ pub(crate) fn escape_field(value: &str) -> String {
             '\n' => "\\n".chars().collect::<Vec<_>>(),
             '\r' => "\\r".chars().collect(),
             '\t' => "\\t".chars().collect(),
-            ch if ch.is_control() => vec!['?'],
+            ch if is_undisplayable(ch) => vec!['?'],
             ch => vec![ch],
         })
         .collect()

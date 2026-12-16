@@ -8,16 +8,13 @@ use kapsaro_core::api::doctor::types::{
 };
 
 #[test]
-fn test_doctor_text_output_orders_sections() {
-    let mut report = DoctorReport::new(Vec::new());
-    report.extend([DoctorCheck::new(
-        "workspace.resolve",
-        DoctorCategory::Workspace,
-        DoctorStatus::Ok,
-        DoctorSubject::Path(".kapsaro".into()),
-        "Workspace resolved",
-    )]);
-    report.extend([DoctorCheck::new(
+fn test_doctor_text_output_lists_findings_after_status_and_targets() {
+    let mut report = DoctorReport::new(vec![DoctorTarget {
+        kind: DoctorTargetKind::LocalState,
+        path: Some("/home/alice/.kapsaro".into()),
+        sources: Vec::new(),
+    }]);
+    let mut finding = DoctorCheck::new(
         "trust_store.present",
         DoctorCategory::LocalTrustStore,
         DoctorStatus::Warn,
@@ -25,19 +22,21 @@ fn test_doctor_text_output_orders_sections() {
         "Local trust store is missing",
     )
     .with_reason("approval cache is not available")
-    .with_next_action("run kapsaro member verify --approve")]);
+    .with_next_action("run kapsaro member verify --approve");
+    finding.target = Some(0);
+    report.extend([finding]);
 
     let output = format_doctor_report(&report, false);
 
-    let next = output.find("Next actions").unwrap();
-    let findings = output.find("Findings").unwrap();
-    let healthy = output.find("Healthy areas").unwrap();
-    let details = output.find("Details").unwrap();
-    assert!(next < findings);
-    assert!(findings < healthy);
-    assert!(healthy < details);
-    assert!(output.contains("Status: WARN"));
-    assert!(output.contains("run kapsaro member verify --approve"));
+    let status = output.find("Status: WARN\n").unwrap();
+    let target = output.find("local_state: /home/alice/.kapsaro\n").unwrap();
+    let findings = output.find("\nFindings\n").unwrap();
+    let message = output.find("Local trust store is missing").unwrap();
+    assert!(status < target);
+    assert!(target < findings);
+    assert!(findings < message);
+    assert!(output.contains("      Reason: approval cache is not available\n"));
+    assert!(output.contains("      Next: run kapsaro member verify --approve\n"));
 }
 
 #[test]

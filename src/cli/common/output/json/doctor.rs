@@ -17,8 +17,6 @@ struct DoctorReportOutput<'a> {
     status: &'static str,
     exit_code: i32,
     targets: Vec<DoctorTargetOutput<'a>>,
-    summary: DoctorSummaryOutput,
-    next_actions: Vec<&'a str>,
     checks: Vec<DoctorCheckOutput<'a>>,
 }
 
@@ -28,16 +26,6 @@ struct DoctorTargetOutput<'a> {
     kind: &'static str,
     sources: Vec<&'static str>,
     path: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-struct DoctorSummaryOutput {
-    ok: usize,
-    warn: usize,
-    fail: usize,
-    skip: usize,
-    artifacts_checked: usize,
-    rewrap_recommended: usize,
 }
 
 #[derive(Serialize)]
@@ -79,15 +67,6 @@ pub(crate) fn print_doctor_report(report: &DoctorReport) -> Result<()> {
                 path: target.path.as_deref(),
             })
             .collect(),
-        summary: DoctorSummaryOutput {
-            ok: report.count(DoctorStatus::Ok),
-            warn: report.count(DoctorStatus::Warn),
-            fail: report.count(DoctorStatus::Fail),
-            skip: report.count(DoctorStatus::Skip),
-            artifacts_checked: report.artifact_count(),
-            rewrap_recommended: report.rewrap_recommended_count(),
-        },
-        next_actions: report.next_actions(),
         checks: report
             .checks()
             .iter()

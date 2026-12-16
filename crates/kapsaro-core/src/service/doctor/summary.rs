@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 
 use super::ci::DoctorCiReadiness;
 use super::finding::DoctorMemberKey;
+use super::local_state::permissions::CHECK_ID as PERMISSIONS_CHECK_ID;
 use super::local_state::LocalStateDiagnostics;
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use super::types::{CheckOutcome, DoctorCheck};
@@ -137,7 +138,7 @@ pub(super) fn summarize_device(
 ) -> DoctorDeviceSummary {
     let permissions = checks
         .iter()
-        .filter(|check| check.id == "local_state.permissions");
+        .filter(|check| check.id == PERMISSIONS_CHECK_ID);
     let mut owner_only = Some(true);
     for check in permissions {
         match check.outcome {

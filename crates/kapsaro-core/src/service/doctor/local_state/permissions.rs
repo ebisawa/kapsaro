@@ -17,7 +17,7 @@ use crate::support::fs::permission::{
 use crate::support::fs::relative::DirectoryFd;
 use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
 
-const CHECK_ID: &str = "local_state.permissions";
+pub(in crate::service::doctor) const CHECK_ID: &str = "local_state.permissions";
 const ANCESTOR_OWNER_CHECK_ID: &str = "local_state.ancestor_owner";
 
 /// One reading of the chain of directories leading to the local state root.

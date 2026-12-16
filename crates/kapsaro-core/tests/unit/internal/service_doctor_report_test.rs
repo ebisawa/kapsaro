@@ -570,6 +570,34 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
     assert_eq!(report.exit_code(), 1);
 }
 
+/// A store a removed member signed is rewrapped only with --allow-non-member,
+/// so that command is the one offered, on the signer issue. A plain rewrap
+/// would fail until it has run, so the stale recipient offers none.
+#[test]
+fn test_store_signed_by_a_removed_member_offers_only_the_rewrap_that_accepts_the_signer() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(ALICE);
+
+    let signer = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+        )
+    });
+    let rewrap = run(&["kapsaro", "rewrap", "--allow-non-member"]);
+    assert_eq!(signer.actions, vec![rewrap]);
+    let stale = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::StaleRecipients { .. })
+        )
+    });
+    assert_eq!(stale.actions, vec![]);
+}
+
 /// An environment key must read every store; a store it is not a recipient of
 /// is named once, as a must fix, while what only other members can do is a
 /// note.

@@ -18,6 +18,8 @@ use super::summary::DoctorKeySummary;
 /// mode and would take a later `--` for a file name.
 const RESTRICT_TO_OWNER: [&str; 3] = ["chmod", "--", "go-rwx"];
 
+const ALLOW_NON_MEMBER: &str = "--allow-non-member";
+
 /// What the actions of one issue depend on.
 pub(super) struct RemedyContext<'a> {
     pub(super) reader: &'a DoctorKeySummary,
@@ -128,7 +130,7 @@ fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list:
             derive_rewrap_actions(store, &[], context, workspace, list);
         }
         SecretIssue::SignerNotActive { store, .. } => {
-            derive_rewrap_actions(store, &["--allow-non-member"], context, workspace, list);
+            derive_rewrap_actions(store, &[ALLOW_NON_MEMBER], context, workspace, list);
         }
         SecretIssue::DisclosureHistory { store, .. } => {
             let flag = "--clear-disclosure-history";
@@ -151,6 +153,12 @@ fn derive_rewrap_actions(
     list: &mut ActionList,
 ) {
     let facts = workspace.find_store(store);
+    // A store a non-member signed is rewrapped only with --allow-non-member,
+    // which its signer issue offers; any other rewrap of it fails until then.
+    let signer_left = facts.is_some_and(|facts| !signed_by_active_member(workspace, facts));
+    if signer_left && !flags.contains(&ALLOW_NON_MEMBER) {
+        return;
+    }
     let readable = facts.is_some_and(|facts| reads(context, facts));
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
@@ -199,6 +207,10 @@ fn ask_rewrap(
         let words = [&["rewrap"], flags].concat();
         list.ask(&member, build_asked_kapsaro(workspace, &words));
     }
+}
+
+fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> bool {
+    workspace.roster.find_active(&store.signer.kid).is_some()
 }
 
 fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {

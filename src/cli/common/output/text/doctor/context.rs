@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use kapsaro_core::api::doctor::types::{
-    DoctorArea, DoctorCheck, DoctorIssue, DoctorKeySource, DoctorTarget, DoctorTargetKind,
+    DoctorArea, DoctorIssue, DoctorKeySource, DoctorTarget, DoctorTargetKind,
     DoctorWorkspaceSummary, ReaderRole, Severity,
 };
 use kapsaro_core::api::doctor::DoctorWorkspaceSource;
@@ -128,16 +128,6 @@ impl<'a> TextContext<'a> {
             .iter()
             .filter(|issue| issue.area() == area && issue.workspace == workspace);
         matching.collect()
-    }
-
-    /// The checks one issue came from.
-    pub(super) fn checks_of(&self, issue: &DoctorIssue) -> Vec<&'a DoctorCheck> {
-        let checks = self.view.checks;
-        issue
-            .checks
-            .iter()
-            .filter_map(|index| checks.get(*index))
-            .collect()
     }
 
     pub(super) fn count_issues(&self, severity: Severity) -> usize {

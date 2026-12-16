@@ -14,13 +14,11 @@ use crate::cli::common::output::text::layout::{format_kid_display_text, KidDispl
 
 const MEMBERS_UNREADABLE: FixedWording = FixedWording::new("The member list can't be read")
     .explain("kapsaro can't tell who belongs to this workspace.")
-    .phrase("member list can't be read")
-    .with_reason();
+    .phrase("member list can't be read");
 const APPROVALS_UNCHECKED: FixedWording =
     FixedWording::new("Your approvals of members can't be checked")
         .explain("The active members could not be listed.")
-        .phrase("approvals can't be checked")
-        .with_reason();
+        .phrase("approvals can't be checked");
 const NO_ACTIVE_MEMBER: FixedWording = FixedWording::new("The workspace has no active member")
     .explain("Nobody can read or write its secrets.")
     .phrase("no active member");
@@ -75,7 +73,6 @@ fn build_invalid_file_wording(
     IssueWording::new(format!("{member}'s {what} is invalid"))
         .explain(format!("{} doesn't parse or verify.", context.path(path)))
         .phrase(format!("{member}'s {what} is invalid"))
-        .with_reason()
 }
 
 /// Members waiting to join, worded for a reader who accepts them by running
@@ -145,7 +142,6 @@ fn build_expiry_unknown_wording(context: &WordingContext<'_>, member: &str) -> I
     let member = context.name(member);
     IssueWording::new(format!("{member}'s key expiry can't be determined"))
         .phrase(format!("{member}'s key expiry unknown"))
-        .with_reason()
 }
 
 fn build_github_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
@@ -153,7 +149,6 @@ fn build_github_wording(context: &WordingContext<'_>, member: &str) -> IssueWord
     IssueWording::new(format!("{member}'s key doesn't match their GitHub account"))
         .explain(format!("Confirm with {member} that the key is theirs."))
         .phrase(format!("{member} fails the GitHub check"))
-        .with_reason()
 }
 
 fn build_not_approved_wording(

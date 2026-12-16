@@ -25,8 +25,6 @@ pub(super) struct IssueWording {
     /// What the area row says about the issue; none when the row's own
     /// summary already says it.
     pub(super) phrase: Option<String>,
-    /// Whether the reason the checks recorded adds to the title.
-    pub(super) shows_reason: bool,
 }
 
 impl IssueWording {
@@ -35,7 +33,6 @@ impl IssueWording {
             title: title.into(),
             explanation: None,
             phrase: None,
-            shows_reason: false,
         }
     }
 
@@ -48,11 +45,6 @@ impl IssueWording {
         self.phrase = Some(phrase.into());
         self
     }
-
-    fn with_reason(mut self) -> Self {
-        self.shows_reason = true;
-        self
-    }
 }
 
 /// Wording that names no value from the report, kept as data in the tables
@@ -62,7 +54,6 @@ struct FixedWording {
     title: &'static str,
     explanation: Option<&'static str>,
     phrase: Option<&'static str>,
-    shows_reason: bool,
 }
 
 impl FixedWording {
@@ -71,7 +62,6 @@ impl FixedWording {
             title,
             explanation: None,
             phrase: None,
-            shows_reason: false,
         }
     }
 
@@ -89,19 +79,11 @@ impl FixedWording {
         }
     }
 
-    const fn with_reason(self) -> Self {
-        Self {
-            shows_reason: true,
-            ..self
-        }
-    }
-
     fn build(self) -> IssueWording {
         IssueWording {
             title: self.title.to_string(),
             explanation: self.explanation.map(ToString::to_string),
             phrase: self.phrase.map(ToString::to_string),
-            shows_reason: self.shows_reason,
         }
     }
 }

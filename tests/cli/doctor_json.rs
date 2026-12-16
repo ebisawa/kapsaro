@@ -348,7 +348,9 @@ fn test_doctor_json_shows_a_member_left_out_of_a_store_whom_to_ask() {
 }
 
 /// A store that fails verification and a keystore others can read are one
-/// must-fix and one to-do, each with the command that finds or fixes it.
+/// must-fix and one to-do, each with the command that finds or fixes it. The
+/// detail of an issue is its cause: why the store failed, while the exposed
+/// keystore's repair is the command it offers.
 #[test]
 fn test_doctor_json_reports_a_damaged_store_and_an_exposed_keystore() {
     let fixture = Fixture::with_hybrid_kv_file();
@@ -361,6 +363,7 @@ fn test_doctor_json_reports_a_damaged_store_and_an_exposed_keystore() {
     assert_eq!(report["exit_code"], 1);
     let damaged = find_issue(&report, "store_damaged");
     assert_eq!(damaged["severity"], "must_fix");
+    assert_eq!(damaged["detail"], "Signature verification failed");
     assert_eq!(damaged["subjects"], json!([{ "store": "default.kvenc" }]));
     let find = find_action(damaged, "find");
     let argv = strings(&find["argv"]);
@@ -370,6 +373,7 @@ fn test_doctor_json_reports_a_damaged_store_and_an_exposed_keystore() {
     assert_eq!(check["issue"], damaged["number"]);
     let exposed = find_issue(&report, "local_state_exposed");
     assert_eq!(exposed["severity"], "to_do");
+    assert_eq!(exposed["detail"], Value::Null);
     assert_eq!(exposed["area"], "device");
     assert!(exposed["workspace"].is_null());
     let argv = strings(&find_action(exposed, "run")["argv"]);
@@ -821,7 +825,8 @@ fn test_doctor_json_reports_a_linked_private_key_as_unloadable() {
 }
 
 /// A local state root under a directory another user can write is an issue of
-/// its own, naming the directory to repair.
+/// its own, naming the directory to repair. The repair the check's reason
+/// spells out stays with the check, and the issue's detail is left empty.
 #[test]
 fn test_doctor_json_reports_a_group_writable_home_ancestor() {
     let (workspace, home, _ssh, _key) = setup_workspace();
@@ -850,6 +855,7 @@ fn test_doctor_json_reports_a_group_writable_home_ancestor() {
     let issue = issue_of(&report, check);
     assert_eq!(issue["code"], "local_state_ancestor_writable");
     assert_eq!(issue["severity"], "to_do");
+    assert_eq!(issue["detail"], Value::Null);
     assert_eq!(
         issue["subjects"],
         json!([{ "path": path_word(&fs::canonicalize(&shared).unwrap()) }])

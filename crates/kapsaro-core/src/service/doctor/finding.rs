@@ -113,6 +113,23 @@ impl DoctorIssueKind {
             Self::Device(_) | Self::Workspace(_) => IssueStage::Other,
         }
     }
+
+    /// Whether the reason the issue's checks recorded is its cause, shown as
+    /// the issue's detail.
+    ///
+    /// Most such reasons are the error that stopped a check, which says what
+    /// went wrong where the title cannot. A permission finding's reason ends in
+    /// the repair a warning offers instead, which the issue's actions replace,
+    /// and some reasons only repeat what the title already says.
+    pub(super) fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::Key(issue) => issue.reason_is_cause(),
+            Self::Members(issue) => issue.reason_is_cause(),
+            Self::Secrets(issue) => issue.reason_is_cause(),
+            Self::Device(issue) => issue.reason_is_cause(),
+            Self::Workspace(issue) => issue.reason_is_cause(),
+        }
+    }
 }
 
 impl From<KeyIssue> for DoctorIssueKind {
@@ -205,6 +222,26 @@ impl KeyIssue {
             | Self::EnvKeyUnloadable => Severity::MustFix,
         }
     }
+
+    fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::KeystoreRootUnsafe { .. }
+            | Self::UnexpectedKeystoreEntries { .. }
+            | Self::KeystoreMemberUninspectable { .. }
+            | Self::OwnerUnresolvable
+            | Self::ActiveKeySettingUnreadable { .. }
+            | Self::PrivateKeyUnloadable { .. }
+            | Self::ActiveKeyExpiryUnknown { .. }
+            | Self::EnvKeyUnloadable => true,
+            Self::NoKeystore { .. }
+            | Self::EmptyKeystore { .. }
+            | Self::NoMemberKey { .. }
+            | Self::NoActiveKey { .. }
+            | Self::PrivateKeyExposed { .. }
+            | Self::ActiveKeyExpiring { .. }
+            | Self::ActiveKeyExpired { .. } => false,
+        }
+    }
 }
 
 /// Issues with the workspace members.
@@ -284,6 +321,25 @@ impl MemberIssue {
             | Self::KeyExpired { .. }
             | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. } => IssueStage::Other,
+        }
+    }
+
+    fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::MembersUninspectable
+            | Self::ApprovalsUninspectable
+            | Self::ActiveMemberFileInvalid { .. }
+            | Self::IncomingMemberFileInvalid { .. }
+            | Self::KeyExpiryUnknown { .. }
+            | Self::GithubVerificationFailed { .. } => true,
+            Self::NoActiveMembers { .. }
+            | Self::IncomingMembersPending { .. }
+            | Self::AwaitingApproval { .. }
+            | Self::NotAMember
+            | Self::DuplicateKid { .. }
+            | Self::KeyExpiring { .. }
+            | Self::KeyExpired { .. }
+            | Self::NotApproved { .. } => false,
         }
     }
 }
@@ -386,6 +442,25 @@ impl SecretIssue {
             | Self::DisclosureHistoryUninspectable { .. } => IssueStage::Other,
         }
     }
+
+    fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::ArtifactsUninspectable
+            | Self::ActiveMembersUnreadable { .. }
+            | Self::EntryUninspectable
+            | Self::StoreDamaged { .. }
+            | Self::RecipientsUninspectable { .. }
+            | Self::DisclosureHistoryUninspectable { .. } => true,
+            Self::SignerNotActive { .. }
+            | Self::SignerHandleConflict { .. }
+            | Self::MissingRecipients { .. }
+            | Self::StaleRecipients { .. }
+            | Self::RecipientHandleConflict { .. }
+            | Self::DisclosureHistory { .. }
+            | Self::EnvKeyNotRecipient { .. }
+            | Self::EnvKeyRefused { .. } => false,
+        }
+    }
 }
 
 /// Issues with the local state on this machine.
@@ -435,6 +510,22 @@ impl DeviceIssue {
             | Self::ForeignOwner { .. }
             | Self::UnsafeEntry { .. }
             | Self::StrictKeyCheckingInvalid => Severity::MustFix,
+        }
+    }
+
+    fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::LocalStateUnresolvable
+            | Self::LocalStateUninspectable
+            | Self::OwnerSettingUnreadable
+            | Self::ConfigInvalid { .. }
+            | Self::TrustStoreUnverifiable { .. } => true,
+            Self::LocalStateExposed { .. }
+            | Self::AncestorWritable { .. }
+            | Self::ForeignOwner { .. }
+            | Self::UnsafeEntry { .. }
+            | Self::WriteResidue { .. }
+            | Self::StrictKeyCheckingInvalid => false,
         }
     }
 }
@@ -501,6 +592,18 @@ impl WorkspaceIssue {
             | Self::Incomplete { .. }
             | Self::GlobalForeignOwner { .. }
             | Self::GlobalEntryUnsafe { .. } => Severity::MustFix,
+        }
+    }
+
+    fn reason_is_cause(&self) -> bool {
+        match self {
+            Self::IdentityUnknown | Self::Unresolvable => true,
+            Self::SelectedWorkspaceMissing { .. }
+            | Self::Incomplete { .. }
+            | Self::GlobalPermissionsExposed { .. }
+            | Self::GlobalAncestorWritable { .. }
+            | Self::GlobalForeignOwner { .. }
+            | Self::GlobalEntryUnsafe { .. } => false,
         }
     }
 }

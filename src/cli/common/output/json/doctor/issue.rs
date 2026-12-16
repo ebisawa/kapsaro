@@ -77,7 +77,7 @@ pub(super) fn build_issues(report: &DoctorReport) -> Vec<IssueOutput<'_>> {
                 workspace: issue.workspace,
                 title: text.title,
                 explanation: text.explanation,
-                detail: extract_detail(report, issue),
+                detail: extract_detail(issue),
                 actions: issue.actions.iter().map(build_action).collect(),
                 withheld: issue.withheld.map(withheld_name),
                 subjects: build_issue_subjects(&issue.kind, &context),
@@ -128,18 +128,13 @@ fn withheld_name(reason: ActionWithheld) -> &'static str {
     }
 }
 
-/// The first single-line reason among the issue's checks. A reason made of
-/// entry names is left to those checks' `reason_entries`, since joining the
-/// names would lose where one ends.
-fn extract_detail<'a>(report: &'a DoctorReport, issue: &DoctorIssue) -> Option<&'a str> {
-    issue
-        .checks
-        .iter()
-        .filter_map(|index| report.checks().get(*index)?.reason.as_ref())
-        .find_map(|reason| match reason {
-            DoctorReason::Message(message) => Some(message.as_str()),
-            DoctorReason::Names(_) => None,
-        })
+/// The issue's cause on one line. A cause made of entry names is left to its
+/// checks' `reason_entries`, since joining the names would lose where one ends.
+fn extract_detail(issue: &DoctorIssue) -> Option<&str> {
+    match issue.detail.as_ref()? {
+        DoctorReason::Message(message) => Some(message),
+        DoctorReason::Names(_) => None,
+    }
 }
 
 fn collect_check_ids(report: &DoctorReport, indexes: &[usize]) -> Vec<&'static str> {

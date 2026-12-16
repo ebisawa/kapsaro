@@ -12,16 +12,13 @@ use super::{
 
 const STORES_UNLISTED: FixedWording = FixedWording::new("secrets/ can't be listed")
     .explain("kapsaro can't check the stores in this workspace.")
-    .phrase("stores can't be listed")
-    .with_reason();
+    .phrase("stores can't be listed");
 const MEMBERS_UNREADABLE: FixedWording = FixedWording::new("The active members can't be read")
     .explain("Who signed each store and who can read it went unchecked.")
-    .phrase("members can't be read")
-    .with_reason();
+    .phrase("members can't be read");
 const ENTRY_UNINSPECTABLE: FixedWording =
     FixedWording::new("An entry in secrets/ can't be inspected")
-        .phrase("an entry can't be inspected")
-        .with_reason();
+        .phrase("an entry can't be inspected");
 
 /// The match names every kind, so a kind added to the report does not
 /// compile until it is worded.
@@ -78,7 +75,6 @@ fn build_damaged_wording(context: &WordingContext<'_>, store: &str) -> IssueWord
     IssueWording::new(title)
         .explain("kapsaro refuses to read it until it is restored.")
         .phrase(format!("{} is damaged", context.store_stem(store)))
-        .with_reason()
 }
 
 fn build_non_member_signer_wording(
@@ -126,7 +122,6 @@ fn build_readers_unknown_wording(context: &WordingContext<'_>, store: &str) -> I
         context.store(store)
     ))
     .phrase(format!("{}'s readers unknown", context.store_stem(store)))
-    .with_reason()
 }
 
 fn build_label_conflict_wording(
@@ -175,7 +170,6 @@ fn build_history_unreadable_wording(context: &WordingContext<'_>, store: &str) -
             "{}'s history can't be read",
             context.store_stem(store)
         ))
-        .with_reason()
 }
 
 /// Members a store leaves out, worded for the reader when they are one of them.

@@ -16,39 +16,32 @@ const NO_KEY: FixedWording = FixedWording::new("You have no key on this device")
     .phrase("no key on this device");
 const OWNER_UNKNOWN: FixedWording = FixedWording::new("kapsaro can't tell which member you are")
     .explain("Run doctor again with -m and your member handle.")
-    .phrase("member unknown")
-    .with_reason();
+    .phrase("member unknown");
 const KEYSTORE_UNSAFE: FixedWording = FixedWording::new("Your keystore can't be opened safely")
     .explain(UNSAFE_KEYS)
-    .phrase("keystore can't be opened safely")
-    .with_reason();
+    .phrase("keystore can't be opened safely");
 const KEY_DIRECTORY_UNSAFE: FixedWording =
     FixedWording::new("Your key directory can't be inspected safely")
         .explain(UNSAFE_KEYS)
-        .phrase("key directory can't be inspected")
-        .with_reason();
+        .phrase("key directory can't be inspected");
 const UNKNOWN_ENTRIES: FixedWording =
     FixedWording::new("Your keystore holds entries kapsaro doesn't use")
         .explain("Check what they are and remove the ones you don't need.")
-        .phrase("unknown entries in the keystore")
-        .with_reason();
+        .phrase("unknown entries in the keystore");
 const PRIVATE_KEY_EXPOSED: FixedWording =
     FixedWording::new("Your private key can be read by other users")
         .explain("kapsaro refuses to use it until only you can read it.")
         .phrase("private key can be read by others");
 const PRIVATE_KEY_UNLOADABLE: FixedWording = FixedWording::new("Your private key can't be loaded")
     .explain("Restore it from your backup, or create a new key.")
-    .phrase("private key can't be loaded")
-    .with_reason();
+    .phrase("private key can't be loaded");
 const EXPIRY_UNKNOWN: FixedWording = FixedWording::new("Your key's expiry can't be determined")
     .explain("Commands that sign fail until this is fixed.")
-    .phrase("expiry unknown")
-    .with_reason();
+    .phrase("expiry unknown");
 const ENV_KEY_UNLOADABLE: FixedWording =
     FixedWording::new("The key in KAPSARO_PRIVATE_KEY can't be loaded")
         .explain("Check the key and KAPSARO_KEY_PASSWORD.")
-        .phrase("key can't be loaded")
-        .with_reason();
+        .phrase("key can't be loaded");
 
 /// The match names every kind, so a kind added to the report does not
 /// compile until it is worded.
@@ -100,7 +93,6 @@ fn build_active_setting_wording(context: &WordingContext<'_>, member: &str) -> I
     IssueWording::new(title)
         .explain("kapsaro can't tell which of your keys to use.")
         .phrase("active key unknown")
-        .with_reason()
 }
 
 /// The key row already shows the expiry, so the issue adds no phrase to it.

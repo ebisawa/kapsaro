@@ -7,7 +7,7 @@ use super::{format_doctor_report, DoctorReportView, DoctorTextOptions, LocalStat
 use kapsaro_core::api::doctor::types::{
     ActionWithheld, DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorDeviceSummary,
     DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,
-    DoctorKeySummary, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReport,
+    DoctorKeySummary, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReason, DoctorReport,
     DoctorSecretsSummary, DoctorStoreReaders, DoctorSubject, DoctorTarget, DoctorTargetKind,
     DoctorWorkspaceSummary, EnvKeyRefusedStore, MemberIssue, MemberRoster, OverallState,
     ReaderRole, RosterMember, SecretIssue,
@@ -202,6 +202,7 @@ fn issue(number: usize, kind: impl Into<DoctorIssueKind>, workspace: Option<usiz
         workspace,
         actions: Vec::new(),
         withheld: None,
+        detail: None,
         checks: Vec::new(),
     }
 }
@@ -292,6 +293,9 @@ fn test_doctor_text_damaged_store_and_exposed_keys_point_rows_at_numbered_issues
     signature.target = Some(PROJECT);
     parts.checks.push(signature);
     let mut first = issue(1, damaged, Some(PROJECT));
+    first.detail = Some(DoctorReason::Message(
+        "entry DB_PASS: nonce is malformed".into(),
+    ));
     first.actions = vec![DoctorAction::Find {
         argv: argv(&[
             "git",

@@ -5,7 +5,7 @@
 
 use super::access::{PRIVATE_KEY_FILE, PUBLIC_KEY_FILE};
 use crate::model::identity::{Kid, MemberHandle};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Name of the keystore root directory under a local state home.
 pub(crate) const KEYSTORE_DIR_NAME: &str = "keys";
@@ -59,6 +59,20 @@ pub fn get_public_key_file_path_from_root(
     kid: &Kid,
 ) -> PathBuf {
     get_key_dir_from_root(keystore_root, member_handle, kid).join(PUBLIC_KEY_FILE)
+}
+
+/// Whether `path` names a private key document at
+/// `keystore_root/<member_handle>/<kid>/private.json`, for any member and key.
+pub(crate) fn is_private_key_file_path(keystore_root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(keystore_root) else {
+        return false;
+    };
+    let components: Vec<Component<'_>> = relative.components().collect();
+    matches!(
+        components.as_slice(),
+        [Component::Normal(_), Component::Normal(_), Component::Normal(file)]
+            if *file == PRIVATE_KEY_FILE
+    )
 }
 
 /// Directory holding both key documents: `keystore_root/<member_handle>/<kid>/`

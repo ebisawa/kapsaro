@@ -5,13 +5,15 @@
 //! state and exit code a report derives from them.
 
 use super::{assemble_issues, derive_overall_state, AssemblyInput, DoctorIssue};
-use crate::service::doctor::action::CommandOptions;
+use crate::service::doctor::action::{CommandOptions, DoctorAction, DoctorFingerprint};
 use crate::service::doctor::artifacts::StoreFacts;
 use crate::service::doctor::finding::{
     DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue,
     MemberIssue, SecretIssue, Severity,
 };
-use crate::service::doctor::reader::{DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
+use crate::service::doctor::reader::{
+    DoctorKeySource, MemberRoster, ReaderRole, RosterMember, WorkspaceView,
+};
 use crate::service::doctor::summary::DoctorKeySummary;
 use crate::service::doctor::types::{DoctorCheck, DoctorReport, DoctorSubject, OverallState};
 use crate::service::doctor::DoctorSelection;
@@ -49,6 +51,7 @@ fn store(recipient_kids: &[&str]) -> StoreFacts {
         name: "default.kvenc".to_string(),
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
+        left_out: Vec::new(),
         env_key_readable: false,
     }
 }
@@ -106,7 +109,7 @@ fn assemble(
     views: Vec<WorkspaceView>,
 ) -> (Vec<DoctorIssue>, OverallState) {
     let reader = reader();
-    let options = CommandOptions::derive(&DoctorSelection::default());
+    let options = CommandOptions::derive(&DoctorSelection::default(), None);
     let input = AssemblyInput {
         checks: &checks,
         local_target: LOCAL,
@@ -271,6 +274,75 @@ fn test_doctor_report_exit_code_follows_must_fix_issues_only() {
         failing.area_severity(DoctorArea::Members, Some(WORKSPACE)),
         None
     );
+}
+
+fn roster_member(handle: &str, kid: &str, fingerprint: &str) -> RosterMember {
+    RosterMember {
+        key: DoctorMemberKey {
+            member_handle: handle.to_string(),
+            kid: kid.to_string(),
+        },
+        fingerprint: Some(fingerprint.to_string()),
+    }
+}
+
+/// The actions an active reader is offered for members waiting to join
+/// `roster` under `handles`.
+fn incoming_actions(roster: MemberRoster, handles: &[&str]) -> Vec<DoctorAction> {
+    let pending = MemberIssue::IncomingMembersPending {
+        members: handles.iter().map(ToString::to_string).collect(),
+    };
+    let mut workspace = view(ReaderRole::Active, Vec::new());
+    workspace.roster = roster;
+    let checks = vec![on(WORKSPACE, issue("members.incoming.pending", pending))];
+    let (issues, _) = assemble(checks, 1, vec![workspace]);
+    issues[0].actions.clone()
+}
+
+/// The fingerprint to compare is the one of the key waiting to join, even when
+/// an active member already goes by the same handle.
+#[test]
+fn test_incoming_member_is_verified_by_the_fingerprint_of_the_incoming_key() {
+    let roster = MemberRoster {
+        active: vec![
+            roster_member("alice", READER_KID, "SHA256:alice"),
+            roster_member("bob", "BOBKID", "SHA256:bob"),
+        ],
+        incoming: vec![roster_member("bob", "MALLORYKID", "SHA256:mallory")],
+    };
+
+    let actions = incoming_actions(roster, &["bob"]);
+
+    let verify = DoctorAction::Verify {
+        value: DoctorFingerprint {
+            member_handle: "bob".to_string(),
+            fingerprint: "SHA256:mallory".to_string(),
+        },
+    };
+    let rewrap = DoctorAction::Run {
+        argv: vec!["kapsaro".to_string(), "rewrap".to_string()],
+    };
+    assert_eq!(actions, vec![verify, rewrap]);
+}
+
+/// An incoming file that did not verify has no key to compare, so nothing is
+/// offered to verify for it.
+#[test]
+fn test_incoming_member_without_a_verified_key_has_no_fingerprint_to_verify() {
+    let roster = MemberRoster {
+        active: vec![
+            roster_member("alice", READER_KID, "SHA256:alice"),
+            roster_member("bob", "BOBKID", "SHA256:bob"),
+        ],
+        incoming: Vec::new(),
+    };
+
+    let actions = incoming_actions(roster, &["bob"]);
+
+    let rewrap = DoctorAction::Run {
+        argv: vec!["kapsaro".to_string(), "rewrap".to_string()],
+    };
+    assert_eq!(actions, vec![rewrap]);
 }
 
 /// A reader outside a workspace with no stores yet has nothing left out, so

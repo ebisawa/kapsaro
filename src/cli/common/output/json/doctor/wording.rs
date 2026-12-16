@@ -259,6 +259,10 @@ fn format_secret_text(issue: &SecretIssue, reader: Option<&str>) -> IssueText {
             format!("This key can't read {}", format_stores(stores)),
             "The stores were not encrypted for this key.",
         ),
+        SecretIssue::EnvKeyRejected { stores } => build_issue_text(
+            format!("This key can't read {}", format_stores(stores)),
+            "kapsaro refuses to read the stores: their signer or recipients break a trust rule.",
+        ),
         SecretIssue::EnvKeyRefused { stores } => {
             let names: Vec<String> = stores.iter().map(|entry| entry.store.clone()).collect();
             build_issue_text(
@@ -316,6 +320,10 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
             format!("{} can be read by other users", path.display()),
             "Local state should be reachable by you alone.",
         ),
+        DeviceIssue::PrivateKeyFileExposed { path } => build_issue_text(
+            format!("{} can be read by other users", path.display()),
+            "Whoever can read a private key holds it, whether or not it is the active key.",
+        ),
         DeviceIssue::AncestorWritable { path } => build_issue_text(
             format!("{path} can be written by other users"),
             "Another user could replace your local state below it.",
@@ -330,7 +338,8 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
         ),
         DeviceIssue::WriteResidue { path } => build_issue_text(
             format!("An interrupted write left {} behind", path.display()),
-            "kapsaro never reads it. Remove it.",
+            "kapsaro never reads it. Check that no other kapsaro command is running before \
+             you remove it.",
         ),
         DeviceIssue::StrictKeyCheckingInvalid => build_issue_text(
             "KAPSARO_STRICT_KEY_CHECKING holds an invalid value",

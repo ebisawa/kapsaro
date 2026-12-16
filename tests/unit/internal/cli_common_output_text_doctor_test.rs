@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use super::{format_doctor_report, DoctorReportView, DoctorTextOptions, LocalStateSource};
+use super::{format_doctor_report, DoctorReportView, DoctorTextOptions};
+use crate::cli::common::context::LocalStateSource;
 use kapsaro_core::api::doctor::types::{
     ActionWithheld, DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorDeviceSummary,
     DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,
@@ -190,7 +191,11 @@ fn workspace(
         secrets: DoctorSecretsSummary {
             stores,
             unreadable: Vec::new(),
-            env_key_readable: None,
+            readable: if role == ReaderRole::Active {
+                stores
+            } else {
+                0
+            },
         },
     }
 }
@@ -243,6 +248,31 @@ fn lines(lines: &[&str]) -> String {
     let mut text = lines.join("\n");
     text.push('\n');
     text
+}
+
+/// A key with less than a day left is still valid; only a negative count of
+/// days means it has expired.
+#[test]
+fn test_doctor_text_calls_a_key_expired_only_once_its_days_run_negative() {
+    let key_row = |days_remaining: i64| {
+        let mut parts = Parts::alice();
+        parts.key.expiry = Some(DoctorKeyExpiry {
+            expires_at: "2027-12-16T09:00:00Z".into(),
+            days_remaining,
+        });
+        let output = parts.format_plain();
+        let row = output.lines().find(|line| line.contains("Your key"));
+        row.map(ToString::to_string).unwrap_or_default()
+    };
+
+    assert_eq!(
+        key_row(0),
+        "  \u{2713} Your key      alice \u{b7} expires 2027-12-16, in 0 days"
+    );
+    assert_eq!(
+        key_row(-1),
+        "  \u{2713} Your key      alice \u{b7} expired 2027-12-16"
+    );
 }
 
 #[test]
@@ -448,6 +478,7 @@ fn test_doctor_text_partly_ready_counts_the_stores_the_reader_can_read() {
         store: "prod.kvenc".into(),
         members: vec![member_key("bob")],
     }];
+    summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
     let missing = SecretIssue::MissingRecipients {
         store: "prod.kvenc".into(),
@@ -608,7 +639,7 @@ fn test_doctor_text_ci_shows_the_device_row_for_a_device_issue() {
     let mut parts = Parts::alice();
     parts.key.source = DoctorKeySource::Environment;
     let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice"], &[], 1);
-    summary.secrets.env_key_readable = Some(1);
+    summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
     parts.issues = vec![issue(1, DeviceIssue::StrictKeyCheckingInvalid, None)];
     parts.state = OverallState::NotReady;
@@ -823,7 +854,7 @@ fn test_doctor_text_ci_names_the_stores_the_key_cannot_read() {
         ..keystore_key("bob", BOB_KID)
     };
     let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice", "bob"], &[], 3);
-    summary.secrets.env_key_readable = Some(0);
+    summary.secrets.readable = 0;
     parts.workspaces = vec![summary];
     let refused = |store: &str| EnvKeyRefusedStore {
         store: store.into(),
@@ -890,7 +921,7 @@ fn test_doctor_text_ci_ready_counts_the_stores_the_key_can_read() {
         ..keystore_key("bob", BOB_KID)
     };
     let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice", "bob"], &[], 2);
-    summary.secrets.env_key_readable = Some(2);
+    summary.secrets.readable = 2;
     parts.workspaces = vec![summary];
 
     let output = parts.format_plain();

@@ -4,10 +4,10 @@
 //! What a doctor issue tells the reader to do, as argv and values rather than text.
 //! Every command passes one check that refuses names a terminal would act on or hide.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::DoctorSelection;
-pub use crate::support::display::is_undisplayable;
+use crate::support::display::is_undisplayable;
 
 /// One thing the reader is shown to do about an issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,25 +58,22 @@ pub(super) fn build_argv(words: Vec<String>) -> Argv {
     Ok(words)
 }
 
-/// Spell a path as a command word, relative to the working directory when it
-/// lies below it.
-pub(super) fn derive_path_word(path: &Path) -> std::result::Result<String, ActionWithheld> {
-    let relative = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-        .filter(|relative| !relative.as_os_str().is_empty())
-        .unwrap_or_else(|| path.to_path_buf());
-    relative
-        .to_str()
+/// Spell a path as a command word, relative to `current_dir` when it lies
+/// below it.
+///
+/// The caller names the working directory it started in, so the commands a
+/// report offers and any it prints beside them shorten paths alike. A path
+/// that is that directory itself is spelled in full rather than as nothing.
+pub fn format_command_path(
+    path: &Path,
+    current_dir: Option<&Path>,
+) -> std::result::Result<String, ActionWithheld> {
+    let relative = current_dir
+        .and_then(|cwd| path.strip_prefix(cwd).ok())
+        .filter(|relative| !relative.as_os_str().is_empty());
+    (relative.unwrap_or(path).to_str())
         .map(ToString::to_string)
         .ok_or(ActionWithheld::UndecodableName)
-}
-
-/// A command whose last word is a path.
-pub(super) fn build_path_command(words: &[&str], path: &Path) -> Argv {
-    let mut argv: Vec<String> = words.iter().map(ToString::to_string).collect();
-    argv.push(derive_path_word(path)?);
-    build_argv(argv)
 }
 
 /// The options the offered kapsaro commands repeat from the caller's selection.
@@ -85,17 +82,28 @@ pub(crate) struct CommandOptions {
     local: Argv,
     /// -w, which only commands that work on a workspace take.
     workspace: Argv,
+    /// The working directory the caller started in, which paths are spelled against.
+    current_dir: Option<PathBuf>,
 }
 
 impl CommandOptions {
-    pub(super) fn derive(selection: &DoctorSelection) -> Self {
-        let home = derive_path_option("--home", selection.home.as_deref());
+    pub(super) fn derive(selection: &DoctorSelection, current_dir: Option<&Path>) -> Self {
+        let home = derive_path_option("--home", selection.home.as_deref(), current_dir);
         let member =
             (selection.member_handle.iter()).flat_map(|member| ["-m".to_string(), member.clone()]);
+        let workspace = selection.workspace.as_deref();
         Self {
             local: home.map(|home| home.into_iter().chain(member).collect()),
-            workspace: derive_path_option("-w", selection.workspace.as_deref()),
+            workspace: derive_path_option("-w", workspace, current_dir),
+            current_dir: current_dir.map(Path::to_path_buf),
         }
+    }
+
+    /// A command whose last word is a path.
+    pub(super) fn build_path_command(&self, words: &[&str], path: &Path) -> Argv {
+        let mut argv: Vec<String> = words.iter().map(ToString::to_string).collect();
+        argv.push(format_command_path(path, self.current_dir.as_deref())?);
+        build_argv(argv)
     }
 
     /// Options for a command about the reader's local key alone.
@@ -119,9 +127,12 @@ impl CommandOptions {
 }
 
 /// A flag and the path it names, or nothing when no path was given.
-fn derive_path_option(flag: &str, path: Option<&Path>) -> Argv {
+fn derive_path_option(flag: &str, path: Option<&Path>, current_dir: Option<&Path>) -> Argv {
     match path {
-        Some(path) => Ok(vec![flag.to_string(), derive_path_word(path)?]),
+        Some(path) => Ok(vec![
+            flag.to_string(),
+            format_command_path(path, current_dir)?,
+        ]),
         None => Ok(Vec::new()),
     }
 }

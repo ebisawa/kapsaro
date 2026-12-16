@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use kapsaro_core::api::doctor::is_undisplayable;
+use kapsaro_core::api::display::is_undisplayable;
 use kapsaro_core::api::doctor::types::ActionWithheld;
 
 /// The command line for `argv`, or why it is not shown.

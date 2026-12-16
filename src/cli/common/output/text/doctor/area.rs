@@ -197,7 +197,7 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
 fn format_expiry(expiry: &DoctorKeyExpiry, ci: bool) -> String {
     let date = format_date(&expiry.expires_at);
     match expiry.days_remaining {
-        days if days <= 0 => format!("expired {date}"),
+        days if days < 0 => format!("expired {date}"),
         _ if ci => format!("expires {date}"),
         days => format!("expires {date}, in {}", format_days(days)),
     }
@@ -366,10 +366,7 @@ fn format_stores(summary: &DoctorWorkspaceSummary, with_reach: bool) -> Vec<Stri
         return vec![count];
     }
     let reach = match summary.role {
-        ReaderRole::Ci => Some(format_env_key_reach(
-            secrets.env_key_readable.unwrap_or(0),
-            stores,
-        )),
+        ReaderRole::Ci => Some(format_env_key_reach(secrets.readable, stores)),
         ReaderRole::Incoming => Some("not shared with you yet".to_string()),
         ReaderRole::NonMember => Some("not shared with you".to_string()),
         ReaderRole::Active if secrets.unreadable.is_empty() => Some(match stores {

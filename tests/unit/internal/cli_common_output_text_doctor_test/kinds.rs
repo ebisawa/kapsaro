@@ -157,6 +157,12 @@ fn secret_kinds() -> Vec<SecretIssue> {
                 members: vec![alice()],
             }],
         },
+        SecretIssue::EnvKeyRejected {
+            stores: vec![store()],
+        },
+        SecretIssue::EnvKeyRejected {
+            stores: vec![store(), "prod.kvenc".into()],
+        },
     ]
 }
 
@@ -175,6 +181,9 @@ fn device_kinds() -> Vec<DeviceIssue> {
         },
         DeviceIssue::LocalStateExposed {
             path: config.clone().into(),
+        },
+        DeviceIssue::PrivateKeyFileExposed {
+            path: format!("{LOCAL_STATE}/keys/alice/{}/private.json", "K".repeat(32)).into(),
         },
         DeviceIssue::AncestorWritable {
             path: "/home/alice/.config".into(),

@@ -4,7 +4,7 @@
 //! The first line of the doctor text output: whether the reader can use the secrets now.
 //! A symbol and a state word, then one sentence that says where.
 
-use kapsaro_core::api::doctor::types::{OverallState, ReaderRole, Severity};
+use kapsaro_core::api::doctor::types::{OverallState, Severity};
 
 use super::context::TextContext;
 use super::style::Mark;
@@ -71,26 +71,12 @@ fn format_partly_sentence(context: &TextContext<'_>, place: &str) -> String {
 
 /// How many of the shown stores the reader can read, and how many there are.
 fn count_readable_stores(context: &TextContext<'_>) -> (usize, usize) {
-    let reader = context.reader_kid();
     let summaries = context
         .shown
         .iter()
         .filter_map(|index| context.summary(*index));
     summaries.fold((0, 0), |(readable, total), summary| {
         let secrets = &summary.secrets;
-        let left_out = (secrets.unreadable.iter())
-            .filter(|store| {
-                store
-                    .members
-                    .iter()
-                    .any(|member| Some(member.kid.as_str()) == reader)
-            })
-            .count();
-        let read = match summary.role {
-            ReaderRole::Active => secrets.stores.saturating_sub(left_out),
-            ReaderRole::Ci => secrets.env_key_readable.unwrap_or(0),
-            ReaderRole::Incoming | ReaderRole::NonMember => 0,
-        };
-        (readable + read, total + secrets.stores)
+        (readable + secrets.readable, total + secrets.stores)
     })
 }

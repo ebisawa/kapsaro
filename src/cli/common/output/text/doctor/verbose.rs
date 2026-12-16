@@ -13,7 +13,7 @@ use kapsaro_core::api::doctor::DoctorWorkspaceSource;
 
 use super::context::TextContext;
 use super::style::Mark;
-use super::LocalStateSource;
+use crate::cli::common::context::LocalStateSource;
 use crate::cli::common::output::text::layout::escape_field;
 
 /// Check IDs line up here unless the text runs past it.

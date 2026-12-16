@@ -5,7 +5,7 @@
 //! Preserves explicit line breaks without applying terminal-width wrapping.
 
 use console::strip_ansi_codes;
-use kapsaro_core::api::doctor::is_undisplayable;
+use kapsaro_core::api::display::is_undisplayable;
 use kapsaro_core::api::key::{format_kid_display, format_kid_display_lossy};
 
 const PAIR_SEPARATOR: &str = "  ";

@@ -12,8 +12,7 @@ use crate::feature::artifact::{
 };
 use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::trust::judgment::{
-    build_active_members_by_kid, judge_recipients_trust, judge_signer_trust, ActiveMemberSnapshot,
-    CurrentMemberMatch, KidSetMatch, KnownKeyCache, SelfTrustSet, TrustIdentity, TrustJudgment,
+    build_active_members_by_kid, ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch,
 };
 use crate::feature::trust::recipient_sets::{
     find_recipient_handle_mismatch, ArtifactRecipientEvidence, RecipientHandleMismatch,
@@ -26,7 +25,6 @@ use crate::io::workspace::members::{
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::model::common::RemovedRecipient;
 use crate::model::public_key::PublicKey;
-use crate::model::trust_store::KnownKey;
 use crate::model::verification::SignatureVerificationProof;
 use crate::service::artifact::{
     list_workspace_encrypted_artifacts_at, load_artifact_content, ArtifactRef,
@@ -36,8 +34,13 @@ use crate::support::fs::relative::DirectoryFd;
 use crate::support::path::format_path_relative_to_cwd;
 use crate::{Error, Result};
 
-use super::finding::{DoctorArea, DoctorMemberKey, EnvKeyRefusedStore, SecretIssue};
+use super::finding::{DoctorArea, DoctorMemberKey, SecretIssue};
 use super::types::{CheckOutcome, DoctorCheck, DoctorSubject};
+
+mod env_key;
+
+use self::env_key::EnvKeyRules;
+pub(crate) use self::env_key::{EnvKeyApprovals, EnvKeyReader};
 
 /// What one store whose signature verified says about who can read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,17 +49,18 @@ pub(crate) struct StoreFacts {
     /// The member who signed the store last.
     pub(crate) signer: DoctorMemberKey,
     pub(crate) recipient_kids: Vec<String>,
+    /// The active members the store is not encrypted for, as the recipient
+    /// check found them; empty when members/active could not be read.
+    pub(crate) left_out: Vec<DoctorMemberKey>,
     /// Whether the environment key can read the store; false outside that mode.
     pub(crate) env_key_readable: bool,
 }
 
-/// The key from KAPSARO_PRIVATE_KEY, as far as judging which stores it reads needs it.
-pub(crate) struct EnvKeyReader {
-    pub(crate) member_handle: String,
-    pub(crate) kid: String,
-    pub(crate) strict_key_checking: bool,
-    /// Keys the runner's local trust store approves; none when it has no store.
-    pub(crate) known_keys: Vec<KnownKey>,
+impl StoreFacts {
+    /// Whether the key `kid` names is one of the store's recipients.
+    pub(crate) fn is_readable_by(&self, kid: &str) -> bool {
+        self.recipient_kids.iter().any(|recipient| recipient == kid)
+    }
 }
 
 /// The checks over a workspace's stores and the facts they established.
@@ -89,9 +93,11 @@ pub(crate) fn check_artifacts(
     let mut stores = Vec::new();
     if discovered > 0 {
         let active_members = resolve_active_member_index(workspace_dir, &mut checks);
+        let env_key = env_key.map(|reader| EnvKeyRules::build(reader, &active_members));
         checks.push(build_discovered_check(secrets_subject, discovered));
         for artifact in listing.artifacts {
-            let (store_checks, facts) = check_artifact(&artifact, &active_members, env_key);
+            let (store_checks, facts) =
+                check_artifact(&artifact, &active_members, env_key.as_ref());
             checks.extend(store_checks);
             stores.extend(facts);
         }
@@ -203,7 +209,7 @@ pub(super) struct StoreUnderCheck<'a> {
 fn check_artifact(
     artifact: &ArtifactRef,
     active_members: &ActiveMemberIndex,
-    env_key: Option<&EnvKeyReader>,
+    env_key: Option<&EnvKeyRules<'_>>,
 ) -> (Vec<DoctorCheck>, Option<StoreFacts>) {
     let store = StoreUnderCheck {
         name: artifact.name().to_string(),
@@ -225,14 +231,14 @@ fn check_artifact(
     checks.push(check_valid_artifact_signature(&store.subject));
     let evidence = artifact_recipient_evidence(&content);
     let mut facts = collect_store_facts(&store.name, &proof, evidence.as_ref().ok());
-    checks.extend(check_member_judgments(
-        &store,
-        &evidence,
-        &proof,
-        active_members,
-    ));
+    let (member_checks, left_out) =
+        check_member_judgments(&store, &evidence, &proof, active_members);
+    checks.extend(member_checks);
+    if let Some(facts) = facts.as_mut() {
+        facts.left_out = left_out;
+    }
     if let (Some(env_key), Some(facts)) = (env_key, facts.as_mut()) {
-        let check = check_env_key_access(&store, facts, &proof, active_members, env_key);
+        let check = env_key.evaluate_access(&store, facts, &content, &proof);
         facts.env_key_readable = check.outcome == CheckOutcome::Ok;
         checks.push(check);
     }
@@ -266,21 +272,26 @@ fn collect_store_facts(
             kid: proof.kid.clone(),
         },
         recipient_kids: evidence?.recipient_set.recipient_kids().to_vec(),
+        left_out: Vec::new(),
         env_key_readable: false,
     })
 }
 
 /// Judge the signer and recipients against the active member set, or say they
-/// went unjudged when the set could not be read.
+/// went unjudged when the set could not be read. The active members the store
+/// leaves out come back with the checks, so the summary reads the same list
+/// the issue names.
 fn check_member_judgments(
     store: &StoreUnderCheck<'_>,
     evidence: &Result<ArtifactRecipientEvidence>,
     proof: &SignatureVerificationProof,
     active_members: &ActiveMemberIndex,
-) -> Vec<DoctorCheck> {
+) -> (Vec<DoctorCheck>, Vec<DoctorMemberKey>) {
     let active_members_by_kid = match active_members {
         ActiveMemberIndex::Loaded(index) => index,
-        ActiveMemberIndex::Unreadable => return build_unjudged_member_checks(&store.subject),
+        ActiveMemberIndex::Unreadable => {
+            return (build_unjudged_member_checks(&store.subject), Vec::new())
+        }
     };
     let snapshot = ActiveMemberSnapshot::new(active_members_by_kid);
     let signer = DoctorMemberKey {
@@ -294,126 +305,10 @@ fn check_member_judgments(
         signer,
         judgment,
     )];
-    checks.extend(check_recipients(
-        &store.name,
-        evidence,
-        active_members_by_kid,
-        &store.subject,
-    ));
-    checks
-}
-
-/// Judge whether the environment key reads the store the way the read path would.
-///
-/// The key must be a recipient. Under strict key checking the read path also
-/// refuses a signer or recipient the runner has not approved, other than the
-/// key itself, so those are judged with the same rules it applies.
-fn check_env_key_access(
-    store: &StoreUnderCheck<'_>,
-    facts: &StoreFacts,
-    proof: &SignatureVerificationProof,
-    active_members: &ActiveMemberIndex,
-    env_key: &EnvKeyReader,
-) -> DoctorCheck {
-    let id = "artifact.env_key_readable";
-    let unread = BTreeMap::new();
-    let members = match active_members {
-        ActiveMemberIndex::Loaded(index) => index,
-        ActiveMemberIndex::Unreadable => &unread,
-    };
-    match judge_env_key_access(facts, proof, members, env_key) {
-        Ok(None) => DoctorCheck::ok(
-            id,
-            DoctorArea::Secrets,
-            store.subject.clone(),
-            "The environment key can read the store",
-        ),
-        Ok(Some(issue)) => DoctorCheck::issue(
-            id,
-            issue,
-            store.subject.clone(),
-            "The environment key cannot read the store",
-        ),
-        Err(error) => DoctorCheck::not_checked(
-            id,
-            DoctorArea::Secrets,
-            store.subject.clone(),
-            "Whether the environment key can read the store was not judged",
-        )
-        .with_reason(error.format_user_message()),
-    }
-}
-
-pub(super) fn judge_env_key_access(
-    facts: &StoreFacts,
-    proof: &SignatureVerificationProof,
-    active_members_by_kid: &BTreeMap<String, PublicKey>,
-    env_key: &EnvKeyReader,
-) -> Result<Option<SecretIssue>> {
-    if !facts.recipient_kids.contains(&env_key.kid) {
-        let stores = vec![facts.name.clone()];
-        return Ok(Some(SecretIssue::EnvKeyNotRecipient { stores }));
-    }
-    if !env_key.strict_key_checking {
-        return Ok(None);
-    }
-    let self_trust = build_env_key_self_trust(env_key, active_members_by_kid)?;
-    let known_keys = KnownKeyCache::new(&env_key.known_keys);
-    let snapshot = ActiveMemberSnapshot::new(active_members_by_kid);
-    let signer = find_unapproved_signer(proof, &snapshot, &known_keys, &self_trust)?;
-    let mut members: Vec<DoctorMemberKey> = signer.into_iter().collect();
-    let recipients = (facts.recipient_kids.iter())
-        .filter_map(|kid| active_members_by_kid.get(kid))
-        .map(TrustIdentity::from_public_key)
-        .collect::<Result<Vec<_>>>()?;
-    for needed in judge_recipients_trust(&recipients, &known_keys, &self_trust)? {
-        let member = DoctorMemberKey {
-            member_handle: needed.member_handle().to_string(),
-            kid: needed.kid().to_string(),
-        };
-        if !members.contains(&member) {
-            members.push(member);
-        }
-    }
-    if members.is_empty() {
-        return Ok(None);
-    }
-    let store = facts.name.clone();
-    let stores = vec![EnvKeyRefusedStore { store, members }];
-    Ok(Some(SecretIssue::EnvKeyRefused { stores }))
-}
-
-/// The signer, when the read path would ask for it to be approved first.
-fn find_unapproved_signer(
-    proof: &SignatureVerificationProof,
-    snapshot: &ActiveMemberSnapshot<'_>,
-    known_keys: &KnownKeyCache<'_>,
-    self_trust: &SelfTrustSet,
-) -> Result<Option<DoctorMemberKey>> {
-    let Some(signer) = proof.signer_public_key.as_ref() else {
-        return Ok(None);
-    };
-    let signer = TrustIdentity::from_public_key(signer)?;
-    match judge_signer_trust(&signer, snapshot, known_keys, self_trust)? {
-        TrustJudgment::NeedsApproval { member_handle, kid } => Ok(Some(DoctorMemberKey {
-            member_handle: member_handle.as_str().to_string(),
-            kid: kid.as_str().to_string(),
-        })),
-        _ => Ok(None),
-    }
-}
-
-/// The environment key trusts itself, named by the active member file that carries its kid.
-fn build_env_key_self_trust(
-    env_key: &EnvKeyReader,
-    active_members_by_kid: &BTreeMap<String, PublicKey>,
-) -> Result<SelfTrustSet> {
-    let own = active_members_by_kid
-        .get(&env_key.kid)
-        .map(TrustIdentity::from_public_key)
-        .transpose()?;
-    let keys = own.map(|identity| identity.sig_public_key().clone());
-    SelfTrustSet::try_new(env_key.member_handle.as_str(), keys)
+    let (recipient_checks, left_out) =
+        check_recipients(&store.name, evidence, active_members_by_kid, &store.subject);
+    checks.extend(recipient_checks);
+    (checks, left_out)
 }
 
 /// Report which signature algorithm signed the artifact; the answer is information only.
@@ -570,10 +465,13 @@ fn check_recipients(
     evidence: &Result<ArtifactRecipientEvidence>,
     active_members_by_kid: &BTreeMap<String, PublicKey>,
     subject: &DoctorSubject,
-) -> Vec<DoctorCheck> {
+) -> (Vec<DoctorCheck>, Vec<DoctorMemberKey>) {
     let evidence = match evidence {
         Ok(evidence) => evidence,
-        Err(error) => return vec![build_uninspectable_recipients_check(store, subject, error)],
+        Err(error) => {
+            let check = build_uninspectable_recipients_check(store, subject, error);
+            return (vec![check], Vec::new());
+        }
     };
 
     let mut checks = Vec::new();
@@ -585,8 +483,9 @@ fn check_recipients(
         ));
     }
     let (missing, stale) = collect_recipient_differences(evidence, active_members_by_kid);
+    let left_out = missing.clone();
     checks.extend(build_recipient_set_checks(store, subject, missing, stale));
-    checks
+    (checks, left_out)
 }
 
 /// The signer and recipient checks a store gets when the active members could

@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 
 use super::ci::DoctorCiReadiness;
 use super::finding::DoctorMemberKey;
+use super::local_state::permissions::CHECK_ID as PERMISSIONS_CHECK_ID;
 use super::local_state::LocalStateDiagnostics;
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use super::types::{CheckOutcome, DoctorCheck};
@@ -30,7 +31,8 @@ pub struct DoctorKeySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorKeyExpiry {
     pub expires_at: String,
-    /// Whole days left; zero or less once the key has expired.
+    /// Whole days left, rounded down: zero while less than a day is left,
+    /// and negative once the key has expired.
     pub days_remaining: i64,
 }
 
@@ -60,8 +62,10 @@ pub struct DoctorSecretsSummary {
     pub stores: usize,
     /// Stores that leave out some active members, with the members left out.
     pub unreadable: Vec<DoctorStoreReaders>,
-    /// How many stores the environment key can read, in environment-key mode.
-    pub env_key_readable: Option<usize>,
+    /// How many stores the reader can read: with the key from the environment
+    /// in that mode, with their own key otherwise. A reader waiting to join
+    /// reads none yet.
+    pub readable: usize,
 }
 
 /// One store and the active members who cannot read it.
@@ -80,7 +84,7 @@ pub(super) fn build_key_summary(
     if let DoctorCiReadiness::Active { env_key, .. } = ci {
         let identity = env_key.as_ref().ok();
         return DoctorKeySummary {
-            source: DoctorKeySource::Environment,
+            source: ci.key_source(),
             member_handle: identity.map(|identity| identity.member_handle.clone()),
             kid: identity.map(|identity| identity.kid.clone()),
             expiry: identity.and_then(|identity| build_key_expiry(&identity.expires_at)),
@@ -89,7 +93,7 @@ pub(super) fn build_key_summary(
     let active = local.and_then(|local| local.active_key.as_ref());
     let owner = local.and_then(|local| local.owner.as_ref());
     DoctorKeySummary {
-        source: DoctorKeySource::Keystore,
+        source: ci.key_source(),
         member_handle: owner.map(|owner| owner.as_str().to_string()),
         kid: active.map(|active| active.kid.clone()),
         expiry: (active.and_then(|active| active.expires_at.as_deref())).and_then(build_key_expiry),
@@ -104,25 +108,17 @@ fn build_key_expiry(expires_at: &str) -> Option<DoctorKeyExpiry> {
     })
 }
 
-pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummary {
-    let unreadable = view
-        .stores
-        .iter()
-        .filter_map(|store| {
-            let members: Vec<DoctorMemberKey> = (view.roster.active.iter())
-                .filter(|member| !store.recipient_kids.contains(&member.key.kid))
-                .map(|member| member.key.clone())
-                .collect();
-            (!members.is_empty()).then(|| DoctorStoreReaders {
-                store: store.name.clone(),
-                members,
-            })
+pub(super) fn summarize_workspace(
+    view: &WorkspaceView,
+    reader: &DoctorKeySummary,
+) -> DoctorWorkspaceSummary {
+    let unreadable = (view.stores.iter())
+        .filter(|store| !store.left_out.is_empty())
+        .map(|store| DoctorStoreReaders {
+            store: store.name.clone(),
+            members: store.left_out.clone(),
         })
         .collect();
-    let env_key_readable = (view.role == ReaderRole::Ci).then(|| {
-        let readable = view.stores.iter().filter(|store| store.env_key_readable);
-        readable.count()
-    });
     DoctorWorkspaceSummary {
         workspace: view.target,
         role: view.role,
@@ -130,7 +126,7 @@ pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummar
         secrets: DoctorSecretsSummary {
             stores: view.discovered,
             unreadable,
-            env_key_readable,
+            readable: view.count_readable_stores(reader.kid.as_deref()),
         },
     }
 }
@@ -142,7 +138,7 @@ pub(super) fn summarize_device(
 ) -> DoctorDeviceSummary {
     let permissions = checks
         .iter()
-        .filter(|check| check.id == "local_state.permissions");
+        .filter(|check| check.id == PERMISSIONS_CHECK_ID);
     let mut owner_only = Some(true);
     for check in permissions {
         match check.outcome {

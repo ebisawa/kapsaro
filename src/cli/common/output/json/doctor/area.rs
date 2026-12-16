@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::{area_name, severity_name};
 use kapsaro_core::api::doctor::types::{
     DoctorArea, DoctorDeviceSummary, DoctorKeySource, DoctorKeySummary, DoctorMemberKey,
-    DoctorReport, DoctorSecretsSummary, MemberRoster, RosterMember,
+    DoctorReport, DoctorWorkspaceSummary, MemberRoster, ReaderRole, RosterMember,
 };
 
 #[derive(Serialize)]
@@ -133,7 +133,7 @@ fn build_summary(
             opened().map(|summary| SummaryOutput::Members(build_members_summary(&summary.members)))
         }
         DoctorArea::Secrets => {
-            opened().map(|summary| SummaryOutput::Secrets(build_secrets_summary(&summary.secrets)))
+            opened().map(|summary| SummaryOutput::Secrets(build_secrets_summary(summary)))
         }
         DoctorArea::Workspace => None,
     }
@@ -176,7 +176,8 @@ fn build_roster_members(members: &[RosterMember]) -> Vec<RosterMemberOutput<'_>>
         .collect()
 }
 
-fn build_secrets_summary(secrets: &DoctorSecretsSummary) -> SecretsSummaryOutput<'_> {
+fn build_secrets_summary(summary: &DoctorWorkspaceSummary) -> SecretsSummaryOutput<'_> {
+    let secrets = &summary.secrets;
     SecretsSummaryOutput {
         stores: secrets.stores,
         unreadable: (secrets.unreadable.iter())
@@ -185,7 +186,7 @@ fn build_secrets_summary(secrets: &DoctorSecretsSummary) -> SecretsSummaryOutput
                 members: entry.members.iter().map(build_member_key).collect(),
             })
             .collect(),
-        env_key_readable: secrets.env_key_readable,
+        env_key_readable: (summary.role == ReaderRole::Ci).then_some(secrets.readable),
     }
 }
 

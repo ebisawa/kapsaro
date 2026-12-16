@@ -21,12 +21,12 @@ use crate::service::config::LocalStateSession;
 use crate::service::doctor::action::{ActionWithheld, DoctorAction, DoctorFingerprint};
 use crate::service::doctor::ci::DoctorCiReadiness;
 use crate::service::doctor::finding::{
-    DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue, MemberIssue,
-    SecretIssue, Severity,
+    DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue,
+    MemberIssue, SecretIssue, Severity,
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{CheckOutcome, DoctorReport, OverallState};
+use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorReport, OverallState};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
     DoctorWorkspaceSource,
@@ -115,6 +115,18 @@ impl Scene {
         self.run_with(Ok(Some(reader.to_string())), DoctorCiReadiness::Inactive)
     }
 
+    /// Run as `reader` with the scene's workspace selected as the global one.
+    fn run_global(&self, reader: &str) -> DoctorReport {
+        let member_handle = Ok(Some(reader.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::Global, member_handle, ci);
+        request.workspaces = vec![DoctorWorkspaceResolution::Selection {
+            access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Global).unwrap(),
+            source: DoctorWorkspaceSource::Global,
+        }];
+        execute_doctor_command(request).unwrap()
+    }
+
     fn run_with_env_key(&self, member: &str, strict: bool) -> DoctorReport {
         let ci = DoctorCiReadiness::active(strict, Ok(env_identity(member)));
         self.run_with(Ok(None), ci)
@@ -173,6 +185,7 @@ impl Scene {
             ci,
             selection: DoctorSelection::default(),
             workspace_creatable: false,
+            current_dir: None,
         }
     }
 }
@@ -463,6 +476,29 @@ fn test_key_command_repeats_the_selected_home_and_member() {
     );
 }
 
+/// A path an offered command repeats is spelled against the working directory
+/// the caller started in, which the request names.
+#[test]
+fn test_offered_commands_spell_paths_against_the_callers_working_directory() {
+    let scene = Scene::new(&[ALICE]);
+    fs::remove_file(scene.home.path().join("keys").join(ALICE).join("active")).unwrap();
+    let member_handle = Ok(Some(ALICE.to_string()));
+    let ci = DoctorCiReadiness::Inactive;
+    let mut request = scene.build_request(DoctorWorkspaceSource::Cli, member_handle, ci);
+    request.selection = scene.selection(ALICE);
+    request.current_dir = scene.home.path().parent().map(Path::to_path_buf);
+
+    let report = execute_doctor_command(request).unwrap();
+
+    let home = scene.home.path().file_name().unwrap().to_str().unwrap();
+    assert_eq!(
+        kapsaro_commands(&report),
+        vec![&argv(&[
+            "kapsaro", "key", "activate", "--home", home, "-m", ALICE
+        ])]
+    );
+}
+
 /// With neither a key nor a workspace, the reader is offered `kapsaro init`
 /// only where it can create the workspace, which outside a Git repository it
 /// cannot.
@@ -483,6 +519,7 @@ fn test_reader_without_a_key_or_workspace_is_offered_init_where_it_can_create_on
             ci: DoctorCiReadiness::Inactive,
             selection: DoctorSelection::default(),
             workspace_creatable,
+            current_dir: None,
         })
         .unwrap();
 
@@ -513,6 +550,43 @@ fn test_reader_outside_the_workspace_is_partly_ready_and_offered_to_join() {
     assert_eq!(issue.actions, vec![DoctorAction::Run { argv: join }]);
     assert_eq!(report.overall_state(), OverallState::PartlyReady);
     assert_eq!(report.exit_code(), 0);
+}
+
+/// The report counts the stores the reader can read, so a reader outside the
+/// workspace who is still a recipient of one store reads that one.
+#[test]
+fn test_report_counts_the_stores_a_reader_outside_the_workspace_still_reads() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.write_store("deploy", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::NonMember);
+    let secrets = &report.workspaces()[0].secrets;
+    assert_eq!((secrets.readable, secrets.stores), (1, 2));
+}
+
+/// A command about the global workspace names it by --global, which no
+/// command takes with -w.
+#[test]
+fn test_commands_for_the_global_workspace_name_it_by_its_flag() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE]);
+
+    let report = scene.run_global(ALICE);
+
+    let missing = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { .. })
+        )
+    });
+    assert_eq!(
+        missing.actions,
+        vec![run(&["kapsaro", "rewrap", "--global"])]
+    );
 }
 
 /// Unapproved members become one issue listing them all.
@@ -682,7 +756,7 @@ fn test_env_key_reads_a_store_whose_signer_its_members_trust_store_approves() {
     let report = scene.run_with_env_key(BOB, true);
 
     assert!(report.issues().is_empty(), "{:#?}", report.issues());
-    assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(1));
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
     assert_eq!(report.exit_code(), 0);
 }
 
@@ -716,6 +790,87 @@ fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
         kinds,
         vec![(&refused, &[][..]), (&not_recipient, &rewrap[..])]
     );
+}
+
+/// The one environment-key check over the store the scene holds.
+fn env_key_check(report: &DoctorReport) -> &DoctorCheck {
+    let mut checks =
+        (report.checks().iter()).filter(|check| check.id == "artifact.env_key_readable");
+    let check = checks.next().expect("an environment key check");
+    assert!(checks.next().is_none(), "{:#?}", report.checks());
+    check
+}
+
+/// A store whose signer the read path refuses outright is one the environment
+/// key cannot read, whether or not strict key checking is on: reading refuses
+/// a signer who is no longer a member before any approval is consulted.
+#[test]
+fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict_checking() {
+    for strict in [true, false] {
+        let scene = Scene::new(&[ALICE, BOB]);
+        scene.write_store("shared", ALICE, &[ALICE, BOB]);
+        scene.remove_member(ALICE);
+
+        let report = scene.run_with_env_key(BOB, strict);
+
+        let rejected = SecretIssue::EnvKeyRejected {
+            stores: vec!["shared.kvenc".to_string()],
+        };
+        let expected = CheckOutcome::Finding(DoctorFinding::Issue(rejected.into()));
+        assert_eq!(env_key_check(&report).outcome, expected, "strict: {strict}");
+        let reason = env_key_check(&report).reason_line().unwrap_or_default();
+        assert_eq!(
+            reason,
+            format!(
+                "Signer is not in active members; signer: {ALICE}; kid: {}",
+                kid_of(ALICE)
+            ),
+            "strict: {strict}"
+        );
+        assert_eq!(report.workspaces()[0].secrets.readable, 0);
+        assert_eq!(report.exit_code(), 1);
+    }
+}
+
+/// With members/active unreadable the read path's rules cannot be applied, so
+/// whether the key reads a store it is a recipient of goes unjudged rather than
+/// counted as readable.
+#[test]
+fn test_env_key_access_goes_unjudged_while_the_active_members_cannot_be_read() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+    fs::write(
+        scene.workspace.join("members/active/carol.json"),
+        "not a member document",
+    )
+    .unwrap();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
+}
+
+/// A local trust store that cannot be verified leaves unknown what the read
+/// path would accept, so the key's access goes unjudged rather than being
+/// judged as if nothing were approved.
+#[test]
+fn test_env_key_access_goes_unjudged_while_the_trust_store_cannot_be_verified() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let store = scene.home.path().join("trust").join(format!("{BOB}.json"));
+    fs::write(store, "not a trust store").unwrap();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    let integrity = (report.checks().iter()).find(|check| check.id == "trust_store.integrity");
+    assert!(
+        integrity.is_some_and(|check| matches!(check.outcome, CheckOutcome::Finding(_))),
+        "{:#?}",
+        report.checks()
+    );
+    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
 }
 
 /// A store whose name holds a control character, or a format character that

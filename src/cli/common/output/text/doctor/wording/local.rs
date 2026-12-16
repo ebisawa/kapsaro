@@ -33,6 +33,14 @@ const WORKSPACE_UNRESOLVABLE: FixedWording =
 const WORKSPACE_INCOMPLETE: FixedWording = FixedWording::new("The workspace is incomplete")
     .explain("members/active, members/incoming or secrets/ is missing.")
     .phrase("incomplete");
+/// The file is named by the chmod offered with it; a key directory path in
+/// the title would not fit an 80-column terminal.
+const PRIVATE_KEY_FILE_EXPOSED: FixedWording =
+    FixedWording::new("A private key file can be read by other users")
+        .explain("Whoever can read a private key holds it, active or not.")
+        .phrase("a private key can be read by other users");
+const RESIDUE_PRECONDITION: &str =
+    "Check that no other kapsaro command is running before you remove it.";
 
 /// The match names every kind, so a kind added to the report does not
 /// compile until it is worded.
@@ -47,6 +55,7 @@ pub(super) fn build_device_wording(
         DeviceIssue::ConfigInvalid { path } => build_config_wording(context, path),
         DeviceIssue::TrustStoreUnverifiable { fault, .. } => build_trust_store_wording(*fault),
         DeviceIssue::LocalStateExposed { path } => build_exposed_wording(context, path),
+        DeviceIssue::PrivateKeyFileExposed { .. } => PRIVATE_KEY_FILE_EXPOSED.build(),
         DeviceIssue::AncestorWritable { path } => {
             build_writable_ancestor_wording(context, path, "your local state")
         }
@@ -128,9 +137,12 @@ fn build_unsafe_entry_wording(
         .phrase("an entry is not safe to use")
 }
 
+/// A write that is still running stages under the same kind of name, so the
+/// removal is safe only while no other kapsaro command runs.
 fn build_residue_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
     let path = context.text.paths.format_home(path);
     IssueWording::new(format!("An interrupted write left {path} behind"))
+        .explain(RESIDUE_PRECONDITION)
         .phrase("an interrupted write left an entry")
 }
 

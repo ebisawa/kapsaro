@@ -38,7 +38,6 @@ use super::local_state::{
     check_active_member_approval, check_configured_active_kid, check_existing_member_keystore,
     check_missing_active_kid, check_missing_member_keystore, check_missing_trust_store,
     check_unreadable_active_kid, check_unresolved_trust_store_owner, check_verified_trust_store,
-    KeySource,
 };
 use super::members::{
     build_github_check, build_invalid_member_file_check, build_member_expiry_check,
@@ -47,6 +46,7 @@ use super::members::{
     check_missing_github_binding, check_pending_incoming_members, check_present_active_members,
     KeyKindCensus, MEMBER_KEM_REPORT, MEMBER_SIG_REPORT,
 };
+use super::reader::DoctorKeySource;
 use super::types::{CheckOutcome, DoctorCheck, DoctorSubject};
 use super::workspace::{build_global_permission_check, check_workspace};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
@@ -591,7 +591,7 @@ fn keystore_rows() -> Vec<Row> {
             MustFix,
             KEY,
             "keystore.member: owner handle invalid",
-            build_owner_failure_check(&root, KeySource::Keystore, &io_error(None)),
+            build_owner_failure_check(&root, DoctorKeySource::Keystore, &io_error(None)),
         ),
         row(
             MustFix,
@@ -603,13 +603,13 @@ fn keystore_rows() -> Vec<Row> {
             NotChecked,
             KEY,
             "keystore.member: several members, none chosen",
-            build_unnamed_owner_check(&root, KeySource::Keystore, "ambiguous"),
+            build_unnamed_owner_check(&root, DoctorKeySource::Keystore, "ambiguous"),
         ),
         row(
             NotApplicable,
             KEY,
             "keystore.member: key from the environment, owner unnamed",
-            build_unnamed_owner_check(&root, KeySource::Environment, "env"),
+            build_unnamed_owner_check(&root, DoctorKeySource::Environment, "env"),
         ),
         row(
             NotApplicable,
@@ -711,13 +711,13 @@ fn trust_store_rows() -> Vec<Row> {
             NotChecked,
             DEVICE,
             "trust_store.present: owner unresolved",
-            check_unresolved_trust_store_owner(&base, KeySource::Keystore),
+            check_unresolved_trust_store_owner(&base, DoctorKeySource::Keystore),
         ),
         row(
             NotApplicable,
             DEVICE,
             "trust_store.present: owner unresolved, key from the environment",
-            check_unresolved_trust_store_owner(&base, KeySource::Environment),
+            check_unresolved_trust_store_owner(&base, DoctorKeySource::Environment),
         ),
         row(
             MustFix,

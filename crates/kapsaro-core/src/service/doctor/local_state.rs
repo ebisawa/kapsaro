@@ -17,7 +17,6 @@ use crate::error::codes::{
 };
 use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
 use crate::feature::member::verification::derive_member_handle_from_path;
-use crate::feature::trust::store_mutation::TrustStoreState;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::paths::{
     get_keystore_root_from_base, get_private_key_file_path_from_root,
@@ -27,9 +26,10 @@ use crate::io::trust::paths::{get_trust_store_dir, get_trust_store_file_path, TR
 use crate::io::workspace::members::{open_member_documents_at, MemberDocuments, MemberStatus};
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::PublicKey;
-use crate::model::trust_store::KnownKey;
+use crate::model::trust_store::{KnownKey, TrustStoreProtected};
 use crate::service::config::LocalStateSession;
-use crate::service::trust::store::load_optional_trust_store;
+use crate::service::trust::store::load_verified_local_trust_store;
+use crate::service::trust::VerifiedLocalTrustStore;
 use crate::support::display::format_path_for_message;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::open_optional_child_dir;
@@ -41,15 +41,8 @@ use tracing::debug;
 use super::finding::{
     DeviceIssue, DoctorArea, DoctorMemberKey, KeyIssue, MemberIssue, TrustStoreFault,
 };
+use super::reader::DoctorKeySource;
 use super::types::{DoctorCheck, DoctorSubject, LocalStateHome};
-
-/// Where the reader's key comes from, which decides whether the keystore is diagnosed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum KeySource {
-    Keystore,
-    /// KAPSARO_PRIVATE_KEY supplies the key, so the keystore is not used.
-    Environment,
-}
 
 pub(super) struct LocalStateDiagnostics {
     pub(super) approvals: ApprovalBasis,
@@ -85,22 +78,24 @@ impl MemberKeystoreDiagnosis {
 
 /// What each workspace's active members are judged approved against.
 pub(super) enum ApprovalBasis {
-    /// The verified local trust store's known keys.
-    KnownKeys(Vec<KnownKey>),
+    /// The verified local trust store.
+    Verified(Box<VerifiedLocalTrustStore>),
     /// No local trust store exists yet, so no member besides the owner is approved.
     NoTrustStore,
-    /// Approvals cannot be judged: no owner, no verifiable store, or a key from
-    /// the environment, which reads without one.
+    /// No local trust store exists, and the key from the environment reads
+    /// without one, so no approval of the active members is asked for.
+    NotUsed,
+    /// Approvals cannot be judged: no owner, or a store that could not be verified.
     Unavailable,
 }
 
 impl ApprovalBasis {
-    /// The approved keys to judge against, when approvals can be judged.
+    /// The approved keys to judge the active members against, when they are judged.
     pub(super) fn known_keys(&self) -> Option<&[KnownKey]> {
         match self {
-            Self::KnownKeys(keys) => Some(keys),
+            Self::Verified(store) => Some(store.known_keys()),
             Self::NoTrustStore => Some(&[]),
-            Self::Unavailable => None,
+            Self::NotUsed | Self::Unavailable => None,
         }
     }
 }
@@ -131,13 +126,13 @@ impl LocalStateDiagnostics {
 fn check_keystore_layout(
     session: &LocalStateSession,
     keystore_root: &Path,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> (Vec<DoctorCheck>, Option<KeystoreAccess>, LocalStateHome) {
     let mut checks = vec![build_paths_resolved_check(keystore_root)];
     let (root_check, access, home) = check_keystore_root(session, keystore_root);
     run_post_keystore_open_hook(access.as_ref());
     match key_source {
-        KeySource::Keystore => {
+        DoctorKeySource::Keystore => {
             checks.push(root_check);
             checks.extend(
                 access
@@ -145,7 +140,7 @@ fn check_keystore_layout(
                     .and_then(|access| check_ignored_keystore_root_entries(keystore_root, access)),
             );
         }
-        KeySource::Environment => {
+        DoctorKeySource::Environment => {
             checks.push(build_unused_keystore_check("keystore.root", keystore_root));
         }
     }
@@ -155,7 +150,7 @@ fn check_keystore_layout(
 pub(super) fn check_local_state(
     session: &LocalStateSession,
     member_handle: &Result<Option<String>>,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> Result<LocalStateDiagnostics> {
     let base_dir = session.base_dir();
     let keystore_root = get_keystore_root_from_base(base_dir);
@@ -255,7 +250,7 @@ fn resolve_diagnostic_owner(
     base_dir: &Path,
     keystore_root: &Path,
     member_handle: &Result<Option<String>>,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
     access: Option<&KeystoreAccess>,
 ) -> OwnerResolution {
     let given = match member_handle {
@@ -275,17 +270,17 @@ fn resolve_diagnostic_owner(
                 base_dir, key_source, &error,
             ))),
         },
-        (None, KeySource::Environment, _) => OwnerResolution::Unavailable(Box::new(
+        (None, DoctorKeySource::Environment, _) => OwnerResolution::Unavailable(Box::new(
             build_unused_keystore_check("keystore.member", keystore_root),
         )),
-        (None, KeySource::Keystore, None) => {
+        (None, DoctorKeySource::Keystore, None) => {
             OwnerResolution::Unavailable(Box::new(build_unnamed_owner_check(
                 base_dir,
                 key_source,
                 "there is no keystore to name the owner from",
             )))
         }
-        (None, KeySource::Keystore, Some(access)) => {
+        (None, DoctorKeySource::Keystore, Some(access)) => {
             select_keystore_owner(base_dir, keystore_root, access)
         }
     }
@@ -310,7 +305,7 @@ fn select_keystore_owner(
         Err(error) => {
             return OwnerResolution::Unavailable(Box::new(build_owner_failure_check(
                 base_dir,
-                KeySource::Keystore,
+                DoctorKeySource::Keystore,
                 &error,
             )))
         }
@@ -320,7 +315,7 @@ fn select_keystore_owner(
         [] => OwnerResolution::Unavailable(Box::new(build_empty_keystore_check(keystore_root))),
         _ => OwnerResolution::Unavailable(Box::new(build_unnamed_owner_check(
             base_dir,
-            KeySource::Keystore,
+            DoctorKeySource::Keystore,
             "several members hold keys here; pass --member-handle to choose one",
         ))),
     }
@@ -338,15 +333,17 @@ fn collect_member_keystore_checks(
     access: Option<&KeystoreAccess>,
     owner: &MemberHandle,
     keystore_root: &Path,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> MemberKeystoreDiagnosis {
     let access = match (key_source, access) {
-        (KeySource::Environment, _) => {
+        (DoctorKeySource::Environment, _) => {
             let unused = build_unused_keystore_check("keystore.member", keystore_root);
             return MemberKeystoreDiagnosis::without_key(vec![unused]);
         }
-        (KeySource::Keystore, None) => return MemberKeystoreDiagnosis::without_key(Vec::new()),
-        (KeySource::Keystore, Some(access)) => access,
+        (DoctorKeySource::Keystore, None) => {
+            return MemberKeystoreDiagnosis::without_key(Vec::new())
+        }
+        (DoctorKeySource::Keystore, Some(access)) => access,
     };
     check_member_keystore(access, owner).unwrap_or_else(|error| {
         MemberKeystoreDiagnosis::without_key(vec![build_uninspectable_keystore_member_check(
@@ -588,12 +585,12 @@ pub(super) fn build_uninspectable_keystore_member_check(
 /// reader without a key, unless the key comes from the environment.
 pub(super) fn build_owner_failure_check(
     base_dir: &Path,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
     error: &Error,
 ) -> DoctorCheck {
     match key_source {
-        KeySource::Environment => build_unused_keystore_check("keystore.member", base_dir),
-        KeySource::Keystore => DoctorCheck::issue(
+        DoctorKeySource::Environment => build_unused_keystore_check("keystore.member", base_dir),
+        DoctorKeySource::Keystore => DoctorCheck::issue(
             "keystore.member",
             KeyIssue::OwnerUnresolvable,
             DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
@@ -608,12 +605,12 @@ pub(super) fn build_owner_failure_check(
 /// carries, or that several keys leave to the caller.
 pub(super) fn build_unnamed_owner_check(
     base_dir: &Path,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
     reason: &str,
 ) -> DoctorCheck {
     match key_source {
-        KeySource::Environment => build_unused_keystore_check("keystore.member", base_dir),
-        KeySource::Keystore => DoctorCheck::not_checked(
+        DoctorKeySource::Environment => build_unused_keystore_check("keystore.member", base_dir),
+        DoctorKeySource::Keystore => DoctorCheck::not_checked(
             "keystore.member",
             DoctorArea::Key,
             DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
@@ -646,7 +643,7 @@ fn log_resolved_owner(owner: &str) {
 pub(super) fn check_trust_store(
     base_dir: &Path,
     local: &mut LocalStateDiagnostics,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> Vec<DoctorCheck> {
     let Some(owner) = local.owner.as_ref() else {
         log_unresolved_owner();
@@ -656,15 +653,14 @@ pub(super) fn check_trust_store(
     let path = get_trust_store_file_path(base_dir, owner);
     log_trust_store_path(&path, owner.as_str());
     match load_trust_store_state(&path, &local.home, local.keystore.as_ref(), owner.as_str()) {
-        TrustStoreCheck::Loaded(state) => {
-            log_trust_store_state(&state);
-            local.approvals = ApprovalBasis::KnownKeys(state.protected.known_keys);
+        TrustStoreCheck::Loaded(store) => {
+            local.approvals = ApprovalBasis::Verified(Box::new(store));
             vec![check_verified_trust_store(&path)]
         }
         TrustStoreCheck::Missing => {
             local.approvals = match key_source {
-                KeySource::Keystore => ApprovalBasis::NoTrustStore,
-                KeySource::Environment => ApprovalBasis::Unavailable,
+                DoctorKeySource::Keystore => ApprovalBasis::NoTrustStore,
+                DoctorKeySource::Environment => ApprovalBasis::NotUsed,
             };
             vec![check_missing_trust_store(&path)]
         }
@@ -677,17 +673,17 @@ pub(super) fn check_trust_store(
 /// whatever kept the owner unnamed.
 pub(super) fn check_unresolved_trust_store_owner(
     base_dir: &Path,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> DoctorCheck {
     let subject = DoctorSubject::Path(format_path_relative_to_cwd(&get_trust_store_dir(base_dir)));
     match key_source {
-        KeySource::Environment => DoctorCheck::not_applicable(
+        DoctorKeySource::Environment => DoctorCheck::not_applicable(
             "trust_store.present",
             DoctorArea::Device,
             subject,
             "Local trust store is not used without an owner in environment-variable key mode",
         ),
-        KeySource::Keystore => DoctorCheck::not_checked(
+        DoctorKeySource::Keystore => DoctorCheck::not_checked(
             "trust_store.present",
             DoctorArea::Device,
             subject,
@@ -717,7 +713,7 @@ pub(super) fn check_missing_trust_store(path: &Path) -> DoctorCheck {
 }
 
 enum TrustStoreCheck {
-    Loaded(TrustStoreState),
+    Loaded(VerifiedLocalTrustStore),
     Missing,
     Finding(DoctorCheck),
 }
@@ -734,10 +730,13 @@ fn load_trust_store_state(
     };
     let loaded = MemberHandle::try_from(owner).and_then(|owner| {
         let trust_dir = open_optional_child_dir(base, TRUST_DIR_NAME)?;
-        load_optional_trust_store(base, trust_dir.as_ref(), &owner, keystore)
+        load_verified_local_trust_store(base, trust_dir.as_ref(), owner, keystore)
     });
     match loaded {
-        Ok(Some(state)) => TrustStoreCheck::Loaded(state),
+        Ok(Some(loaded)) => {
+            log_trust_store_state(loaded.protected());
+            TrustStoreCheck::Loaded(loaded.into_store())
+        }
         Ok(None) => TrustStoreCheck::Missing,
         Err(error) => TrustStoreCheck::Finding(build_trust_store_failure_check(path, &error)),
     }
@@ -783,11 +782,11 @@ fn detect_trust_store_fault(error: &Error) -> (TrustStoreFault, &'static str) {
     }
 }
 
-fn log_trust_store_state(state: &TrustStoreState) {
+fn log_trust_store_state(protected: &TrustStoreProtected) {
     debug!(
         "[DOCTOR] trust store: loaded known_keys={}, recipient_sets={}",
-        state.protected.known_keys.len(),
-        state.protected.recipient_sets.len()
+        protected.known_keys.len(),
+        protected.recipient_sets.len()
     );
 }
 

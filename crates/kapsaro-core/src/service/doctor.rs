@@ -20,17 +20,18 @@ pub mod workspace;
 use std::path::PathBuf;
 
 use self::action::CommandOptions;
-use self::artifacts::EnvKeyReader;
+use self::artifacts::{EnvKeyApprovals, EnvKeyReader};
 use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
 use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
-use self::local_state::{KeySource, LocalStateDiagnostics};
-use self::reader::{derive_reader_role, MemberRoster, ReaderRole, WorkspaceView};
+use self::local_state::{ApprovalBasis, LocalStateDiagnostics};
+use self::reader::{derive_reader_role, DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use self::summary::{build_key_summary, summarize_device, summarize_workspace, DoctorKeySummary};
 use self::types::{
     DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
 };
 use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::service::config::LocalStateSession;
+use crate::service::trust::KnownKeyReview;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::warning::clear_local_state_warnings;
@@ -42,10 +43,18 @@ pub struct DoctorRequest {
     pub member_handle: Result<Option<String>>,
     pub ci: ci::DoctorCiReadiness,
     pub selection: DoctorSelection,
-    /// Whether `kapsaro init`, run from the same place with no workspace
-    /// option, finds where to create the workspace. Outside a Git repository
-    /// it does not, so it is not offered there.
+    /// Whether `kapsaro init`, run from the same place with the same
+    /// options, would find where to create the workspace.
+    ///
+    /// The caller answers it by resolving init's target the way init does:
+    /// the workspace named by option, environment or configuration when one
+    /// is, and otherwise the place init picks from the working directory,
+    /// which outside a Git repository there is none of. `kapsaro init` is
+    /// offered only when the answer is yes.
     pub workspace_creatable: bool,
+    /// The working directory the caller started in. Paths in the offered
+    /// commands are spelled against it, and in full when it is absent.
+    pub current_dir: Option<PathBuf>,
 }
 
 /// The targets the caller named on its command line.
@@ -73,6 +82,7 @@ impl std::fmt::Debug for DoctorRequest {
             .field("ci", &self.ci)
             .field("selection", &self.selection)
             .field("workspace_creatable", &self.workspace_creatable)
+            .field("current_dir", &self.current_dir)
             .finish()
     }
 }
@@ -150,13 +160,14 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         ci,
         selection,
         workspace_creatable,
+        current_dir,
     } = request;
     let mut merged = merge_workspace_targets(workspaces);
     let local_target = merged.targets.len();
     merged.targets.push(build_local_state_target(&local_state));
     let mut log = DoctorCheckLog::new();
     log.select_target(local_target);
-    let key_source = select_key_source(&ci);
+    let key_source = ci.key_source();
     let owner = select_diagnostic_owner(&ci, member_handle);
     let local = collect_local_state(&mut log, &local_state, &owner, key_source);
     let reader = build_key_summary(local.as_ref(), &ci);
@@ -174,7 +185,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         targets: merged.targets,
         local_target,
         home: local_state.ok().map(|state| state.base_dir().to_path_buf()),
-        options: CommandOptions::derive(&selection),
+        options: CommandOptions::derive(&selection, current_dir.as_deref()),
         workspace_creatable,
     };
     Ok(assemble_report(log, parts, views, reader))
@@ -233,7 +244,9 @@ fn assemble_report(
     DoctorReport {
         targets: parts.targets,
         device: summarize_device(parts.home, &checks),
-        workspaces: views.iter().map(summarize_workspace).collect(),
+        workspaces: (views.iter())
+            .map(|view| summarize_workspace(view, &reader))
+            .collect(),
         checks,
         issues,
         notes,
@@ -243,9 +256,6 @@ fn assemble_report(
 }
 
 /// The key from the environment, for judging which stores it reads, when it loaded.
-///
-/// A runner with a verified trust store reads with the approvals it holds;
-/// a runner without one has approved nobody.
 fn build_env_key_reader(
     ci: &ci::DoctorCiReadiness,
     local: Option<&LocalStateDiagnostics>,
@@ -257,13 +267,29 @@ fn build_env_key_reader(
     else {
         return None;
     };
-    let known_keys = local.and_then(|local| local.approvals.known_keys());
+    let known_key_review = match strict_key_checking {
+        ci::DoctorStrictKeyChecking::Disabled => KnownKeyReview::Skipped,
+        _ => KnownKeyReview::Required,
+    };
     Some(EnvKeyReader {
         member_handle: identity.member_handle.clone(),
         kid: identity.kid.clone(),
-        strict_key_checking: *strict_key_checking != ci::DoctorStrictKeyChecking::Disabled,
-        known_keys: known_keys.map(<[_]>::to_vec).unwrap_or_default(),
+        known_key_review,
+        approvals: select_env_key_approvals(local),
     })
+}
+
+/// The local trust store a read with the environment key would load.
+///
+/// A runner with a verified store reads with the approvals it holds, and a
+/// runner without one has approved nobody. A store that could not be verified,
+/// or local state that could not be inspected, leaves the approvals unknown.
+fn select_env_key_approvals(local: Option<&LocalStateDiagnostics>) -> EnvKeyApprovals {
+    match local.map(|local| &local.approvals) {
+        Some(ApprovalBasis::Verified(store)) => EnvKeyApprovals::Loaded(Some(store.clone())),
+        Some(ApprovalBasis::NoTrustStore | ApprovalBasis::NotUsed) => EnvKeyApprovals::Loaded(None),
+        Some(ApprovalBasis::Unavailable) | None => EnvKeyApprovals::Unknown,
+    }
 }
 
 fn build_local_state_target(local_state: &Result<LocalStateSession>) -> DoctorTarget {
@@ -291,14 +317,6 @@ fn select_diagnostic_owner(
             ..
         } => Ok(Some(identity.member_handle.clone())),
         _ => member_handle,
-    }
-}
-
-/// A key from the environment replaces the keystore for the whole diagnosis.
-fn select_key_source(ci: &ci::DoctorCiReadiness) -> KeySource {
-    match ci {
-        ci::DoctorCiReadiness::Inactive => KeySource::Keystore,
-        ci::DoctorCiReadiness::Active { .. } => KeySource::Environment,
     }
 }
 
@@ -367,7 +385,7 @@ fn collect_local_state(
     log: &mut DoctorCheckLog,
     local_state: &Result<LocalStateSession>,
     member_handle: &Result<Option<String>>,
-    key_source: KeySource,
+    key_source: DoctorKeySource,
 ) -> Option<local_state::LocalStateDiagnostics> {
     log.extend(member_handle.as_ref().err().map(|error| {
         let kind = DeviceIssue::OwnerSettingUnreadable;

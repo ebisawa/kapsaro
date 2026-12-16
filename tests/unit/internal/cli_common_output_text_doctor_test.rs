@@ -245,6 +245,31 @@ fn lines(lines: &[&str]) -> String {
     text
 }
 
+/// A key with less than a day left is still valid; only a negative count of
+/// days means it has expired.
+#[test]
+fn test_doctor_text_calls_a_key_expired_only_once_its_days_run_negative() {
+    let key_row = |days_remaining: i64| {
+        let mut parts = Parts::alice();
+        parts.key.expiry = Some(DoctorKeyExpiry {
+            expires_at: "2027-12-16T09:00:00Z".into(),
+            days_remaining,
+        });
+        let output = parts.format_plain();
+        let row = output.lines().find(|line| line.contains("Your key"));
+        row.map(ToString::to_string).unwrap_or_default()
+    };
+
+    assert_eq!(
+        key_row(0),
+        "  \u{2713} Your key      alice \u{b7} expires 2027-12-16, in 0 days"
+    );
+    assert_eq!(
+        key_row(-1),
+        "  \u{2713} Your key      alice \u{b7} expired 2027-12-16"
+    );
+}
+
 #[test]
 fn test_doctor_text_fresh_workspace_answers_ready_with_one_line_per_area() {
     let mut parts = Parts::alice();

@@ -197,7 +197,7 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
 fn format_expiry(expiry: &DoctorKeyExpiry, ci: bool) -> String {
     let date = format_date(&expiry.expires_at);
     match expiry.days_remaining {
-        days if days <= 0 => format!("expired {date}"),
+        days if days < 0 => format!("expired {date}"),
         _ if ci => format!("expires {date}"),
         days => format!("expires {date}, in {}", format_days(days)),
     }

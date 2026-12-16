@@ -142,8 +142,7 @@ pub fn check_key_expiry(expires_at: &str, now: OffsetDateTime) -> Result<KeyExpi
         });
     }
 
-    let remaining = expiry - now;
-    let days_remaining = remaining.whole_days();
+    let days_remaining = count_whole_days(expiry - now);
 
     if days_remaining <= EXPIRY_WARNING_DAYS {
         return Ok(KeyExpiryStatus::ExpiringSoon {
@@ -155,9 +154,16 @@ pub fn check_key_expiry(expires_at: &str, now: OffsetDateTime) -> Result<KeyExpi
     Ok(KeyExpiryStatus::Valid)
 }
 
-/// Whole days from `now` until the key expires; zero or less once it has.
+/// Whole days from `now` until the key expires, rounded down: zero while less
+/// than a day is left, and negative once the key has expired.
 pub(crate) fn compute_days_remaining(expires_at: &str, now: OffsetDateTime) -> Result<i64> {
-    Ok((parse_expires_at(expires_at)? - now).whole_days())
+    Ok(count_whole_days(parse_expires_at(expires_at)? - now))
+}
+
+/// Count whole days in `remaining`, rounding toward the past so that a key
+/// past its expiry by a few hours is a day short rather than at zero.
+fn count_whole_days(remaining: time::Duration) -> i64 {
+    remaining.whole_seconds().div_euclid(86_400)
 }
 
 /// Enforce explicit allowance before using an expired key operationally.

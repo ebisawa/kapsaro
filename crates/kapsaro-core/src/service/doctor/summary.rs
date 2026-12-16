@@ -30,7 +30,8 @@ pub struct DoctorKeySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoctorKeyExpiry {
     pub expires_at: String,
-    /// Whole days left; zero or less once the key has expired.
+    /// Whole days left, rounded down: zero while less than a day is left,
+    /// and negative once the key has expired.
     pub days_remaining: i64,
 }
 

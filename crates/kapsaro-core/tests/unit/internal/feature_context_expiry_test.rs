@@ -1,7 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
+use crate::feature::context::expiry::{check_key_expiry, compute_days_remaining, KeyExpiryStatus};
 use time::OffsetDateTime;
 
 fn rfc3339(dt: OffsetDateTime) -> String {
@@ -17,6 +17,24 @@ fn future_time(days: i64) -> OffsetDateTime {
 fn past_time(days: i64) -> OffsetDateTime {
     let now = OffsetDateTime::now_utc();
     now - time::Duration::days(days)
+}
+
+// --- compute_days_remaining ---
+
+/// Whole days are counted down to the second and rounded down, so a key with
+/// hours left has zero days left and a key past its expiry by hours has a
+/// negative count.
+#[test]
+fn test_compute_days_remaining_rounds_down_to_whole_days() {
+    let now = OffsetDateTime::now_utc();
+    let in_hours = |hours: i64| rfc3339(now + time::Duration::hours(hours));
+
+    let days = |hours| compute_days_remaining(&in_hours(hours), now).unwrap();
+
+    assert_eq!(days(73), 3);
+    assert_eq!(days(23), 0);
+    assert_eq!(days(-1), -1);
+    assert_eq!(days(-25), -2);
 }
 
 // --- check_key_expiry ---

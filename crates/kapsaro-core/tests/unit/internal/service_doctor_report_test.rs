@@ -452,6 +452,27 @@ fn test_key_command_repeats_the_selected_home_and_member() {
     );
 }
 
+/// A reader whose key neither member list holds is shown how to join, and is
+/// partly ready while a store leaves them out.
+#[test]
+fn test_reader_outside_the_workspace_is_partly_ready_and_offered_to_join() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::NonMember);
+    let issue = find_issue(&report, |kind| {
+        matches!(kind, DoctorIssueKind::Members(MemberIssue::NotAMember))
+    });
+    assert_eq!(issue.number, 1);
+    assert_eq!(issue.severity(), Severity::ToDo);
+    assert_eq!(issue.actions, vec![run(&["kapsaro", "join"])]);
+    assert_eq!(report.overall_state(), OverallState::PartlyReady);
+    assert_eq!(report.exit_code(), 0);
+}
+
 /// Unapproved members become one issue listing them all.
 #[test]
 fn test_unapproved_members_are_one_issue_with_the_approve_command() {

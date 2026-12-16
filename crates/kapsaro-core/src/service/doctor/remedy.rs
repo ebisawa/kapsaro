@@ -77,6 +77,9 @@ fn derive_member_actions(issue: &MemberIssue, context: &RemedyContext<'_>, list:
                 list.share(value);
             }
         }
+        MemberIssue::NotAMember if context.key_usable => {
+            list.run(build_scoped_kapsaro(context, workspace, &["join"]));
+        }
         MemberIssue::NotApproved { .. } if context.key_usable => {
             let words = ["member", "verify", "--approve"];
             list.run(build_scoped_kapsaro(context, workspace, &words));

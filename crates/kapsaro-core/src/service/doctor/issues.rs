@@ -102,6 +102,7 @@ pub(super) fn assemble_issues(input: &AssemblyInput<'_>) -> (Vec<DoctorIssue>, V
             None => {}
         }
     }
+    issues.extend(collect_membership_drafts(input));
     issues.sort_by_key(|draft| (draft.kind.severity(), draft.kind.stage()));
     let notes = notes
         .into_iter()
@@ -112,6 +113,24 @@ pub(super) fn assemble_issues(input: &AssemblyInput<'_>) -> (Vec<DoctorIssue>, V
         })
         .collect();
     (number_issues(issues, input), notes)
+}
+
+/// A reader with a key that a workspace does not list is shown how to join it.
+///
+/// No check reports this: it follows from the reader's standing, which the
+/// workspace's member lists decided. A reader with no key at all is shown
+/// how to get one by the key issues instead.
+fn collect_membership_drafts<'a>(
+    input: &'a AssemblyInput<'_>,
+) -> impl Iterator<Item = Draft<DoctorIssueKind>> + 'a {
+    let has_key = input.reader.kid.is_some();
+    (input.views.iter())
+        .filter(move |view| has_key && view.role == ReaderRole::NonMember)
+        .map(|view| Draft {
+            kind: MemberIssue::NotAMember.into(),
+            workspace: Some(view.target),
+            checks: Vec::new(),
+        })
 }
 
 /// Read one finding the way this reader is affected by it.
@@ -284,12 +303,13 @@ pub(super) fn derive_overall_state(
     }
 }
 
-/// Whether an active reader finds a store in this workspace they cannot read.
+/// Whether a reader with a key, active or outside the workspace, finds a
+/// store in this workspace they cannot read.
 fn leaves_reader_out(view: &WorkspaceView, reader: &DoctorKeySummary) -> bool {
     let Some(kid) = reader.kid.as_deref() else {
         return false;
     };
-    view.role == ReaderRole::Active
+    matches!(view.role, ReaderRole::Active | ReaderRole::NonMember)
         && view.stores.iter().any(|store| {
             !store
                 .recipient_kids

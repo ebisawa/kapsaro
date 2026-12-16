@@ -271,3 +271,18 @@ fn test_doctor_report_exit_code_follows_must_fix_issues_only() {
         None
     );
 }
+
+/// A reader outside a workspace with no stores yet has nothing left out, so
+/// joining is the one thing to do.
+#[test]
+fn test_reader_outside_a_workspace_without_stores_has_joining_to_do() {
+    let (issues, state) = assemble(
+        quiet_checks(),
+        1,
+        vec![view(ReaderRole::NonMember, Vec::new())],
+    );
+
+    let kinds: Vec<_> = issues.iter().map(|issue| &issue.kind).collect();
+    assert_eq!(kinds, vec![&DoctorIssueKind::from(MemberIssue::NotAMember)]);
+    assert_eq!(state, OverallState::ReadyWithActions(1));
+}

@@ -224,6 +224,8 @@ pub enum MemberIssue {
     IncomingMembersPending { members: Vec<String> },
     /// The reader is waiting in members/incoming for an active member to accept them.
     AwaitingApproval { member: String },
+    /// The reader has a key that neither members/active nor members/incoming holds.
+    NotAMember,
     /// Two member files carry the same kid.
     DuplicateKid {
         kid: String,
@@ -250,6 +252,7 @@ impl MemberIssue {
     pub fn severity(&self) -> Severity {
         match self {
             Self::IncomingMembersPending { .. }
+            | Self::NotAMember
             | Self::KeyExpiring { .. }
             | Self::NotApproved { .. } => Severity::ToDo,
             Self::AwaitingApproval { .. } => Severity::Waiting,
@@ -267,6 +270,7 @@ impl MemberIssue {
 
     pub fn stage(&self) -> IssueStage {
         match self {
+            Self::NotAMember => IssueStage::Key,
             Self::IncomingMembersPending { .. }
             | Self::AwaitingApproval { .. }
             | Self::NotApproved { .. } => IssueStage::Approval,

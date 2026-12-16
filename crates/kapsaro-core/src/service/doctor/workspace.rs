@@ -182,7 +182,9 @@ pub(super) fn build_global_permission_check(
     let shown = format_path_relative_to_cwd(path);
     let subject = DoctorSubject::Path(shown.clone());
     let issue = match PermissionGrade::from(kind) {
-        PermissionGrade::Exposed => WorkspaceIssue::GlobalPermissionsExposed { path: shown },
+        PermissionGrade::Exposed => WorkspaceIssue::GlobalPermissionsExposed {
+            path: path.to_path_buf(),
+        },
         PermissionGrade::AncestorWritable => WorkspaceIssue::GlobalAncestorWritable { path: shown },
         PermissionGrade::ForeignOwner => WorkspaceIssue::GlobalForeignOwner { path: shown },
         PermissionGrade::Unsafe(reason) => WorkspaceIssue::GlobalEntryUnsafe {

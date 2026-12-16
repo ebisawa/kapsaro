@@ -155,6 +155,11 @@ pub fn check_key_expiry(expires_at: &str, now: OffsetDateTime) -> Result<KeyExpi
     Ok(KeyExpiryStatus::Valid)
 }
 
+/// Whole days from `now` until the key expires; zero or less once it has.
+pub(crate) fn compute_days_remaining(expires_at: &str, now: OffsetDateTime) -> Result<i64> {
+    Ok((parse_expires_at(expires_at)? - now).whole_days())
+}
+
 /// Enforce explicit allowance before using an expired key operationally.
 pub(crate) fn enforce_expired_key_usage(
     expires_at: &str,

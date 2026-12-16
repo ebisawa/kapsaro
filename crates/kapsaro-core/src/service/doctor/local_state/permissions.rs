@@ -88,11 +88,11 @@ pub(super) fn check_local_state_permissions(
 /// root it started from.
 fn ancestry_violation_checks(base_dir: &Path, ancestry: &LocalStateAncestry) -> Vec<DoctorCheck> {
     if let Some(reason) = ancestry.unresolvable_reason() {
-        return vec![build_permission_check(
-            PermissionViolationKind::UnresolvableAncestry,
-            DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
-            reason,
-        )];
+        let kind = PermissionViolationKind::UnresolvableAncestry;
+        let mut check = build_permission_check(kind, base_dir, reason);
+        // Named the way the tree-scan verdict beside it names the same root.
+        check.subject = DoctorSubject::Path(format_path_relative_to_cwd(base_dir));
+        return vec![check];
     }
     ancestry
         .violations()
@@ -148,11 +148,7 @@ pub(in crate::service::doctor) fn build_owner_only_check(base_dir: &Path) -> Doc
 }
 
 fn build_violation_check(violation: &PermissionViolation) -> DoctorCheck {
-    build_permission_check(
-        violation.kind(),
-        violation_subject(violation),
-        violation.message(),
-    )
+    build_permission_check(violation.kind(), violation.path(), violation.message())
 }
 
 /// What one permission finding means for the reader, in local state and in
@@ -199,13 +195,16 @@ impl From<PermissionViolationKind> for PermissionGrade {
 /// Grade one local state permission finding as [`PermissionGrade`] reads it.
 pub(in crate::service::doctor) fn build_permission_check(
     kind: PermissionViolationKind,
-    subject: DoctorSubject,
+    entry: &Path,
     reason: &str,
 ) -> DoctorCheck {
     let message = violation_message(kind);
+    let subject = entry_subject(entry);
     let path = subject.as_str().to_string();
     let issue = match PermissionGrade::from(kind) {
-        PermissionGrade::Exposed => Some(DeviceIssue::LocalStateExposed { path }),
+        PermissionGrade::Exposed => Some(DeviceIssue::LocalStateExposed {
+            path: entry.to_path_buf(),
+        }),
         PermissionGrade::AncestorWritable => Some(DeviceIssue::AncestorWritable { path }),
         PermissionGrade::ForeignOwner => Some(DeviceIssue::ForeignOwner { path }),
         PermissionGrade::Unsafe(cause) => Some(DeviceIssue::UnsafeEntry {
@@ -300,8 +299,8 @@ pub(in crate::service::doctor) fn build_ancestor_owner_check(
 /// One spelling for every kind: the finding is read where the working directory
 /// is the reader's own frame, and the path that is the working directory falls
 /// back to its full form rather than to a bare dot.
-fn violation_subject(violation: &PermissionViolation) -> DoctorSubject {
-    DoctorSubject::Path(format_finding_path(violation.path()))
+fn entry_subject(entry: &Path) -> DoctorSubject {
+    DoctorSubject::Path(format_finding_path(entry))
 }
 
 fn violation_message(kind: PermissionViolationKind) -> &'static str {

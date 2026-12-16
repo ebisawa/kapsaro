@@ -171,13 +171,16 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
     ];
 }
 
-/// A caller grades a check from the public outcome alone: an issue's severity
-/// and area come from its kind, and the report derives its state and exit code.
+/// A caller grades a finding from the public kind alone: an issue's severity,
+/// area and stage come from its kind, and a report answers its numbered
+/// issues, notes, summaries, state and exit code.
 #[test]
 fn test_doctor_outcome_model_is_public() {
     use kapsaro_core::api::doctor::types::{
-        CheckOutcome, DoctorArea, DoctorCheck, DoctorFinding, DoctorIssueKind, DoctorNoteKind,
-        DoctorReport, DoctorSubject, KeyIssue, OverallState, Severity,
+        ActionWithheld, DoctorAction, DoctorArea, DoctorDeviceSummary, DoctorFinding,
+        DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeySummary, DoctorNote,
+        DoctorNoteKind, DoctorReport, DoctorWorkspaceSummary, IssueStage, KeyIssue, MemberIssue,
+        OverallState, ReaderRole, Severity,
     };
 
     let kind = DoctorIssueKind::from(KeyIssue::NoKeystore {
@@ -185,20 +188,31 @@ fn test_doctor_outcome_model_is_public() {
     });
     assert_eq!(kind.severity(), Severity::MustFix);
     assert_eq!(kind.area(), DoctorArea::Key);
+    assert_eq!(kind.stage(), IssueStage::Key);
+    let waiting = DoctorIssueKind::from(MemberIssue::AwaitingApproval {
+        member: "bob".to_string(),
+    });
+    assert_eq!(waiting.severity(), Severity::Waiting);
     let note = DoctorFinding::Note(DoctorNoteKind::CiTrustUnproven);
     assert_eq!(note.area(), DoctorArea::Device);
-    let mut report = DoctorReport::new(Vec::new(), 1);
-    report.extend([DoctorCheck::issue(
-        "keystore.root",
-        kind,
-        DoctorSubject::General("keys".to_string()),
-        "Keystore root does not exist",
-    )]);
-    let check = &report.checks()[0];
-    assert_eq!(check.outcome.severity(), Some(Severity::MustFix));
-    assert!(matches!(check.outcome, CheckOutcome::Finding(_)));
-    assert_eq!(report.overall_state(), OverallState::NotReady);
-    assert_eq!(report.exit_code(), 1);
+    let _actions = [
+        DoctorAction::Run { argv: Vec::new() },
+        DoctorAction::Share {
+            value: DoctorFingerprint {
+                member_handle: "bob".to_string(),
+                fingerprint: "SHA256:x".to_string(),
+            },
+        },
+    ];
+    let _withheld = ActionWithheld::ControlCharacters;
+    let _roles = [ReaderRole::Active, ReaderRole::Ci];
+    let _issues: fn(&DoctorReport) -> &[DoctorIssue] = DoctorReport::issues;
+    let _notes: fn(&DoctorReport) -> &[DoctorNote] = DoctorReport::notes;
+    let _key: fn(&DoctorReport) -> &DoctorKeySummary = DoctorReport::key;
+    let _device: fn(&DoctorReport) -> &DoctorDeviceSummary = DoctorReport::device;
+    let _workspaces: fn(&DoctorReport) -> &[DoctorWorkspaceSummary] = DoctorReport::workspaces;
+    let _state: fn(&DoctorReport) -> OverallState = DoctorReport::overall_state;
+    let _exit_code: fn(&DoctorReport) -> i32 = DoctorReport::exit_code;
 }
 
 #[test]
@@ -1015,11 +1029,15 @@ mod every_public_name {
         DiagnosticCompleteness as _, DiagnosticTruncation as _, LocalStateDiagnostic as _,
     };
     use kapsaro_core::api::doctor::types::{
-        CheckOutcome as _, DeviceIssue as _, DoctorArea as _, DoctorCheck as _, DoctorFinding as _,
-        DoctorIssueKind as _, DoctorMemberKey as _, DoctorNoteKind as _, DoctorReason as _,
-        DoctorReport as _, DoctorSubject as _, KeyIssue as _, MemberIssue as _, OverallState as _,
-        SecretIssue as _, Severity as _, TrustStoreFault as _, UnsafeEntryReason as _,
-        WorkspaceIssue as _,
+        ActionWithheld as _, CheckOutcome as _, DeviceIssue as _, DoctorAction as _,
+        DoctorArea as _, DoctorCheck as _, DoctorDeviceSummary as _, DoctorFinding as _,
+        DoctorFingerprint as _, DoctorIssue as _, DoctorIssueKind as _, DoctorKeyExpiry as _,
+        DoctorKeySource as _, DoctorKeySummary as _, DoctorMemberKey as _, DoctorNote as _,
+        DoctorNoteKind as _, DoctorReason as _, DoctorReport as _, DoctorSecretsSummary as _,
+        DoctorStoreReaders as _, DoctorSubject as _, DoctorWorkspaceSummary as _,
+        EnvKeyRefusedStore as _, IssueStage as _, KeyIssue as _, MemberIssue as _,
+        MemberRoster as _, OverallState as _, ReaderRole as _, RosterMember as _, SecretIssue as _,
+        Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,

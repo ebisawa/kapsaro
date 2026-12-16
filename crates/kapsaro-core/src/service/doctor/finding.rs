@@ -4,6 +4,8 @@
 //! What a doctor check found, as typed issue and note kinds.
 //! Each kind fixes its own severity and area, so no check can grade it otherwise.
 
+use std::path::PathBuf;
+
 /// The part of the reader's setup a check speaks about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoctorArea {
@@ -19,13 +21,29 @@ pub enum DoctorArea {
     Workspace,
 }
 
-/// How soon an issue needs attention.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How soon an issue needs attention, most urgent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     /// Someone cannot read or write, or integrity or confidentiality is lost.
     MustFix,
     /// Left alone it becomes a problem, or a procedure stopped halfway.
     ToDo,
+    /// The reader cannot go on until another member acts.
+    Waiting,
+}
+
+/// The step of setting up a workspace an issue belongs to, in the order the
+/// steps have to be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IssueStage {
+    /// The reader's key has to be in place first.
+    Key,
+    /// Then the members have to be approved.
+    Approval,
+    /// Then the stores have to be encrypted for the right members.
+    Reencryption,
+    /// Everything else.
+    Other,
 }
 
 /// A member key, named by the handle a person reads and the kid that identifies it.
@@ -86,6 +104,15 @@ impl DoctorIssueKind {
             Self::Workspace(_) => DoctorArea::Workspace,
         }
     }
+
+    pub fn stage(&self) -> IssueStage {
+        match self {
+            Self::Key(_) => IssueStage::Key,
+            Self::Members(issue) => issue.stage(),
+            Self::Secrets(issue) => issue.stage(),
+            Self::Device(_) | Self::Workspace(_) => IssueStage::Other,
+        }
+    }
 }
 
 impl From<KeyIssue> for DoctorIssueKind {
@@ -141,7 +168,7 @@ pub enum KeyIssue {
     /// The owner's active key setting cannot be read, so no key is known to be active.
     ActiveKeySettingUnreadable { member: String },
     /// The active private key is reachable by other users and was not read.
-    PrivateKeyExposed { path: String },
+    PrivateKeyExposed { path: PathBuf },
     /// The active private key cannot be loaded.
     PrivateKeyUnloadable { path: String },
     /// The active key expires soon.
@@ -195,6 +222,8 @@ pub enum MemberIssue {
     IncomingMemberFileInvalid { member: String, path: String },
     /// Members are waiting in members/incoming.
     IncomingMembersPending { members: Vec<String> },
+    /// The reader is waiting in members/incoming for an active member to accept them.
+    AwaitingApproval { member: String },
     /// Two member files carry the same kid.
     DuplicateKid {
         kid: String,
@@ -213,8 +242,8 @@ pub enum MemberIssue {
     KeyExpiryUnknown { member: String, path: String },
     /// A member's GitHub binding does not match the account's SSH keys.
     GithubVerificationFailed { member: String },
-    /// An active member is not in the reader's local approval cache.
-    NotApproved { member: DoctorMemberKey },
+    /// Active members are not in the reader's local approval cache.
+    NotApproved { members: Vec<DoctorMemberKey> },
 }
 
 impl MemberIssue {
@@ -223,6 +252,7 @@ impl MemberIssue {
             Self::IncomingMembersPending { .. }
             | Self::KeyExpiring { .. }
             | Self::NotApproved { .. } => Severity::ToDo,
+            Self::AwaitingApproval { .. } => Severity::Waiting,
             Self::MembersUninspectable
             | Self::ApprovalsUninspectable
             | Self::NoActiveMembers { .. }
@@ -232,6 +262,24 @@ impl MemberIssue {
             | Self::KeyExpired { .. }
             | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. } => Severity::MustFix,
+        }
+    }
+
+    pub fn stage(&self) -> IssueStage {
+        match self {
+            Self::IncomingMembersPending { .. }
+            | Self::AwaitingApproval { .. }
+            | Self::NotApproved { .. } => IssueStage::Approval,
+            Self::MembersUninspectable
+            | Self::ApprovalsUninspectable
+            | Self::NoActiveMembers { .. }
+            | Self::ActiveMemberFileInvalid { .. }
+            | Self::IncomingMemberFileInvalid { .. }
+            | Self::DuplicateKid { .. }
+            | Self::KeyExpiring { .. }
+            | Self::KeyExpired { .. }
+            | Self::KeyExpiryUnknown { .. }
+            | Self::GithubVerificationFailed { .. } => IssueStage::Other,
         }
     }
 }
@@ -245,10 +293,9 @@ pub enum SecretIssue {
     ActiveMembersUnreadable { path: String },
     /// An entry in secrets/ could not be inspected.
     EntryUninspectable,
-    /// A store could not be read or its format detected.
-    StoreUnreadable { store: String },
-    /// A store's signature does not verify.
-    StoreDamaged { store: String },
+    /// A store cannot be read, parsed or verified, so the last trusted version
+    /// has to be restored.
+    StoreDamaged { store: String, path: PathBuf },
     /// A store was signed by a key that is not an active member's.
     SignerNotActive {
         store: String,
@@ -283,6 +330,19 @@ pub enum SecretIssue {
     DisclosureHistory { store: String, removed: usize },
     /// A store's disclosure history could not be read, so who may know its values is unknown.
     DisclosureHistoryUninspectable { store: String },
+    /// The key in KAPSARO_PRIVATE_KEY is not a recipient of these stores.
+    EnvKeyNotRecipient { stores: Vec<String> },
+    /// Strict key checking keeps the key in KAPSARO_PRIVATE_KEY out of these
+    /// stores, because they name keys the runner has not approved.
+    EnvKeyRefused { stores: Vec<EnvKeyRefusedStore> },
+}
+
+/// A store strict key checking keeps the environment key out of, and the keys
+/// it names that the runner has not approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvKeyRefusedStore {
+    pub store: String,
+    pub members: Vec<DoctorMemberKey>,
 }
 
 impl SecretIssue {
@@ -292,14 +352,34 @@ impl SecretIssue {
             Self::ArtifactsUninspectable
             | Self::ActiveMembersUnreadable { .. }
             | Self::EntryUninspectable
-            | Self::StoreUnreadable { .. }
             | Self::StoreDamaged { .. }
             | Self::SignerNotActive { .. }
             | Self::SignerHandleConflict { .. }
             | Self::RecipientsUninspectable { .. }
             | Self::StaleRecipients { .. }
             | Self::RecipientHandleConflict { .. }
-            | Self::DisclosureHistoryUninspectable { .. } => Severity::MustFix,
+            | Self::DisclosureHistoryUninspectable { .. }
+            | Self::EnvKeyNotRecipient { .. }
+            | Self::EnvKeyRefused { .. } => Severity::MustFix,
+        }
+    }
+
+    pub fn stage(&self) -> IssueStage {
+        match self {
+            Self::MissingRecipients { .. }
+            | Self::StaleRecipients { .. }
+            | Self::SignerNotActive { .. }
+            | Self::DisclosureHistory { .. }
+            | Self::EnvKeyNotRecipient { .. } => IssueStage::Reencryption,
+            Self::EnvKeyRefused { .. } => IssueStage::Approval,
+            Self::ArtifactsUninspectable
+            | Self::ActiveMembersUnreadable { .. }
+            | Self::EntryUninspectable
+            | Self::StoreDamaged { .. }
+            | Self::SignerHandleConflict { .. }
+            | Self::RecipientsUninspectable { .. }
+            | Self::RecipientHandleConflict { .. }
+            | Self::DisclosureHistoryUninspectable { .. } => IssueStage::Other,
         }
     }
 }
@@ -321,7 +401,7 @@ pub enum DeviceIssue {
         fault: TrustStoreFault,
     },
     /// A local state entry is reachable by other users.
-    LocalStateExposed { path: String },
+    LocalStateExposed { path: PathBuf },
     /// A directory above the local state root is writable by other users.
     AncestorWritable { path: String },
     /// A local state entry is owned by another user.
@@ -332,7 +412,7 @@ pub enum DeviceIssue {
         reason: UnsafeEntryReason,
     },
     /// An interrupted write left a staged entry behind.
-    WriteResidue { path: String },
+    WriteResidue { path: PathBuf },
     /// KAPSARO_STRICT_KEY_CHECKING holds a value that cannot be read.
     StrictKeyCheckingInvalid,
 }
@@ -393,7 +473,7 @@ pub enum WorkspaceIssue {
     /// members/active, members/incoming or secrets/ is missing.
     Incomplete { path: String },
     /// A global workspace entry is reachable by other users.
-    GlobalPermissionsExposed { path: String },
+    GlobalPermissionsExposed { path: PathBuf },
     /// A directory above the global workspace is writable by other users.
     GlobalAncestorWritable { path: String },
     /// A global workspace entry is owned by another user.
@@ -421,11 +501,11 @@ impl WorkspaceIssue {
     }
 }
 
-/// Something worth knowing that needs no action.
+/// Something worth knowing that needs no action from the reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoctorNoteKind {
-    /// A member's key is not bound to a GitHub account.
-    GithubUnbound { member: String },
+    /// Members whose keys are not bound to a GitHub account.
+    GithubUnbound { members: Vec<String> },
     /// The workspace is not inside a git checkout.
     GitlessWorkspace { path: String },
     /// A directory above the local state root belongs to a third account.
@@ -434,6 +514,9 @@ pub enum DoctorNoteKind {
     StrictKeyCheckingOff,
     /// doctor cannot prove the CI runner, ref or workflow is trusted.
     CiTrustUnproven,
+    /// An issue only other members can act on, shown to a reader with an
+    /// environment key, who cannot.
+    ForOtherMembers { issue: Box<DoctorIssueKind> },
 }
 
 impl DoctorNoteKind {
@@ -444,6 +527,7 @@ impl DoctorNoteKind {
             Self::AncestorOwner { .. } | Self::StrictKeyCheckingOff | Self::CiTrustUnproven => {
                 DoctorArea::Device
             }
+            Self::ForOtherMembers { issue } => issue.area(),
         }
     }
 }

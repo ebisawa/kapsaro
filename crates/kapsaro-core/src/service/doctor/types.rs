@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Result types shared by the doctor checks.
-//! Carries check outcomes, the overall state and the opened local-state root between stages.
+//! Carries check outcomes, the assembled report and the opened local-state root between stages.
 
 use std::borrow::Cow;
 
 use super::finding::{DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, Severity};
+use super::issues::{DoctorIssue, DoctorNote};
+use super::summary::{DoctorDeviceSummary, DoctorKeySummary, DoctorWorkspaceSummary};
 use super::DoctorWorkspaceSource;
 use crate::support::fs::anchor::AnchoredDir;
 
@@ -239,32 +241,32 @@ pub enum OverallState {
     Ready,
     /// Usable, with this many issues to do.
     ReadyWithActions(usize),
+    /// Some secrets the reader should reach are out of reach until another member acts.
+    PartlyReady,
+    /// The reader waits to be accepted in every workspace.
+    Waiting,
     /// At least one issue must be fixed.
     NotReady,
     /// No workspace was found to diagnose.
     NoWorkspace,
 }
 
+/// The checks of one run as they are collected, each filed under its target.
 #[derive(Debug, Clone)]
-pub struct DoctorReport {
-    targets: Vec<DoctorTarget>,
-    workspaces_opened: usize,
+pub(crate) struct DoctorCheckLog {
     current_target: Option<usize>,
     checks: Vec<DoctorCheck>,
 }
 
-impl DoctorReport {
-    /// A report over `targets`, of which `workspaces_opened` workspaces were found and opened.
-    pub fn new(targets: Vec<DoctorTarget>, workspaces_opened: usize) -> Self {
+impl DoctorCheckLog {
+    pub(crate) fn new() -> Self {
         Self {
-            targets,
-            workspaces_opened,
             current_target: None,
             checks: Vec::new(),
         }
     }
 
-    pub fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {
+    pub(crate) fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {
         self.checks.extend(checks.into_iter().map(|mut check| {
             if check.target.is_none() {
                 check.target = self.current_target;
@@ -273,45 +275,109 @@ impl DoctorReport {
         }));
     }
 
-    pub fn checks(&self) -> &[DoctorCheck] {
-        &self.checks
+    pub(crate) fn select_target(&mut self, target: usize) {
+        self.current_target = Some(target);
+    }
+
+    pub(crate) fn into_checks(self) -> Vec<DoctorCheck> {
+        self.checks
+    }
+}
+
+/// Everything one doctor run found, read for one reader.
+#[derive(Debug, Clone)]
+pub struct DoctorReport {
+    pub(crate) targets: Vec<DoctorTarget>,
+    pub(crate) checks: Vec<DoctorCheck>,
+    pub(crate) issues: Vec<DoctorIssue>,
+    pub(crate) notes: Vec<DoctorNote>,
+    pub(crate) key: DoctorKeySummary,
+    pub(crate) device: DoctorDeviceSummary,
+    pub(crate) workspaces: Vec<DoctorWorkspaceSummary>,
+    pub(crate) state: OverallState,
+}
+
+impl DoctorReport {
+    /// A report put together from literal parts, for renderer tests; the
+    /// summaries describe a reader with no key and no local state.
+    #[cfg(any(test, feature = "cli-test-support"))]
+    pub fn for_test(
+        targets: Vec<DoctorTarget>,
+        checks: Vec<DoctorCheck>,
+        issues: Vec<DoctorIssue>,
+        state: OverallState,
+    ) -> Self {
+        Self {
+            targets,
+            checks,
+            issues,
+            notes: Vec::new(),
+            key: DoctorKeySummary {
+                source: super::reader::DoctorKeySource::Keystore,
+                member_handle: None,
+                kid: None,
+                expiry: None,
+            },
+            device: DoctorDeviceSummary {
+                home: None,
+                owner_only: None,
+            },
+            workspaces: Vec::new(),
+            state,
+        }
     }
 
     pub fn targets(&self) -> &[DoctorTarget] {
         &self.targets
     }
 
-    pub(crate) fn select_target(&mut self, target: usize) {
-        self.current_target = Some(target);
+    pub fn checks(&self) -> &[DoctorCheck] {
+        &self.checks
     }
 
-    /// The overall state, where a must-fix issue outranks a missing workspace.
+    /// The issues in the order the reader takes them, numbered from 1.
+    pub fn issues(&self) -> &[DoctorIssue] {
+        &self.issues
+    }
+
+    pub fn notes(&self) -> &[DoctorNote] {
+        &self.notes
+    }
+
+    /// The key the reader reads with.
+    pub fn key(&self) -> &DoctorKeySummary {
+        &self.key
+    }
+
+    pub fn device(&self) -> &DoctorDeviceSummary {
+        &self.device
+    }
+
+    /// The opened workspaces, each with the reader's standing in it.
+    pub fn workspaces(&self) -> &[DoctorWorkspaceSummary] {
+        &self.workspaces
+    }
+
     pub fn overall_state(&self) -> OverallState {
-        if self.count_issues(Severity::MustFix) > 0 {
-            return OverallState::NotReady;
-        }
-        if self.workspaces_opened == 0 {
-            return OverallState::NoWorkspace;
-        }
-        match self.count_issues(Severity::ToDo) {
-            0 => OverallState::Ready,
-            count => OverallState::ReadyWithActions(count),
-        }
+        self.state
     }
 
     /// 1 when an issue must be fixed, 0 otherwise.
     pub fn exit_code(&self) -> i32 {
-        i32::from(self.count_issues(Severity::MustFix) > 0)
+        let must_fix = self
+            .issues
+            .iter()
+            .any(|issue| issue.severity() == Severity::MustFix);
+        i32::from(must_fix)
     }
 
-    fn count_issues(&self, severity: Severity) -> usize {
-        self.checks
+    /// The most urgent severity among the issues of one area, for a workspace
+    /// target or, with `None`, for local state.
+    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
+        self.issues
             .iter()
-            .filter(|check| check.outcome.severity() == Some(severity))
-            .count()
+            .filter(|issue| issue.area() == area && issue.workspace == workspace)
+            .map(DoctorIssue::severity)
+            .min()
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/unit/internal/service_doctor_types_test.rs"]
-mod service_doctor_types_test;

@@ -7,14 +7,60 @@ use console::Style;
 
 use crate::cli::common::output::text::layout;
 use kapsaro_core::api::doctor::types::{
-    CheckOutcome, DoctorCheck, DoctorFinding, DoctorReport, OverallState, Severity,
+    CheckOutcome, DoctorAction, DoctorCheck, DoctorFinding, DoctorIssue, DoctorReport,
+    OverallState, Severity,
 };
 
 pub(crate) fn format_doctor_report(report: &DoctorReport, verbose: bool) -> String {
     let mut out = format!("Status: {}\n", format_state(report.overall_state()));
     push_targets(&mut out, report);
+    push_issues(&mut out, report);
+    push_notes(&mut out, report);
     push_findings(&mut out, report, verbose);
     out
+}
+
+fn push_issues(out: &mut String, report: &DoctorReport) {
+    if report.issues().is_empty() {
+        return;
+    }
+    out.push_str("\nIssues\n");
+    for issue in report.issues() {
+        push_issue(out, issue);
+    }
+}
+
+fn push_issue(out: &mut String, issue: &DoctorIssue) {
+    let prefix = format!("{}  {:?}  ", issue.number, issue.severity());
+    push_value(out, &prefix, &format!("{:?}", issue.kind));
+    for action in &issue.actions {
+        push_value(out, "      ", &format_action(action));
+    }
+    if let Some(withheld) = issue.withheld {
+        push_value(out, "      Withheld: ", &format!("{withheld:?}"));
+    }
+}
+
+fn format_action(action: &DoctorAction) -> String {
+    match action {
+        DoctorAction::Run { argv } => format!("Run: {}", argv.join(" ")),
+        DoctorAction::Ask { member, argv } => format!("Ask {member}: {}", argv.join(" ")),
+        DoctorAction::Verify { value } => {
+            format!("Verify: {} {}", value.member_handle, value.fingerprint)
+        }
+        DoctorAction::Share { value } => format!("Share: {}", value.fingerprint),
+        DoctorAction::Find { argv } => format!("Find: {}", argv.join(" ")),
+    }
+}
+
+fn push_notes(out: &mut String, report: &DoctorReport) {
+    if report.notes().is_empty() {
+        return;
+    }
+    out.push_str("\nNotes\n");
+    for note in report.notes() {
+        push_value(out, "NOTE  ", &format!("{:?}", note.kind));
+    }
 }
 
 fn push_findings(out: &mut String, report: &DoctorReport, verbose: bool) {
@@ -95,6 +141,8 @@ fn format_state(state: OverallState) -> String {
     match state {
         OverallState::Ready => "Ready".to_string(),
         OverallState::ReadyWithActions(count) => format!("Ready \u{b7} {count} to do"),
+        OverallState::PartlyReady => "Partly ready".to_string(),
+        OverallState::Waiting => "Waiting for approval".to_string(),
         OverallState::NotReady => "Not ready".to_string(),
         OverallState::NoWorkspace => "No workspace".to_string(),
     }
@@ -107,6 +155,7 @@ fn finding_label(outcome: &CheckOutcome) -> Option<String> {
         CheckOutcome::Finding(DoctorFinding::Issue(kind)) => match kind.severity() {
             Severity::MustFix => ("MUST FIX", Style::new().red()),
             Severity::ToDo => ("TO DO", Style::new().yellow()),
+            Severity::Waiting => ("WAITING", Style::new().dim()),
         },
         CheckOutcome::Finding(DoctorFinding::Note(_)) => ("NOTE", Style::new().dim()),
         CheckOutcome::NotChecked => ("NOT CHECKED", Style::new().dim()),

@@ -115,7 +115,7 @@ pub(in crate::service::doctor) fn build_residue_check(path: &Path) -> DoctorChec
     DoctorCheck::issue(
         CHECK_ID,
         DeviceIssue::WriteResidue {
-            path: shown.clone(),
+            path: path.to_path_buf(),
         },
         DoctorSubject::Path(shown),
         "Local state holds an entry an unfinished write staged",

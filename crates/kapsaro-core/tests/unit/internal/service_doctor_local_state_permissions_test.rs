@@ -118,7 +118,7 @@ fn test_local_state_permissions_carry_the_violation_message_as_the_reason() {
 fn test_local_state_permissions_report_a_foreign_owner_as_a_failure() {
     let check = build_permission_check(
         PermissionViolationKind::ForeignOwner,
-        subject_path(Path::new("/local/state/link")),
+        Path::new("/local/state/link"),
         "is owned by uid 1234, not by the current user",
     );
 

@@ -1,0 +1,138 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! Who reads the doctor report: the reader's key and their standing in each workspace.
+//! The standing decides which issues the reader can act on and which they wait on.
+
+use super::action::{ActionWithheld, DoctorFingerprint};
+use super::artifacts::StoreFacts;
+use super::finding::DoctorMemberKey;
+
+/// Where the reader's key comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoctorKeySource {
+    Keystore,
+    /// KAPSARO_PRIVATE_KEY supplies the key.
+    Environment,
+}
+
+/// The reader's standing in one workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReaderRole {
+    /// The reader's kid is in members/active.
+    Active,
+    /// The reader's kid is in members/incoming and not in members/active.
+    Incoming,
+    /// The reader's key is in neither, or the reader has no key.
+    NonMember,
+    /// The reader reads with a key from the environment.
+    Ci,
+}
+
+/// The members one workspace lists, from the member files that verified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberRoster {
+    pub active: Vec<RosterMember>,
+    pub incoming: Vec<RosterMember>,
+}
+
+/// One member and the SSH fingerprint of the key that attested their keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterMember {
+    pub key: DoctorMemberKey,
+    /// Absent when the attestation key cannot be fingerprinted.
+    pub fingerprint: Option<String>,
+}
+
+impl RosterMember {
+    pub(crate) fn ssh_fingerprint(&self) -> Option<DoctorFingerprint> {
+        Some(DoctorFingerprint {
+            member_handle: self.key.member_handle.clone(),
+            fingerprint: self.fingerprint.clone()?,
+        })
+    }
+}
+
+impl MemberRoster {
+    pub(crate) fn find_active(&self, kid: &str) -> Option<&RosterMember> {
+        self.active.iter().find(|member| member.key.kid == kid)
+    }
+
+    pub(crate) fn find_incoming(&self, kid: &str) -> Option<&RosterMember> {
+        self.incoming.iter().find(|member| member.key.kid == kid)
+    }
+
+    pub(crate) fn find_by_handle(&self, member_handle: &str) -> Option<&RosterMember> {
+        self.active
+            .iter()
+            .chain(&self.incoming)
+            .find(|member| member.key.member_handle == member_handle)
+    }
+}
+
+/// One opened workspace as the reader's issues see it.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkspaceView {
+    pub(crate) target: usize,
+    pub(crate) role: ReaderRole,
+    pub(crate) roster: MemberRoster,
+    /// How many stores the listing found, verified or not.
+    pub(crate) discovered: usize,
+    /// The stores whose signature and recipients could be read.
+    pub(crate) stores: Vec<StoreFacts>,
+    /// The options a command the reader runs needs to reach this workspace.
+    pub(crate) scope: std::result::Result<Vec<String>, ActionWithheld>,
+    pub(crate) global: bool,
+}
+
+impl WorkspaceView {
+    pub(crate) fn find_store(&self, name: &str) -> Option<&StoreFacts> {
+        self.stores.iter().find(|store| store.name == name)
+    }
+
+    /// The active member to ask for a re-encryption the reader cannot run.
+    ///
+    /// For one store that is whoever signed it last, when they are still an
+    /// active member. Otherwise it is a member who can open every store, since
+    /// re-encrypting reads each one, or failing that any other active member.
+    pub(crate) fn select_rewrap_member(
+        &self,
+        reader: Option<&str>,
+        store: Option<&StoreFacts>,
+    ) -> Option<String> {
+        let is_other = |handle: &str| Some(handle) != reader;
+        let signer = store.map(|store| &store.signer).filter(|signer| {
+            self.roster.find_active(&signer.kid).is_some() && is_other(&signer.member_handle)
+        });
+        if let Some(signer) = signer {
+            return Some(signer.member_handle.clone());
+        }
+        let others: Vec<&RosterMember> = (self.roster.active.iter())
+            .filter(|member| is_other(&member.key.member_handle))
+            .collect();
+        let reads_all = |member: &RosterMember| {
+            (self.stores.iter()).all(|store| store.recipient_kids.contains(&member.key.kid))
+        };
+        let chosen = others
+            .iter()
+            .find(|member| reads_all(member))
+            .or(others.first());
+        chosen.map(|member| member.key.member_handle.clone())
+    }
+}
+
+/// Judge the reader's standing from the kid they read with.
+pub(crate) fn derive_reader_role(
+    source: DoctorKeySource,
+    reader_kid: Option<&str>,
+    roster: &MemberRoster,
+) -> ReaderRole {
+    if source == DoctorKeySource::Environment {
+        return ReaderRole::Ci;
+    }
+    match reader_kid {
+        Some(kid) if roster.find_active(kid).is_some() => ReaderRole::Active,
+        Some(kid) if roster.find_incoming(kid).is_some() => ReaderRole::Incoming,
+        _ => ReaderRole::NonMember,
+    }
+}

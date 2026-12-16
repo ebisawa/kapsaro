@@ -1,0 +1,242 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! The actions each issue kind offers, chosen by what the reader can do.
+//! A command is offered to the reader only when running it resolves the issue.
+
+use super::action::{build_argv, build_path_command, ActionList, Argv};
+use super::artifacts::StoreFacts;
+use super::finding::{
+    DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
+};
+use super::reader::{ReaderRole, WorkspaceView};
+use super::summary::DoctorKeySummary;
+
+/// What the actions of one issue depend on.
+pub(super) struct RemedyContext<'a> {
+    pub(super) reader: &'a DoctorKeySummary,
+    /// Whether the reader's key loaded; commands that sign need it.
+    pub(super) key_usable: bool,
+    /// The workspace the issue is about, when it is about one the reader can see.
+    pub(super) workspace: Option<&'a WorkspaceView>,
+    /// Whether any workspace was opened, which decides between joining and creating one.
+    pub(super) any_workspace: bool,
+}
+
+pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>) -> ActionList {
+    let mut list = ActionList::default();
+    match kind {
+        DoctorIssueKind::Key(issue) => derive_key_actions(issue, context, &mut list),
+        DoctorIssueKind::Members(issue) => derive_member_actions(issue, context, &mut list),
+        DoctorIssueKind::Secrets(issue) => derive_secret_actions(issue, context, &mut list),
+        DoctorIssueKind::Device(issue) => derive_device_actions(issue, &mut list),
+        DoctorIssueKind::Workspace(issue) => derive_workspace_actions(issue, &mut list),
+    }
+    list
+}
+
+fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
+    match issue {
+        KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => {
+            let command = if context.any_workspace {
+                "join"
+            } else {
+                "init"
+            };
+            list.run(build_kapsaro(&[command], &[]));
+        }
+        KeyIssue::NoActiveKey { .. } => list.run(build_kapsaro(&["key", "activate"], &[])),
+        KeyIssue::PrivateKeyExposed { path } => {
+            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+        }
+        _ => {}
+    }
+}
+
+fn derive_member_actions(issue: &MemberIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
+    let Some(workspace) = context.workspace else {
+        return;
+    };
+    match issue {
+        MemberIssue::IncomingMembersPending { members } => {
+            derive_incoming_actions(members, context, workspace, list);
+        }
+        MemberIssue::AwaitingApproval { .. } => {
+            ask_rewrap(context, workspace, None, &[], list);
+            let own = context.reader.kid.as_deref();
+            let roster_entry = own.and_then(|kid| workspace.roster.find_incoming(kid));
+            if let Some(value) = roster_entry.and_then(|member| member.ssh_fingerprint()) {
+                list.share(value);
+            }
+        }
+        MemberIssue::NotApproved { .. } if context.key_usable => {
+            list.run(build_scoped_kapsaro(
+                workspace,
+                &["member", "verify", "--approve"],
+            ));
+        }
+        _ => {}
+    }
+}
+
+/// An active member who can re-encrypt every store accepts the newcomers
+/// after comparing their fingerprints; anybody else asks such a member.
+fn derive_incoming_actions(
+    members: &[String],
+    context: &RemedyContext<'_>,
+    workspace: &WorkspaceView,
+    list: &mut ActionList,
+) {
+    let reads_all = workspace.stores.iter().all(|store| reads(context, store));
+    if workspace.role == ReaderRole::Active && reads_all {
+        if !context.key_usable {
+            return;
+        }
+        let pending = members
+            .iter()
+            .filter_map(|member| workspace.roster.find_by_handle(member));
+        for value in pending.filter_map(|member| member.ssh_fingerprint()) {
+            list.verify(value);
+        }
+        list.run(build_scoped_kapsaro(workspace, &["rewrap"]));
+        return;
+    }
+    ask_rewrap(context, workspace, None, &[], list);
+}
+
+fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
+    if let SecretIssue::StoreDamaged { path, .. } = issue {
+        list.find(build_path_command(&["git", "log", "--oneline", "--"], path));
+        return;
+    }
+    let Some(workspace) = context.workspace else {
+        return;
+    };
+    match issue {
+        SecretIssue::MissingRecipients { store, .. }
+        | SecretIssue::StaleRecipients { store, .. } => {
+            derive_rewrap_actions(store, &[], context, workspace, list);
+        }
+        SecretIssue::SignerNotActive { store, .. } => {
+            derive_rewrap_actions(store, &["--allow-non-member"], context, workspace, list);
+        }
+        SecretIssue::DisclosureHistory { store, .. } => {
+            let flag = "--clear-disclosure-history";
+            derive_rewrap_actions(store, &[flag], context, workspace, list);
+        }
+        SecretIssue::EnvKeyNotRecipient { stores } => {
+            derive_env_key_actions(stores, context, workspace, list);
+        }
+        _ => {}
+    }
+}
+
+/// Re-encrypting a store needs a key that can open it: a reader who can runs
+/// it, and a reader who cannot asks a member who can.
+fn derive_rewrap_actions(
+    store: &str,
+    flags: &[&str],
+    context: &RemedyContext<'_>,
+    workspace: &WorkspaceView,
+    list: &mut ActionList,
+) {
+    let facts = workspace.find_store(store);
+    let readable = facts.is_some_and(|facts| reads(context, facts));
+    if workspace.role == ReaderRole::Active && readable {
+        if context.key_usable {
+            let words = [&["rewrap"], flags].concat();
+            list.run(build_scoped_kapsaro(workspace, &words));
+        }
+        return;
+    }
+    ask_rewrap(context, workspace, facts, flags, list);
+}
+
+/// A store the environment key is not a recipient of is fixed by a member
+/// re-encrypting it, once the key is a member's key at all. A store strict key
+/// checking refuses is not fixed by re-encrypting, so it offers nothing here.
+fn derive_env_key_actions(
+    stores: &[String],
+    context: &RemedyContext<'_>,
+    workspace: &WorkspaceView,
+    list: &mut ActionList,
+) {
+    let roster = &workspace.roster;
+    let Some(kid) = context.reader.kid.as_deref() else {
+        return;
+    };
+    if roster
+        .find_active(kid)
+        .or(roster.find_incoming(kid))
+        .is_none()
+    {
+        return;
+    }
+    for store in stores {
+        ask_rewrap(context, workspace, workspace.find_store(store), &[], list);
+    }
+}
+
+fn ask_rewrap(
+    context: &RemedyContext<'_>,
+    workspace: &WorkspaceView,
+    store: Option<&StoreFacts>,
+    flags: &[&str],
+    list: &mut ActionList,
+) {
+    let reader = context.reader.member_handle.as_deref();
+    if let Some(member) = workspace.select_rewrap_member(reader, store) {
+        let words = [&["rewrap"], flags].concat();
+        list.ask(&member, build_asked_kapsaro(workspace, &words));
+    }
+}
+
+fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
+    context.reader.kid.as_deref().is_some_and(|kid| {
+        store
+            .recipient_kids
+            .iter()
+            .any(|recipient| recipient == kid)
+    })
+}
+
+fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
+    match issue {
+        DeviceIssue::LocalStateExposed { path } => {
+            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+        }
+        DeviceIssue::WriteResidue { path } => {
+            list.run(build_path_command(&["rm", "-r", "--"], path));
+        }
+        _ => {}
+    }
+}
+
+fn derive_workspace_actions(issue: &WorkspaceIssue, list: &mut ActionList) {
+    if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
+        list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+    }
+}
+
+fn build_kapsaro(words: &[&str], scope: &[String]) -> Argv {
+    let mut argv = vec!["kapsaro".to_string()];
+    argv.extend(words.iter().map(ToString::to_string));
+    argv.extend(scope.iter().cloned());
+    build_argv(argv)
+}
+
+/// A command the reader runs against the workspace the issue is about.
+fn build_scoped_kapsaro(workspace: &WorkspaceView, words: &[&str]) -> Argv {
+    build_kapsaro(words, &workspace.scope.clone()?)
+}
+
+/// A command another member runs from their own checkout, where only whether
+/// the workspace is the global one carries over.
+fn build_asked_kapsaro(workspace: &WorkspaceView, words: &[&str]) -> Argv {
+    let scope = if workspace.global {
+        vec!["--global".to_string()]
+    } else {
+        Vec::new()
+    };
+    build_kapsaro(words, &scope)
+}

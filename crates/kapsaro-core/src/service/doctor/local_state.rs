@@ -57,6 +57,30 @@ pub(super) struct LocalStateDiagnostics {
     pub(super) owner: Option<MemberHandle>,
     pub(super) keystore: Option<KeystoreAccess>,
     pub(super) home: LocalStateHome,
+    /// The owner's active key, when one is configured.
+    pub(super) active_key: Option<ActiveKeyFacts>,
+}
+
+/// The owner's active key as the keystore names it.
+pub(super) struct ActiveKeyFacts {
+    pub(super) kid: String,
+    /// Absent when the public key could not be read.
+    pub(super) expires_at: Option<String>,
+}
+
+/// The keystore checks for the owner and the active key they found.
+struct MemberKeystoreDiagnosis {
+    checks: Vec<DoctorCheck>,
+    active_key: Option<ActiveKeyFacts>,
+}
+
+impl MemberKeystoreDiagnosis {
+    fn without_key(checks: Vec<DoctorCheck>) -> Self {
+        Self {
+            checks,
+            active_key: None,
+        }
+    }
 }
 
 /// What each workspace's active members are judged approved against.
@@ -94,6 +118,7 @@ impl LocalStateDiagnostics {
             owner: None,
             keystore,
             home,
+            active_key: None,
         }
     }
 }
@@ -154,18 +179,16 @@ pub(super) fn check_local_state(
         }
     };
     log_resolved_owner(owner.as_str());
-    checks.extend(collect_member_keystore_checks(
-        access.as_ref(),
-        &owner,
-        &keystore_root,
-        key_source,
-    ));
+    let keystore =
+        collect_member_keystore_checks(access.as_ref(), &owner, &keystore_root, key_source);
+    checks.extend(keystore.checks);
     Ok(LocalStateDiagnostics {
         approvals: ApprovalBasis::Unavailable,
         checks,
         owner: Some(owner),
         keystore: access,
         home,
+        active_key: keystore.active_key,
     })
 }
 
@@ -316,25 +339,22 @@ fn collect_member_keystore_checks(
     owner: &MemberHandle,
     keystore_root: &Path,
     key_source: KeySource,
-) -> Vec<DoctorCheck> {
+) -> MemberKeystoreDiagnosis {
     let access = match (key_source, access) {
         (KeySource::Environment, _) => {
-            return vec![build_unused_keystore_check(
-                "keystore.member",
-                keystore_root,
-            )]
+            let unused = build_unused_keystore_check("keystore.member", keystore_root);
+            return MemberKeystoreDiagnosis::without_key(vec![unused]);
         }
-        (KeySource::Keystore, None) => return Vec::new(),
+        (KeySource::Keystore, None) => return MemberKeystoreDiagnosis::without_key(Vec::new()),
         (KeySource::Keystore, Some(access)) => access,
     };
-    match check_member_keystore(access, owner) {
-        Ok(checks) => checks,
-        Err(error) => vec![build_uninspectable_keystore_member_check(
+    check_member_keystore(access, owner).unwrap_or_else(|error| {
+        MemberKeystoreDiagnosis::without_key(vec![build_uninspectable_keystore_member_check(
             keystore_root,
             Some(owner),
             &error,
-        )],
-    }
+        )])
+    })
 }
 
 // Test-only seam: runs right after the keystore is opened so a test can swap
@@ -783,7 +803,7 @@ pub(super) fn check_verified_trust_store(path: &Path) -> DoctorCheck {
 fn check_member_keystore(
     access: &KeystoreAccess,
     member_handle: &MemberHandle,
-) -> Result<Vec<DoctorCheck>> {
+) -> Result<MemberKeystoreDiagnosis> {
     let mut checks = Vec::new();
     // The namespace is opened under the handle rather than looked for in a
     // listing of the keystore root. The open refuses a symlink or a file
@@ -792,7 +812,7 @@ fn check_member_keystore(
     // leaves the entry somebody else placed there unreported.
     if access.open_member(member_handle)?.is_none() {
         checks.push(check_missing_member_keystore(member_handle.as_str()));
-        return Ok(checks);
+        return Ok(MemberKeystoreDiagnosis::without_key(checks));
     }
     checks.push(check_existing_member_keystore(member_handle.as_str()));
 
@@ -800,15 +820,22 @@ fn check_member_keystore(
         ActiveKidCheck::Configured(kid) => kid,
         ActiveKidCheck::Finding(check) => {
             checks.push(*check);
-            return Ok(checks);
+            return Ok(MemberKeystoreDiagnosis::without_key(checks));
         }
     };
     log_active_kid(member_handle.as_str(), active_kid.as_str());
 
     checks.push(check_configured_active_kid(active_kid.as_str()));
     checks.push(check_private_key(access, member_handle, &active_kid));
-    checks.push(check_public_key_expiry(access, member_handle, &active_kid));
-    Ok(checks)
+    let (expiry, expires_at) = check_public_key_expiry(access, member_handle, &active_kid);
+    checks.push(expiry);
+    Ok(MemberKeystoreDiagnosis {
+        checks,
+        active_key: Some(ActiveKeyFacts {
+            kid: active_kid.as_str().to_string(),
+            expires_at,
+        }),
+    })
 }
 
 enum ActiveKidCheck {
@@ -927,7 +954,7 @@ pub(super) fn build_unloadable_private_key_check(path: &Path, error: &Error) -> 
     let (kind, message) = if error.recovery() == Some(LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY) {
         (
             KeyIssue::PrivateKeyExposed {
-                path: shown.clone(),
+                path: path.to_path_buf(),
             },
             "Active private key is reachable by other users and was not read",
         )
@@ -949,18 +976,20 @@ pub(super) fn build_unloadable_private_key_check(path: &Path, error: &Error) -> 
     .with_rule(reportable_code(error))
 }
 
+/// Grade the active key's expiry, and say when it expires when that can be read.
 fn check_public_key_expiry(
     access: &KeystoreAccess,
     member_handle: &MemberHandle,
     kid: &Kid,
-) -> DoctorCheck {
+) -> (DoctorCheck, Option<String>) {
     let path = get_public_key_file_path_from_root(access.root(), member_handle, kid);
-    let result = access
-        .load_public_key(member_handle, kid)
-        .and_then(|public_key| {
-            check_key_expiry(&public_key.protected.expires_at, OffsetDateTime::now_utc())
-        });
-    build_public_key_expiry_check(&path, result)
+    let loaded = access.load_public_key(member_handle, kid);
+    let expires_at =
+        (loaded.as_ref().ok()).map(|public_key| public_key.protected.expires_at.clone());
+    let result = loaded.and_then(|public_key| {
+        check_key_expiry(&public_key.protected.expires_at, OffsetDateTime::now_utc())
+    });
+    (build_public_key_expiry_check(&path, result), expires_at)
 }
 
 /// Grade the active key's expiry; an expiry that cannot be read is as bad as a
@@ -1087,7 +1116,7 @@ pub(super) fn check_active_member_approval(
     }
     DoctorCheck::issue(
         "trust_store.active_approval",
-        MemberIssue::NotApproved { member: key },
+        MemberIssue::NotApproved { members: vec![key] },
         subject,
         "Active member key is not in local approval cache",
     )

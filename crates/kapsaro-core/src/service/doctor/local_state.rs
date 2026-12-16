@@ -1084,6 +1084,17 @@ fn check_member_document_approval(
     Some(check_active_member_approval(&member, known_keys))
 }
 
+/// The approvals of a reader still waiting to join, which the active members
+/// accept rather than the other way round; they are judged once the reader joins.
+pub(super) fn build_incoming_reader_approval_check() -> DoctorCheck {
+    DoctorCheck::not_applicable(
+        "trust_store.active_approval",
+        DoctorArea::Members,
+        DoctorSubject::General("members/active".to_string()),
+        "Active member approvals are judged once the reader has joined",
+    )
+}
+
 pub(super) fn build_unchecked_member_approval(path: &Path, error: &Error) -> DoctorCheck {
     DoctorCheck::not_checked(
         "trust_store.active_approval",

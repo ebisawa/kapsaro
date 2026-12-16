@@ -26,7 +26,7 @@ use crate::service::doctor::finding::{
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{DoctorReport, OverallState};
+use crate::service::doctor::types::{CheckOutcome, DoctorReport, OverallState};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
     DoctorWorkspaceSource,
@@ -332,7 +332,9 @@ fn test_incoming_member_seen_by_an_active_member_is_a_to_do_with_verify_and_rewr
 }
 
 /// The member waiting to join cannot accept themself; they wait, asking an
-/// active member to re-encrypt and handing over their own fingerprint.
+/// active member to re-encrypt and handing over their own fingerprint. Their
+/// approval of the active members is judged once they have joined, so the
+/// wait is the one issue they are shown.
 #[test]
 fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -342,14 +344,19 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     let report = scene.run(BOB);
 
     assert_eq!(role(&report), ReaderRole::Incoming);
-    let issue = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Members(MemberIssue::AwaitingApproval { .. })
-        )
+    let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
+    let awaiting = DoctorIssueKind::Members(MemberIssue::AwaitingApproval {
+        member: BOB.to_string(),
     });
+    assert_eq!(kinds, vec![&awaiting]);
+    let issue = &report.issues()[0];
+    assert_eq!(issue.number, 1);
     assert_eq!(issue.severity(), Severity::Waiting);
-    assert_eq!(issue.number, report.issues().len());
+    let approvals: Vec<&CheckOutcome> = (report.checks().iter())
+        .filter(|check| check.id == "trust_store.active_approval")
+        .map(|check| &check.outcome)
+        .collect();
+    assert_eq!(approvals, vec![&CheckOutcome::NotApplicable]);
     assert_eq!(
         issue.actions,
         vec![

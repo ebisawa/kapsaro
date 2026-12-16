@@ -155,9 +155,12 @@ fn doctor_fixture(fixture: &Fixture, member_handle: &str) -> Value {
 }
 
 /// A workspace whose store alice wrote, with bob waiting in members/incoming.
+/// bob's exported key is written outside the home, which then holds only what
+/// kapsaro keeps there.
 fn setup_incoming_fixture() -> Fixture {
     let fixture = Fixture::with_hybrid_kv_file();
-    let bob_public_key = fixture.home.path().join("bob-public.json");
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob-public.json");
     add_bob_to_incoming(
         &fixture.workspace,
         &fixture.home,
@@ -280,7 +283,8 @@ fn test_doctor_json_shows_an_active_member_how_to_accept_an_incoming_one() {
 }
 
 /// The member waiting to join cannot accept themself, so they wait, asking an
-/// active member and sharing the fingerprint that member compares.
+/// active member and sharing the fingerprint that member compares. Their
+/// approval of the active members is judged once they have joined.
 #[test]
 fn test_doctor_json_shows_an_incoming_member_whom_to_ask() {
     let fixture = setup_incoming_fixture();
@@ -290,7 +294,18 @@ fn test_doctor_json_shows_an_incoming_member_whom_to_ask() {
     assert_eq!(report["exit_code"], 0);
     assert_eq!(find_workspace(&report, "project")["role"], "incoming");
     assert_eq!(report["reader"]["member_handle"], BOB_MEMBER_HANDLE);
+    let codes: Vec<&Value> = array(&report["issues"])
+        .iter()
+        .map(|issue| &issue["code"])
+        .collect();
+    assert_eq!(codes, [&json!("awaiting_approval")]);
+    let approvals: Vec<&Value> = find_checks(&report, "trust_store.active_approval")
+        .into_iter()
+        .map(|check| &check["result"])
+        .collect();
+    assert_eq!(approvals, [&json!("not_applicable")]);
     let issue = find_issue(&report, "awaiting_approval");
+    assert_eq!(issue["number"], 1);
     assert_eq!(issue["severity"], "waiting");
     let ask = find_action(issue, "ask");
     assert_eq!(ask["by"], TEST_MEMBER_HANDLE);

@@ -482,8 +482,8 @@ fn test_doctor_text_reports_a_fresh_workspace_as_ready() {
 }
 
 /// The member who asked to join waits on an active member and is told what to
-/// hand over; the wait alone does not fail the run. Approving the existing
-/// member on this device is theirs to do meanwhile.
+/// hand over; the wait alone does not fail the run, and is the one issue they
+/// are shown until they have joined.
 #[cfg(unix)]
 #[test]
 fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
@@ -500,9 +500,6 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
     let status =
         format!("\u{25cb} Waiting for approval   You can't read secrets in {workspace} yet");
     let device = format!("  \u{2713} This device   {home} \u{b7} owner-only access");
-    let approve = format!(
-        "     Run     kapsaro member verify --approve --home {home} -m {BOB_MEMBER_HANDLE} -w {workspace}"
-    );
     let notes = format_workspace_notes(workspace_dir.path());
     assert_eq!(
         text,
@@ -510,17 +507,12 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
             &status,
             "",
             "  \u{2713} Your key      bob@example.com \u{b7} expires <date>",
-            "  ! Members       waiting to join \u{b7} 1 active \u{b7} 1 key to approve   \u{2192} 1",
+            "  \u{25cb} Members       waiting to join \u{b7} 1 active (test@example.com)",
             "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
             &device,
             "",
-            "  To do",
-            "  1  test@example.com's key is not approved on this device",
-            "     Approving records that you checked their keys on this device.",
-            &approve,
-            "",
             "  Next",
-            "  2  Ask an active member to approve you",
+            "  1  Ask an active member to approve you",
             "     Push members/incoming/bob@example.com.json and open a pull request.",
             "     Ask     test@example.com to run kapsaro rewrap",
             "     Share   your SSH fingerprint so test@example.com can verify it:",

@@ -1,0 +1,179 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! Wording of the issues with the workspace members.
+//! Members waiting to join are worded for whoever can accept them, and for the one waiting.
+
+use kapsaro_core::api::doctor::types::{DoctorMemberKey, MemberIssue};
+
+use super::{
+    format_count, format_date, format_days, format_member_group, FixedWording, IssueWording,
+    WordingContext,
+};
+use crate::cli::common::output::text::layout::{format_kid_display_text, KidDisplayFallback};
+
+const MEMBERS_UNREADABLE: FixedWording = FixedWording::new("The member list can't be read")
+    .explain("kapsaro can't tell who belongs to this workspace.")
+    .phrase("member list can't be read")
+    .with_reason();
+const APPROVALS_UNCHECKED: FixedWording =
+    FixedWording::new("Your approvals of members can't be checked")
+        .explain("The active members could not be listed.")
+        .phrase("approvals can't be checked")
+        .with_reason();
+const NO_ACTIVE_MEMBER: FixedWording = FixedWording::new("The workspace has no active member")
+    .explain("Nobody can read or write its secrets.")
+    .phrase("no active member");
+const NOT_A_MEMBER: FixedWording = FixedWording::new("You are not a member of this workspace")
+    .explain("Join it to ask the members for access to its secrets.");
+
+/// The match names every kind, so a kind added to the report does not
+/// compile until it is worded.
+pub(super) fn build_member_wording(
+    issue: &MemberIssue,
+    context: &WordingContext<'_>,
+) -> IssueWording {
+    match issue {
+        MemberIssue::MembersUninspectable => MEMBERS_UNREADABLE.build(),
+        MemberIssue::ApprovalsUninspectable => APPROVALS_UNCHECKED.build(),
+        MemberIssue::NoActiveMembers { .. } => NO_ACTIVE_MEMBER.build(),
+        MemberIssue::ActiveMemberFileInvalid { member, path } => {
+            build_invalid_file_wording(context, member, path, "member file")
+        }
+        MemberIssue::IncomingMemberFileInvalid { member, path } => {
+            build_invalid_file_wording(context, member, path, "request to join")
+        }
+        MemberIssue::IncomingMembersPending { members } => build_pending_wording(context, members),
+        MemberIssue::AwaitingApproval { member } => build_awaiting_wording(context, member),
+        MemberIssue::NotAMember => NOT_A_MEMBER.build(),
+        MemberIssue::DuplicateKid { kid, first, second } => {
+            build_duplicate_kid_wording(context, kid, [first, second])
+        }
+        MemberIssue::KeyExpiring {
+            member,
+            expires_at,
+            days_remaining,
+        } => build_expiring_wording(context, member, expires_at, *days_remaining),
+        MemberIssue::KeyExpired { member, expires_at } => {
+            build_expired_wording(context, member, expires_at)
+        }
+        MemberIssue::KeyExpiryUnknown { member, .. } => {
+            build_expiry_unknown_wording(context, member)
+        }
+        MemberIssue::GithubVerificationFailed { member } => build_github_wording(context, member),
+        MemberIssue::NotApproved { members } => build_not_approved_wording(context, members),
+    }
+}
+
+fn build_invalid_file_wording(
+    context: &WordingContext<'_>,
+    member: &str,
+    path: &str,
+    what: &str,
+) -> IssueWording {
+    let member = context.name(member);
+    IssueWording::new(format!("{member}'s {what} is invalid"))
+        .explain(format!("{} doesn't parse or verify.", context.path(path)))
+        .phrase(format!("{member}'s {what} is invalid"))
+        .with_reason()
+}
+
+/// Members waiting to join, worded for a reader who accepts them by running
+/// the command shown, or who has to ask someone who can.
+fn build_pending_wording(context: &WordingContext<'_>, members: &[String]) -> IssueWording {
+    let names: Vec<String> = members.iter().map(|member| context.name(member)).collect();
+    let (verb, subject) = match names.as_slice() {
+        [only] => ("is", only.clone()),
+        _ => ("are", "They".to_string()),
+    };
+    let approver = match (context.offers_run(), context.asked_member()) {
+        (true, _) => "you approve them".to_string(),
+        (false, Some(asked)) => format!("{asked} approves them"),
+        (false, None) => "an active member approves them".to_string(),
+    };
+    let title = format!("{} {verb} waiting to join", format_member_group(&names));
+    IssueWording::new(title).explain(format!("{subject} can't read any secret until {approver}."))
+}
+
+/// The reader's own request to join; only an active member can accept it.
+fn build_awaiting_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    IssueWording::new("Ask an active member to approve you").explain(format!(
+        "Push members/incoming/{}.json and open a pull request.",
+        context.name(member)
+    ))
+}
+
+fn build_duplicate_kid_wording(
+    context: &WordingContext<'_>,
+    kid: &str,
+    members: [&String; 2],
+) -> IssueWording {
+    let [first, second] = members.map(|member| context.name(member));
+    let kid = format_kid_display_text(kid, KidDisplayFallback::Sanitized);
+    IssueWording::new(format!("{first} and {second} share one key ID"))
+        .explain(format!("kapsaro can't tell their keys apart:\n{kid}"))
+        .phrase("two members share a key ID")
+}
+
+fn build_expiring_wording(
+    context: &WordingContext<'_>,
+    member: &str,
+    expires_at: &str,
+    days_remaining: i64,
+) -> IssueWording {
+    let member = context.name(member);
+    let days = format_days(days_remaining);
+    let date = format_date(expires_at);
+    IssueWording::new(format!("{member}'s key expires in {days}"))
+        .explain(format!("Ask {member} to create a new key before {date}."))
+        .phrase(format!("{member}'s key expires soon"))
+}
+
+fn build_expired_wording(
+    context: &WordingContext<'_>,
+    member: &str,
+    expires_at: &str,
+) -> IssueWording {
+    let member = context.name(member);
+    let date = format_date(expires_at);
+    IssueWording::new(format!("{member}'s key expired on {date}"))
+        .explain(format!("Ask {member} to create a new key."))
+        .phrase(format!("{member}'s key expired"))
+}
+
+fn build_expiry_unknown_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    let member = context.name(member);
+    IssueWording::new(format!("{member}'s key expiry can't be determined"))
+        .phrase(format!("{member}'s key expiry unknown"))
+        .with_reason()
+}
+
+fn build_github_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    let member = context.name(member);
+    IssueWording::new(format!("{member}'s key doesn't match their GitHub account"))
+        .explain(format!("Confirm with {member} that the key is theirs."))
+        .phrase(format!("{member} fails the GitHub check"))
+        .with_reason()
+}
+
+fn build_not_approved_wording(
+    context: &WordingContext<'_>,
+    members: &[DoctorMemberKey],
+) -> IssueWording {
+    let names: Vec<String> = (members.iter())
+        .map(|member| context.name(&member.member_handle))
+        .collect();
+    let title = match names.as_slice() {
+        [only] => format!("{only}'s key is not approved on this device"),
+        _ => format!(
+            "Keys of {} are not approved on this device",
+            format_member_group(&names)
+        ),
+    };
+    IssueWording::new(title)
+        .explain("Approving records that you checked their keys on this device.")
+        .phrase(format!(
+            "{} to approve",
+            format_count(names.len(), "key", "keys")
+        ))
+}

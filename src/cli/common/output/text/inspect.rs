@@ -6,7 +6,7 @@
 use console::Style;
 
 use crate::cli::common::output::text::layout;
-use crate::cli::common::output::text::layout::LineTarget;
+use crate::cli::common::output::text::layout::{escape_field, LineTarget};
 use kapsaro_core::api::inspect::{
     ArtifactSignatureMetadata, FileEncInspectMetadata, InspectMetadata, KvEncInspectMetadata,
     KvEntryMetadata, OnlineVerificationMetadata, RemovedRecipientMetadata,
@@ -331,19 +331,6 @@ fn display_field(value: &str, max_len: usize) -> String {
         end -= 1;
     }
     format!("{}…", &escaped[..end])
-}
-
-fn escape_field(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|ch| match ch {
-            '\n' => "\\n".chars().collect::<Vec<_>>(),
-            '\r' => "\\r".chars().collect(),
-            '\t' => "\\t".chars().collect(),
-            ch if ch.is_control() => vec!['?'],
-            ch => vec![ch],
-        })
-        .collect()
 }
 
 pub(crate) fn print_inspect_banner(input_display: &str) {

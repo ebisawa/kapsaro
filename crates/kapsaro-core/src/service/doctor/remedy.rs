@@ -12,6 +12,12 @@ use super::finding::{
 use super::reader::{ReaderRole, WorkspaceView};
 use super::summary::DoctorKeySummary;
 
+/// Takes group and other access away from the path that follows.
+///
+/// `--` comes before the mode because BSD chmod stops reading options at the
+/// mode and would take a later `--` for a file name.
+const RESTRICT_TO_OWNER: [&str; 3] = ["chmod", "--", "go-rwx"];
+
 /// What the actions of one issue depend on.
 pub(super) struct RemedyContext<'a> {
     pub(super) reader: &'a DoctorKeySummary,
@@ -55,7 +61,7 @@ fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut 
             list.run(build_kapsaro(&["key", "activate"], options));
         }
         KeyIssue::PrivateKeyExposed { path } => {
-            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
         }
         _ => {}
     }
@@ -212,7 +218,7 @@ fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
 fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
     match issue {
         DeviceIssue::LocalStateExposed { path } => {
-            list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+            list.run(build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {
             list.run(build_path_command(&["rm", "-r", "--"], path));
@@ -223,7 +229,7 @@ fn derive_device_actions(issue: &DeviceIssue, list: &mut ActionList) {
 
 fn derive_workspace_actions(issue: &WorkspaceIssue, list: &mut ActionList) {
     if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
-        list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
+        list.run(build_path_command(&RESTRICT_TO_OWNER, path));
     }
 }
 

@@ -398,7 +398,7 @@ fn test_doctor_json_reports_a_damaged_store_and_an_exposed_keystore() {
     assert_eq!(exposed["area"], "device");
     assert!(exposed["workspace"].is_null());
     let argv = strings(&find_action(exposed, "run")["argv"]);
-    assert_eq!(argv[..3], ["chmod", "go-rwx", "--"]);
+    assert_eq!(argv[..3], ["chmod", "--", "go-rwx"]);
     assert!(argv[3].ends_with("/keys"), "{argv:?}");
     let device = find_area(&report, "device", &Value::Null);
     assert_eq!(device["status"], "to_do");
@@ -812,7 +812,7 @@ fn test_doctor_json_fails_on_an_exposed_private_key_and_names_the_chmod() {
     assert_eq!(issue["severity"], "must_fix");
     assert_eq!(
         strings(&find_action(issue, "run")["argv"]),
-        ["chmod", "go-rwx", "--", &path_word(&private_path)]
+        ["chmod", "--", "go-rwx", &path_word(&private_path)]
     );
 }
 

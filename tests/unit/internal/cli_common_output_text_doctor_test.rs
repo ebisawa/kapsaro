@@ -314,7 +314,7 @@ fn test_doctor_text_damaged_store_and_exposed_keys_point_rows_at_numbered_issues
         },
         None,
     );
-    second.actions = vec![run(&["chmod", "go-rwx", "--", &keys])];
+    second.actions = vec![run(&["chmod", "--", "go-rwx", &keys])];
     parts.issues = vec![first, second];
     parts.state = OverallState::NotReady;
 
@@ -337,7 +337,7 @@ fn test_doctor_text_damaged_store_and_exposed_keys_point_rows_at_numbered_issues
             "",
             "  To do",
             "  2  Your key directory can be read by other users",
-            "     Run     chmod go-rwx -- ~/.config/kapsaro/keys",
+            "     Run     chmod -- go-rwx ~/.config/kapsaro/keys",
         ])
     );
 }
@@ -1012,7 +1012,7 @@ fn test_doctor_text_quotes_command_words_the_shell_would_split() {
         },
         None,
     );
-    exposed.actions = vec![run(&["chmod", "go-rwx", "--", &path])];
+    exposed.actions = vec![run(&["chmod", "--", "go-rwx", &path])];
     parts.issues = vec![exposed];
     parts.state = OverallState::ReadyWithActions(1);
 
@@ -1020,7 +1020,7 @@ fn test_doctor_text_quotes_command_words_the_shell_would_split() {
 
     assert!(
         output.contains(
-            "     Run     chmod go-rwx -- '/home/alice/.config/kapsaro/keys/it'\\''s $HOME'\n"
+            "     Run     chmod -- go-rwx '/home/alice/.config/kapsaro/keys/it'\\''s $HOME'\n"
         ),
         "{output}"
     );
@@ -1115,7 +1115,7 @@ fn test_doctor_text_refuses_a_command_with_undisplayable_characters_itself() {
             },
             None,
         );
-        exposed.actions = vec![run(&["chmod", "go-rwx", "--", &path])];
+        exposed.actions = vec![run(&["chmod", "--", "go-rwx", &path])];
         parts.issues = vec![exposed];
         parts.state = OverallState::ReadyWithActions(1);
 

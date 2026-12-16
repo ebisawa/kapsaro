@@ -74,14 +74,14 @@ fn test_doctor_shell_command_reads_back_as_the_same_words() {
 
 #[test]
 fn test_doctor_shell_command_writes_safe_home_paths_from_tilde() {
-    let argv: Vec<String> = ["chmod", "go-rwx", "--", "/home/alice/.config/kapsaro/keys"]
+    let argv: Vec<String> = ["chmod", "--", "go-rwx", "/home/alice/.config/kapsaro/keys"]
         .iter()
         .map(ToString::to_string)
         .collect();
 
     let line = format_shell_command(&argv, Some(Path::new("/home/alice/"))).unwrap();
 
-    assert_eq!(line, "chmod go-rwx -- ~/.config/kapsaro/keys");
+    assert_eq!(line, "chmod -- go-rwx ~/.config/kapsaro/keys");
 }
 
 /// A word holding a control character, or a format character that reorders

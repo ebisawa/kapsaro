@@ -4,7 +4,7 @@
 //! Who reads the doctor report: the reader's key and their standing in each workspace.
 //! The standing decides which issues the reader can act on and which they wait on.
 
-use super::action::{ActionWithheld, DoctorFingerprint};
+use super::action::DoctorFingerprint;
 use super::artifacts::StoreFacts;
 use super::finding::DoctorMemberKey;
 
@@ -80,8 +80,6 @@ pub(crate) struct WorkspaceView {
     pub(crate) discovered: usize,
     /// The stores whose signature and recipients could be read.
     pub(crate) stores: Vec<StoreFacts>,
-    /// The options a command the reader runs needs to reach this workspace.
-    pub(crate) scope: std::result::Result<Vec<String>, ActionWithheld>,
     pub(crate) global: bool,
 }
 

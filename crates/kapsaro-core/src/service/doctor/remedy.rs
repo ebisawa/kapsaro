@@ -4,7 +4,7 @@
 //! The actions each issue kind offers, chosen by what the reader can do.
 //! A command is offered to the reader only when running it resolves the issue.
 
-use super::action::{build_argv, build_path_command, ActionList, Argv};
+use super::action::{build_argv, build_path_command, ActionList, Argv, CommandOptions};
 use super::artifacts::StoreFacts;
 use super::finding::{
     DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
@@ -21,6 +21,8 @@ pub(super) struct RemedyContext<'a> {
     pub(super) workspace: Option<&'a WorkspaceView>,
     /// Whether any workspace was opened, which decides between joining and creating one.
     pub(super) any_workspace: bool,
+    /// The options every offered kapsaro command repeats.
+    pub(super) options: &'a CommandOptions,
 }
 
 pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>) -> ActionList {
@@ -43,9 +45,15 @@ fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut 
             } else {
                 "init"
             };
-            list.run(build_kapsaro(&[command], &[]));
+            list.run(build_kapsaro(
+                &[command],
+                context.options.for_selected_workspace(),
+            ));
         }
-        KeyIssue::NoActiveKey { .. } => list.run(build_kapsaro(&["key", "activate"], &[])),
+        KeyIssue::NoActiveKey { .. } => {
+            let options = context.options.for_local_state();
+            list.run(build_kapsaro(&["key", "activate"], options));
+        }
         KeyIssue::PrivateKeyExposed { path } => {
             list.run(build_path_command(&["chmod", "go-rwx", "--"], path));
         }
@@ -70,10 +78,8 @@ fn derive_member_actions(issue: &MemberIssue, context: &RemedyContext<'_>, list:
             }
         }
         MemberIssue::NotApproved { .. } if context.key_usable => {
-            list.run(build_scoped_kapsaro(
-                workspace,
-                &["member", "verify", "--approve"],
-            ));
+            let words = ["member", "verify", "--approve"];
+            list.run(build_scoped_kapsaro(context, workspace, &words));
         }
         _ => {}
     }
@@ -98,7 +104,7 @@ fn derive_incoming_actions(
         for value in pending.filter_map(|member| member.ssh_fingerprint()) {
             list.verify(value);
         }
-        list.run(build_scoped_kapsaro(workspace, &["rewrap"]));
+        list.run(build_scoped_kapsaro(context, workspace, &["rewrap"]));
         return;
     }
     ask_rewrap(context, workspace, None, &[], list);
@@ -145,7 +151,7 @@ fn derive_rewrap_actions(
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
             let words = [&["rewrap"], flags].concat();
-            list.run(build_scoped_kapsaro(workspace, &words));
+            list.run(build_scoped_kapsaro(context, workspace, &words));
         }
         return;
     }
@@ -218,25 +224,29 @@ fn derive_workspace_actions(issue: &WorkspaceIssue, list: &mut ActionList) {
     }
 }
 
-fn build_kapsaro(words: &[&str], scope: &[String]) -> Argv {
+fn build_kapsaro(words: &[&str], options: Argv) -> Argv {
     let mut argv = vec!["kapsaro".to_string()];
     argv.extend(words.iter().map(ToString::to_string));
-    argv.extend(scope.iter().cloned());
+    argv.extend(options?);
     build_argv(argv)
 }
 
 /// A command the reader runs against the workspace the issue is about.
-fn build_scoped_kapsaro(workspace: &WorkspaceView, words: &[&str]) -> Argv {
-    build_kapsaro(words, &workspace.scope.clone()?)
+fn build_scoped_kapsaro(
+    context: &RemedyContext<'_>,
+    workspace: &WorkspaceView,
+    words: &[&str],
+) -> Argv {
+    build_kapsaro(words, context.options.for_workspace(workspace.global))
 }
 
-/// A command another member runs from their own checkout, where only whether
-/// the workspace is the global one carries over.
+/// A command another member runs from their own checkout and local state,
+/// where only whether the workspace is the global one carries over.
 fn build_asked_kapsaro(workspace: &WorkspaceView, words: &[&str]) -> Argv {
     let scope = if workspace.global {
         vec!["--global".to_string()]
     } else {
         Vec::new()
     };
-    build_kapsaro(words, &scope)
+    build_kapsaro(words, Ok(scope))
 }

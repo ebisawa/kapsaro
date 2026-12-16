@@ -19,7 +19,7 @@ pub mod workspace;
 
 use std::path::PathBuf;
 
-use self::action::{derive_path_word, ActionWithheld};
+use self::action::CommandOptions;
 use self::artifacts::EnvKeyReader;
 use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
 use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
@@ -40,6 +40,19 @@ pub struct DoctorRequest {
     pub workspaces: Vec<DoctorWorkspaceResolution>,
     pub member_handle: Result<Option<String>>,
     pub ci: ci::DoctorCiReadiness,
+    pub selection: DoctorSelection,
+}
+
+/// The targets the caller named on its command line.
+///
+/// Every kapsaro command the report offers repeats them, so that the command,
+/// copied and run, acts on what was diagnosed. Targets taken from the
+/// environment are left out: a copied command runs in that same environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoctorSelection {
+    pub home: Option<PathBuf>,
+    pub member_handle: Option<String>,
+    pub workspace: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for DoctorRequest {
@@ -53,6 +66,7 @@ impl std::fmt::Debug for DoctorRequest {
             .field("workspaces", &self.workspaces)
             .field("member_handle", &self.member_handle)
             .field("ci", &self.ci)
+            .field("selection", &self.selection)
             .finish()
     }
 }
@@ -128,6 +142,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         local_state,
         member_handle,
         ci,
+        selection,
     } = request;
     let mut merged = merge_workspace_targets(workspaces);
     let local_target = merged.targets.len();
@@ -152,6 +167,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         targets: merged.targets,
         local_target,
         home: local_state.ok().map(|state| state.base_dir().to_path_buf()),
+        options: CommandOptions::derive(&selection),
     };
     Ok(assemble_report(log, parts, views, reader))
 }
@@ -185,6 +201,7 @@ struct ReportParts {
     local_target: usize,
     workspaces_opened: usize,
     home: Option<PathBuf>,
+    options: CommandOptions,
 }
 
 /// Read the collected checks for this reader and sum them up.
@@ -200,6 +217,7 @@ fn assemble_report(
         local_target: parts.local_target,
         reader: &reader,
         views: &views,
+        options: &parts.options,
     });
     let state = derive_overall_state(&issues, parts.workspaces_opened, &views, &reader);
     DoctorReport {
@@ -438,19 +456,12 @@ fn collect_workspace(
         }),
     );
     let found = artifacts.unwrap_or_default();
-    Some(build_workspace_view(
-        target,
-        context.reader,
-        resolution,
-        roster?,
-        found,
-    ))
+    Some(build_workspace_view(target, context.reader, roster?, found))
 }
 
 fn build_workspace_view(
     (target, descriptor): (usize, &DoctorTarget),
     reader: &DoctorKeySummary,
-    resolution: &DoctorWorkspaceResolution,
     roster: MemberRoster,
     (discovered, stores): (usize, Vec<artifacts::StoreFacts>),
 ) -> WorkspaceView {
@@ -460,37 +471,7 @@ fn build_workspace_view(
         roster,
         discovered,
         stores,
-        scope: derive_command_scope(descriptor, resolution),
         global: descriptor.kind == DoctorTargetKind::GlobalWorkspace,
-    }
-}
-
-/// The options a command needs to reach the same workspace from the reader's
-/// working directory.
-///
-/// A workspace found from the working directory, the environment or the
-/// configuration is found again the same way. The global workspace is named by
-/// its flag, and only a workspace named on the command line needs its path.
-fn derive_command_scope(
-    target: &DoctorTarget,
-    resolution: &DoctorWorkspaceResolution,
-) -> std::result::Result<Vec<String>, ActionWithheld> {
-    if target.kind == DoctorTargetKind::GlobalWorkspace {
-        return Ok(vec!["--global".to_string()]);
-    }
-    let found_again = target.sources.iter().any(|source| {
-        matches!(
-            source,
-            DoctorWorkspaceSource::AutoDetect
-                | DoctorWorkspaceSource::Environment
-                | DoctorWorkspaceSource::Config
-        )
-    });
-    match resolution {
-        DoctorWorkspaceResolution::Selection { access, .. } if !found_again => {
-            Ok(vec!["-w".to_string(), derive_path_word(access.path())?])
-        }
-        _ => Ok(Vec::new()),
     }
 }
 

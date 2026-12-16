@@ -612,6 +612,36 @@ fn test_doctor_env_key_looks_up_the_trust_store_of_the_keys_member() {
     }));
 }
 
+/// A suggested command repeats the home, member and workspace named on the
+/// command line, so that copying it acts on what was diagnosed.
+#[test]
+fn test_doctor_suggests_commands_for_the_selected_home_member_and_workspace() {
+    let (workspace_dir, _home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+    let empty_home = setup_secret_home();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(empty_home.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).unwrap();
+    let join = format!(
+        "Run: kapsaro join --home {} -m {TEST_MEMBER_HANDLE} -w {}",
+        empty_home.path().display(),
+        workspace_dir.path().display()
+    );
+    assert!(text.contains(&join), "{text}");
+}
+
 /// Local state entries other users can reach are reported one finding per path,
 /// so the operator sees every entry to repair and the diagnosis still finishes.
 ///

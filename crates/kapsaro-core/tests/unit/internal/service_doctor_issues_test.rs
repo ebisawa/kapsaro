@@ -5,6 +5,7 @@
 //! state and exit code a report derives from them.
 
 use super::{assemble_issues, derive_overall_state, AssemblyInput, DoctorIssue};
+use crate::service::doctor::action::CommandOptions;
 use crate::service::doctor::artifacts::StoreFacts;
 use crate::service::doctor::finding::{
     DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue,
@@ -13,6 +14,7 @@ use crate::service::doctor::finding::{
 use crate::service::doctor::reader::{DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use crate::service::doctor::summary::DoctorKeySummary;
 use crate::service::doctor::types::{DoctorCheck, DoctorReport, DoctorSubject, OverallState};
+use crate::service::doctor::DoctorSelection;
 
 const WORKSPACE: usize = 0;
 const LOCAL: usize = 1;
@@ -38,7 +40,6 @@ fn view(role: ReaderRole, stores: Vec<StoreFacts>) -> WorkspaceView {
         roster: MemberRoster::default(),
         discovered: stores.len(),
         stores,
-        scope: Ok(Vec::new()),
         global: false,
     }
 }
@@ -105,11 +106,13 @@ fn assemble(
     views: Vec<WorkspaceView>,
 ) -> (Vec<DoctorIssue>, OverallState) {
     let reader = reader();
+    let options = CommandOptions::derive(&DoctorSelection::default());
     let input = AssemblyInput {
         checks: &checks,
         local_target: LOCAL,
         reader: &reader,
         views: &views,
+        options: &options,
     };
     let (issues, _notes) = assemble_issues(&input);
     let state = derive_overall_state(&issues, opened, &views, &reader);

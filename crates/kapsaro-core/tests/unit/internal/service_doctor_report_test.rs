@@ -28,7 +28,8 @@ use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
 use crate::service::doctor::types::{DoctorReport, OverallState};
 use crate::service::doctor::{
-    execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 use crate::service::key::EnvironmentKeyIdentity;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
@@ -124,16 +125,54 @@ impl Scene {
         member_handle: crate::Result<Option<String>>,
         ci: DoctorCiReadiness,
     ) -> DoctorReport {
-        execute_doctor_command(DoctorRequest {
+        let request = self.build_request(DoctorWorkspaceSource::AutoDetect, member_handle, ci);
+        execute_doctor_command(request).unwrap()
+    }
+
+    /// Run as `reader` with `selection` named on the command line.
+    fn run_selected(&self, reader: &str, selection: DoctorSelection) -> DoctorReport {
+        let member_handle = Ok(Some(reader.to_string()));
+        let mut request = self.build_request(
+            DoctorWorkspaceSource::Cli,
+            member_handle,
+            DoctorCiReadiness::Inactive,
+        );
+        request.selection = selection;
+        execute_doctor_command(request).unwrap()
+    }
+
+    /// This scene's home, `reader` and its workspace, all named on the command line.
+    fn selection(&self, reader: &str) -> DoctorSelection {
+        DoctorSelection {
+            home: Some(self.home.path().to_path_buf()),
+            member_handle: Some(reader.to_string()),
+            workspace: Some(self.workspace.clone()),
+        }
+    }
+
+    /// The options a command repeats from [`Self::selection`].
+    fn selected_options(&self, reader: &str) -> Vec<String> {
+        let home = self.home.path().to_str().unwrap();
+        let workspace = self.workspace.to_str().unwrap();
+        argv(&["--home", home, "-m", reader, "-w", workspace])
+    }
+
+    fn build_request(
+        &self,
+        source: DoctorWorkspaceSource,
+        member_handle: crate::Result<Option<String>>,
+        ci: DoctorCiReadiness,
+    ) -> DoctorRequest {
+        DoctorRequest {
             workspaces: vec![DoctorWorkspaceResolution::Selection {
                 access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Regular).unwrap(),
-                source: DoctorWorkspaceSource::AutoDetect,
+                source,
             }],
             local_state: LocalStateSession::open(self.home.path().to_path_buf()),
             member_handle,
             ci,
-        })
-        .unwrap()
+            selection: DoctorSelection::default(),
+        }
     }
 }
 
@@ -202,6 +241,22 @@ fn ask(member: &str, argv: &[&str]) -> DoctorAction {
         member: member.to_string(),
         argv: argv.iter().map(ToString::to_string).collect(),
     }
+}
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(ToString::to_string).collect()
+}
+
+/// Every kapsaro command the reader is offered to run.
+fn kapsaro_commands(report: &DoctorReport) -> Vec<&Vec<String>> {
+    let actions = report.issues().iter().flat_map(|issue| &issue.actions);
+    actions
+        .filter_map(|action| match action {
+            DoctorAction::Run { argv } | DoctorAction::Find { argv } => Some(argv),
+            _ => None,
+        })
+        .filter(|argv| argv[0] == "kapsaro")
+        .collect()
 }
 
 fn role(report: &DoctorReport) -> ReaderRole {
@@ -340,6 +395,60 @@ fn test_active_member_missing_from_a_store_is_partly_ready_and_asks_the_last_sig
         vec![&DoctorNoteKind::GithubUnbound {
             members: vec![ALICE.to_string(), BOB.to_string()]
         }]
+    );
+}
+
+/// A command the reader copies acts on the home, member and workspace the
+/// diagnosis was run against.
+#[test]
+fn test_offered_commands_repeat_the_home_member_and_workspace_the_reader_selected() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE]);
+
+    let report = scene.run_selected(ALICE, scene.selection(ALICE));
+
+    let selected = scene.selected_options(ALICE);
+    let approve = argv(&["kapsaro", "member", "verify", "--approve"]);
+    let rewrap = argv(&["kapsaro", "rewrap"]);
+    assert_eq!(
+        kapsaro_commands(&report),
+        vec![
+            &[approve, selected.clone()].concat(),
+            &[rewrap, selected].concat()
+        ]
+    );
+}
+
+/// A selected home whose name holds a control character is not repeated in a
+/// command to copy; the commands that would carry it are withheld instead.
+#[test]
+fn test_selected_home_with_a_control_character_withholds_the_commands_repeating_it() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE]);
+    let mut selection = scene.selection(ALICE);
+    selection.home = Some(PathBuf::from("home\u{1b}]0;title\u{7}"));
+
+    let report = scene.run_selected(ALICE, selection);
+
+    assert!(kapsaro_commands(&report).is_empty());
+    let withheld: Vec<_> = report.issues().iter().map(|issue| issue.withheld).collect();
+    assert_eq!(withheld, vec![Some(ActionWithheld::ControlCharacters); 2]);
+}
+
+/// A command about the key alone takes the home and member but no workspace.
+#[test]
+fn test_key_command_repeats_the_selected_home_and_member() {
+    let scene = Scene::new(&[ALICE]);
+    fs::remove_file(scene.home.path().join("keys").join(ALICE).join("active")).unwrap();
+
+    let report = scene.run_selected(ALICE, scene.selection(ALICE));
+
+    let home = scene.home.path().to_str().unwrap();
+    assert_eq!(
+        kapsaro_commands(&report),
+        vec![&argv(&[
+            "kapsaro", "key", "activate", "--home", home, "-m", ALICE
+        ])]
     );
 }
 

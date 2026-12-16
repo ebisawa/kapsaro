@@ -4,7 +4,7 @@
 //! Turns check outcomes into the numbered issues and the notes one reader is shown.
 //! Interprets each finding by the reader's standing, merges what belongs together, and orders the rest.
 
-use super::action::{ActionWithheld, DoctorAction};
+use super::action::{ActionWithheld, CommandOptions, DoctorAction};
 use super::finding::{
     DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, MemberIssue, Severity,
 };
@@ -60,6 +60,7 @@ pub(super) struct AssemblyInput<'a> {
     pub(super) local_target: usize,
     pub(super) reader: &'a DoctorKeySummary,
     pub(super) views: &'a [WorkspaceView],
+    pub(super) options: &'a CommandOptions,
 }
 
 impl AssemblyInput<'_> {
@@ -233,6 +234,7 @@ fn number_issues(
                 key_usable,
                 workspace: input.view(draft.workspace),
                 any_workspace: !input.views.is_empty(),
+                options: input.options,
             };
             let list = derive_actions(&draft.kind, &context);
             DoctorIssue {

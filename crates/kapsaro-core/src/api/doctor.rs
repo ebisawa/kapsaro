@@ -6,7 +6,8 @@
 
 pub use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 pub use crate::service::doctor::{
-    execute_doctor_command, DoctorRequest, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 
 pub mod types {

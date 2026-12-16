@@ -7,8 +7,8 @@ use kapsaro_core::api::diagnostics::{
     LocalStateDiagnostic,
 };
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorStrictKeyChecking,
-    DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorSelection,
+    DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
     ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
@@ -149,6 +149,11 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
         workspaces: vec![workspace],
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        selection: DoctorSelection {
+            home: Some(root.path().join("local")),
+            member_handle: Some("alice".to_string()),
+            workspace: None,
+        },
     };
     let _execute: fn(DoctorRequest) -> Result<kapsaro_core::api::doctor::types::DoctorReport> =
         execute_doctor_command;
@@ -1041,7 +1046,8 @@ mod every_public_name {
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, DoctorCiReadiness as _, DoctorRequest as _,
-        DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
+        DoctorSelection as _, DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _,
+        DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,

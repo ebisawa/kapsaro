@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use super::DoctorSelection;
+
 /// One thing the reader is shown to do about an issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoctorAction {
@@ -71,6 +73,53 @@ pub(super) fn build_path_command(words: &[&str], path: &Path) -> Argv {
     let mut argv: Vec<String> = words.iter().map(ToString::to_string).collect();
     argv.push(derive_path_word(path)?);
     build_argv(argv)
+}
+
+/// The options the offered kapsaro commands repeat from the caller's selection.
+pub(crate) struct CommandOptions {
+    /// --home and -m, which every kapsaro command the report offers takes.
+    local: Argv,
+    /// -w, which only commands that work on a workspace take.
+    workspace: Argv,
+}
+
+impl CommandOptions {
+    pub(super) fn derive(selection: &DoctorSelection) -> Self {
+        let home = derive_path_option("--home", selection.home.as_deref());
+        let member =
+            (selection.member_handle.iter()).flat_map(|member| ["-m".to_string(), member.clone()]);
+        Self {
+            local: home.map(|home| home.into_iter().chain(member).collect()),
+            workspace: derive_path_option("-w", selection.workspace.as_deref()),
+        }
+    }
+
+    /// Options for a command about the reader's local key alone.
+    pub(super) fn for_local_state(&self) -> Argv {
+        self.local.clone()
+    }
+
+    /// Options for a command about the workspace the caller selected, if any.
+    pub(super) fn for_selected_workspace(&self) -> Argv {
+        Ok([self.local.clone()?, self.workspace.clone()?].concat())
+    }
+
+    /// Options for a command about one diagnosed workspace. The global
+    /// workspace is named by its flag, which no command takes with -w.
+    pub(super) fn for_workspace(&self, global: bool) -> Argv {
+        if global {
+            return Ok([self.local.clone()?, vec!["--global".to_string()]].concat());
+        }
+        self.for_selected_workspace()
+    }
+}
+
+/// A flag and the path it names, or nothing when no path was given.
+fn derive_path_option(flag: &str, path: Option<&Path>) -> Argv {
+    match path {
+        Some(path) => Ok(vec![flag.to_string(), derive_path_word(path)?]),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// The actions one issue offers, and whether a command had to be left out.

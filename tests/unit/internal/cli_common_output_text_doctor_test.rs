@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use super::{format_doctor_report, DoctorReportView, DoctorTextOptions, LocalStateSource};
+use super::{format_doctor_report, DoctorReportView, DoctorTextOptions};
+use crate::cli::common::context::LocalStateSource;
 use kapsaro_core::api::doctor::types::{
     ActionWithheld, DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorDeviceSummary,
     DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,

@@ -25,17 +25,7 @@ use kapsaro_core::api::doctor::types::{
 use kapsaro_core::api::doctor::DoctorSelection;
 
 use self::context::TextContext;
-
-/// Where the local state root came from, which the report does not record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LocalStateSource {
-    /// --home
-    Cli,
-    /// KAPSARO_HOME
-    Environment,
-    /// Below the home directory.
-    Default,
-}
+use crate::cli::common::context::LocalStateSource;
 
 /// What the text output depends on besides the report.
 #[derive(Debug, Clone)]

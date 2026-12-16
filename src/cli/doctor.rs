@@ -9,7 +9,7 @@ use clap::Args;
 
 use crate::cli::common::output::json::doctor::print_doctor_report;
 use crate::cli::common::output::text::doctor::{
-    format_doctor_report, DoctorReportView, DoctorTextOptions, LocalStateSource,
+    format_doctor_report, DoctorReportView, DoctorTextOptions,
 };
 use crate::cli::common::{context::CliContext, env_mode::capture_doctor_ci_readiness};
 use crate::cli::options::{DoctorOutputOptions, MemberHandleOption};
@@ -73,13 +73,6 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
 /// unless CLICOLOR_FORCE is set; NO_COLOR is checked again here so that it
 /// wins over CLICOLOR_FORCE too.
 fn build_text_options(args: &DoctorArgs, context: &CliContext) -> DoctorTextOptions {
-    let local_state_source = if args.common.home.home.is_some() {
-        LocalStateSource::Cli
-    } else if std::env::var_os("KAPSARO_HOME").is_some() {
-        LocalStateSource::Environment
-    } else {
-        LocalStateSource::Default
-    };
     DoctorTextOptions {
         verbose: args.common.verbose.verbose,
         color: console::colors_enabled() && std::env::var_os("NO_COLOR").is_none(),
@@ -92,6 +85,6 @@ fn build_text_options(args: &DoctorArgs, context: &CliContext) -> DoctorTextOpti
             member_handle: args.member.member_handle.clone(),
             workspace: args.common.workspace.workspace.clone(),
         },
-        local_state_source,
+        local_state_source: context.local_state_source(),
     }
 }

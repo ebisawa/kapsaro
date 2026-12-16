@@ -204,12 +204,12 @@ fn format_expiry(expiry: &DoctorKeyExpiry, ci: bool) -> String {
 }
 
 /// A runner has no device of its own to look after, so the row is left out
-/// there unless -v lists every check.
+/// there unless something on it needs fixing or -v lists every check.
 fn build_device_row<'a>(context: &TextContext<'a>) -> Option<AreaRow<'a>> {
-    if context.is_ci() && !context.options.verbose {
+    let issues = context.issues_in(DoctorArea::Device, None);
+    if context.is_ci() && issues.is_empty() && !context.options.verbose {
         return None;
     }
-    let issues = context.issues_in(DoctorArea::Device, None);
     let summary = find_phrase(context, &issues).unwrap_or_else(|| format_device_summary(context));
     let checks = select_local_checks(context, |area| area != DoctorArea::Key);
     Some(AreaRow::new("This device", summary, &issues, Mark::Ok).with_checks(checks))
@@ -259,17 +259,31 @@ fn build_members_row<'a>(
     summary: Option<&DoctorWorkspaceSummary>,
 ) -> Option<AreaRow<'a>> {
     let issues = context.issues_in(DoctorArea::Members, Some(workspace));
-    if summary.is_none() && issues.is_empty() {
+    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Members);
+    if summary.is_none() && issues.is_empty() && !lists_checks(context, &checks) {
         return None;
     }
-    let mut parts = summary.map_or_else(Vec::new, |summary| format_roster(context, summary));
-    parts.extend(find_phrase(context, &issues));
-    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Members);
+    let phrase = find_phrase(context, &issues);
+    let with_names = phrase.is_none();
+    let mut parts = summary.map_or_else(Vec::new, |summary| {
+        format_roster(context, summary, with_names)
+    });
+    parts.extend(phrase);
     Some(AreaRow::new("Members", parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks))
 }
 
-/// The members as the reader stands among them.
-fn format_roster(context: &TextContext<'_>, summary: &DoctorWorkspaceSummary) -> Vec<String> {
+/// Whether -v needs a row for these checks even though nothing else fills it.
+fn lists_checks(context: &TextContext<'_>, checks: &[&DoctorCheck]) -> bool {
+    context.options.verbose && !checks.is_empty()
+}
+
+/// The members as the reader stands among them. A newcomer sees the active
+/// members by name unless the row has more to say.
+fn format_roster(
+    context: &TextContext<'_>,
+    summary: &DoctorWorkspaceSummary,
+    with_names: bool,
+) -> Vec<String> {
     let roster = &summary.members;
     let active = format!("{} active", roster.active.len());
     match summary.role {
@@ -278,7 +292,10 @@ fn format_roster(context: &TextContext<'_>, summary: &DoctorWorkspaceSummary) ->
             let waiting = format!("{} waiting to join", roster.incoming.len());
             vec![active, waiting]
         }
-        ReaderRole::Incoming => vec!["waiting to join".to_string(), format_active_names(roster)],
+        ReaderRole::Incoming if with_names => {
+            vec!["waiting to join".to_string(), format_active_names(roster)]
+        }
+        ReaderRole::Incoming => vec!["waiting to join".to_string(), active],
         // Without a key the reader's standing is unknown; the key row says why.
         ReaderRole::NonMember if context.reader_kid().is_none() => vec![active],
         ReaderRole::NonMember => vec!["not a member".to_string(), active],
@@ -319,7 +336,8 @@ fn build_secrets_row<'a>(
     summary: Option<&DoctorWorkspaceSummary>,
 ) -> Option<AreaRow<'a>> {
     let issues = context.issues_in(DoctorArea::Secrets, Some(workspace));
-    if summary.is_none() && issues.is_empty() {
+    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Secrets);
+    if summary.is_none() && issues.is_empty() && !lists_checks(context, &checks) {
         return None;
     }
     let phrase = find_phrase(context, &issues);
@@ -333,7 +351,6 @@ fn build_secrets_row<'a>(
                 && matches!(summary.role, ReaderRole::Incoming | ReaderRole::NonMember)
         });
     let fallback = if shut_out { Mark::Waiting } else { Mark::Ok };
-    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Secrets);
     Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, fallback).with_checks(checks))
 }
 

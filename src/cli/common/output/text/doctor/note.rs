@@ -4,7 +4,7 @@
 //! The notes of the doctor text output: things worth knowing that ask nothing of the reader.
 //! Each note is a short label and one or two lines; a note every workspace shares is said once.
 
-use kapsaro_core::api::doctor::types::{DoctorNote, DoctorNoteKind};
+use kapsaro_core::api::doctor::types::{CheckOutcome, DoctorNote, DoctorNoteKind};
 
 use super::context::TextContext;
 use super::style::Mark;
@@ -25,10 +25,16 @@ struct NoteText {
     workspace: Option<usize>,
 }
 
+/// The report's notes, then every check that could not run: a result nobody
+/// confirmed is worth knowing, and is never shown as a pass.
 pub(super) fn format_note_block(context: &TextContext<'_>) -> Option<Vec<String>> {
+    let reported = context
+        .view
+        .notes
+        .iter()
+        .map(|note| build_note_text(context, note));
     let mut notes: Vec<NoteText> = Vec::new();
-    for note in context.view.notes {
-        let text = build_note_text(context, note);
+    for text in reported.chain(collect_unchecked_notes(context)) {
         match notes
             .iter_mut()
             .find(|seen| seen.label == text.label && seen.text == text.text)
@@ -58,6 +64,26 @@ fn format_note(context: &TextContext<'_>, note: &NoteText) -> Vec<String> {
     }
     let rest = lines.map(|line| format!("{TEXT_INDENT}{line}"));
     [head].into_iter().chain(rest).collect()
+}
+
+fn collect_unchecked_notes<'a>(
+    context: &'a TextContext<'a>,
+) -> impl Iterator<Item = NoteText> + 'a {
+    let local = context.local_target();
+    let checks = context.view.checks.iter();
+    let unchecked = checks.filter(|check| check.outcome == CheckOutcome::NotChecked);
+    unchecked.map(move |check| {
+        let mut text = escape_field(&check.message);
+        if let Some(reason) = check.reason_line() {
+            text.push('\n');
+            text.push_str(&escape_field(&reason));
+        }
+        NoteText {
+            label: "Check",
+            text,
+            workspace: check.target.filter(|target| Some(*target) != local),
+        }
+    })
 }
 
 fn build_note_text(context: &TextContext<'_>, note: &DoctorNote) -> NoteText {

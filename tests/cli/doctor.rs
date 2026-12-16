@@ -1216,7 +1216,7 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
             &status,
             "",
             "  \u{2713} Your key      bob@example.com \u{b7} expires <date>",
-            "  ! Members       waiting to join \u{b7} 1 active (test@example.com) \u{b7} 1 key to approve   \u{2192} 1",
+            "  ! Members       waiting to join \u{b7} 1 active \u{b7} 1 key to approve   \u{2192} 1",
             "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
             &device,
             "",

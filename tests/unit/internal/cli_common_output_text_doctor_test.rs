@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use super::{format_doctor_report, DoctorReportView, DoctorTextOptions, LocalStateSource};
 use kapsaro_core::api::doctor::types::{
-    ActionWithheld, DeviceIssue, DoctorAction, DoctorCheck, DoctorDeviceSummary, DoctorFingerprint,
-    DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource, DoctorKeySummary,
-    DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReport, DoctorSecretsSummary,
-    DoctorStoreReaders, DoctorSubject, DoctorTarget, DoctorTargetKind, DoctorWorkspaceSummary,
-    EnvKeyRefusedStore, MemberIssue, MemberRoster, OverallState, ReaderRole, RosterMember,
-    SecretIssue,
+    ActionWithheld, DeviceIssue, DoctorAction, DoctorArea, DoctorCheck, DoctorDeviceSummary,
+    DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,
+    DoctorKeySummary, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReport,
+    DoctorSecretsSummary, DoctorStoreReaders, DoctorSubject, DoctorTarget, DoctorTargetKind,
+    DoctorWorkspaceSummary, EnvKeyRefusedStore, MemberIssue, MemberRoster, OverallState,
+    ReaderRole, RosterMember, SecretIssue,
 };
 use kapsaro_core::api::doctor::{DoctorSelection, DoctorWorkspaceSource};
 
@@ -128,7 +128,7 @@ fn target(
 fn not_in_use(target: usize) -> DoctorCheck {
     let mut check = DoctorCheck::not_applicable(
         "workspace.resolve",
-        kapsaro_core::api::doctor::types::DoctorArea::Workspace,
+        DoctorArea::Workspace,
         DoctorSubject::Path(GLOBAL.into()),
         "Workspace is not in use",
     );
@@ -536,7 +536,9 @@ fn test_doctor_text_without_a_workspace_lists_the_ways_to_start() {
     );
 }
 
-/// A command copied from the Start block acts on the local state doctor read.
+/// A command copied from the Start block acts on the local state doctor read;
+/// when the commands grow too long to share a line with what they do, each
+/// purpose moves under its command so the block stays within 80 columns.
 #[test]
 fn test_doctor_text_start_commands_repeat_the_selected_home_and_member() {
     let mut parts = Parts::alice();
@@ -553,9 +555,180 @@ fn test_doctor_text_start_commands_repeat_the_selected_home_and_member() {
     let output = parts.format(&options);
 
     assert!(
-        output.contains("  kapsaro init --home '/srv/kapsaro home' -m alice --global    keep"),
+        output.contains(&lines(&[
+            "  Start",
+            "  kapsaro init --home '/srv/kapsaro home' -m alice",
+            "      create a workspace in this repository",
+            "  kapsaro join --home '/srv/kapsaro home' -m alice",
+            "      join a teammate's workspace",
+            "  kapsaro init --home '/srv/kapsaro home' -m alice --global",
+            "      keep personal secrets in ~/.kapsaro",
+        ])),
         "{output}"
     );
+}
+
+/// A check that could not run is said in the notes rather than passed over.
+#[test]
+fn test_doctor_text_notes_each_check_that_could_not_run() {
+    let mut parts = Parts::alice();
+    let mut owner = DoctorCheck::not_checked(
+        "keystore.member",
+        DoctorArea::Key,
+        DoctorSubject::Path(format!("{LOCAL_STATE}/keys")),
+        "Member handle could not be resolved",
+    )
+    .with_reason("there is no keystore to name the owner from");
+    owner.target = Some(LOCAL);
+    parts.checks.push(owner);
+
+    let output = parts.format_plain();
+
+    assert!(
+        output.ends_with(&lines(&[
+            "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
+            "",
+            "  \u{b7} Check   Member handle could not be resolved",
+            "            there is no keystore to name the owner from",
+            "",
+            "  kapsaro doctor -v lists every check",
+        ])),
+        "{output}"
+    );
+}
+
+/// A runner shows no device row while its local state is fine, and shows it
+/// as soon as something there fails the run.
+#[test]
+fn test_doctor_text_ci_shows_the_device_row_for_a_device_issue() {
+    let mut parts = Parts::alice();
+    parts.key.source = DoctorKeySource::Environment;
+    let mut summary = workspace(PROJECT, ReaderRole::Ci, &["alice"], &[], 1);
+    summary.secrets.env_key_readable = Some(1);
+    parts.workspaces = vec![summary];
+    parts.issues = vec![issue(1, DeviceIssue::StrictKeyCheckingInvalid, None)];
+    parts.state = OverallState::NotReady;
+
+    let output = parts.format_plain();
+
+    assert!(
+        output.contains(
+            "  \u{2717} This device   KAPSARO_STRICT_KEY_CHECKING is invalid   \u{2192} 1\n"
+        ),
+        "{output}"
+    );
+}
+
+/// A newcomer's Members row drops the names of the active members when an
+/// issue adds to it, so long handles still fit in 80 columns.
+#[test]
+fn test_doctor_text_newcomer_row_with_an_issue_fits_80_columns() {
+    let mut parts = Parts::alice();
+    parts.key = keystore_key("bob@example.com", BOB_KID);
+    let mut summary = workspace(PROJECT, ReaderRole::Incoming, &[], &[], 1);
+    summary.members.active = vec![RosterMember {
+        key: DoctorMemberKey {
+            member_handle: "test@example.com".into(),
+            kid: ALICE_KID.into(),
+        },
+        fingerprint: None,
+    }];
+    parts.workspaces = vec![summary];
+    let approve = MemberIssue::NotApproved {
+        members: vec![member_key("alice")],
+    };
+    let waiting = MemberIssue::AwaitingApproval {
+        member: "bob@example.com".into(),
+    };
+    parts.issues = vec![
+        issue(1, approve, Some(PROJECT)),
+        issue(2, waiting, Some(PROJECT)),
+    ];
+    parts.state = OverallState::Waiting;
+
+    let output = parts.format_plain();
+
+    let row =
+        "  ! Members       waiting to join \u{b7} 1 active \u{b7} 1 key to approve   \u{2192} 1\n";
+    assert!(output.contains(row), "{output}");
+    assert!(
+        output.lines().all(|line| line.chars().count() <= 80),
+        "{output}"
+    );
+}
+
+/// With -v every check of local state and of each shown workspace is listed
+/// once, also under an area whose summary could not be built.
+#[test]
+fn test_doctor_text_verbose_lists_each_check_once() {
+    let mut parts = Parts::alice();
+    parts.workspaces = Vec::new();
+    let check = |target: usize, check: DoctorCheck| DoctorCheck {
+        target: Some(target),
+        ..check
+    };
+    let uninspectable = MemberIssue::MembersUninspectable;
+    parts.checks = vec![
+        check(
+            LOCAL,
+            DoctorCheck::ok(
+                "keystore.root",
+                DoctorArea::Key,
+                DoctorSubject::General("keys".into()),
+                "Keystore root is present",
+            ),
+        ),
+        check(
+            LOCAL,
+            DoctorCheck::ok(
+                "config.validation",
+                DoctorArea::Device,
+                DoctorSubject::General("config".into()),
+                "Configuration is valid",
+            ),
+        ),
+        check(
+            PROJECT,
+            DoctorCheck::ok(
+                "workspace.resolve",
+                DoctorArea::Workspace,
+                DoctorSubject::Path(".kapsaro".into()),
+                "Workspace resolved from auto-detection",
+            ),
+        ),
+        check(
+            PROJECT,
+            DoctorCheck::issue(
+                "members.inspect",
+                uninspectable.clone(),
+                DoctorSubject::General("members".into()),
+                "Diagnostic input or inspection failed",
+            ),
+        ),
+        check(
+            PROJECT,
+            DoctorCheck::ok(
+                "artifacts.discovered",
+                DoctorArea::Secrets,
+                DoctorSubject::Path(".kapsaro/secrets".into()),
+                "1 encrypted artifact(s) found",
+            ),
+        ),
+    ];
+    parts.issues = vec![issue(1, uninspectable, Some(PROJECT))];
+    parts.state = OverallState::NotReady;
+    let mut options = options();
+    options.verbose = true;
+
+    let output = parts.format(&options);
+
+    for check in &parts.checks {
+        let listed = output
+            .lines()
+            .filter(|line| line.ends_with(check.id))
+            .count();
+        assert_eq!(listed, 1, "{} in:\n{output}", check.id);
+    }
 }
 
 /// A workspace in the repository and the global one: the local state rows
@@ -736,7 +909,6 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
         target: Some(target),
         ..check
     };
-    use kapsaro_core::api::doctor::types::DoctorArea;
     parts.checks = vec![
         check(
             LOCAL,
@@ -845,6 +1017,39 @@ fn test_doctor_text_quotes_command_words_the_shell_would_split() {
     assert!(
         output.contains(
             "     Run     chmod go-rwx -- '/home/alice/.config/kapsaro/keys/it'\\''s $HOME'\n"
+        ),
+        "{output}"
+    );
+}
+
+/// A store name with a space, a quote and a dollar sign stays one word in the
+/// command that finds its history.
+#[test]
+fn test_doctor_text_quotes_a_store_name_in_the_command_it_names() {
+    let mut parts = Parts::alice();
+    let store = "it's $HOME db.kvenc";
+    let damaged = SecretIssue::StoreDamaged {
+        store: store.into(),
+        path: format!("{WORKSPACE}/secrets/{store}").into(),
+    };
+    let mut damaged = issue(1, damaged, Some(PROJECT));
+    damaged.actions = vec![DoctorAction::Find {
+        argv: argv(&[
+            "git",
+            "log",
+            "--oneline",
+            "--",
+            &format!(".kapsaro/secrets/{store}"),
+        ]),
+    }];
+    parts.issues = vec![damaged];
+    parts.state = OverallState::NotReady;
+
+    let output = parts.format_plain();
+
+    assert!(
+        output.contains(
+            "     Find    git log --oneline -- '.kapsaro/secrets/it'\\''s $HOME db.kvenc'\n"
         ),
         "{output}"
     );

@@ -101,7 +101,8 @@ fn find_reason(context: &TextContext<'_>, issue: &DoctorIssue) -> Option<String>
     Some(escape_field(&reason))
 }
 
-fn format_withheld(reason: ActionWithheld) -> &'static str {
+/// Why a command is not shown, in place of the command.
+pub(super) fn format_withheld(reason: ActionWithheld) -> &'static str {
     match reason {
         ActionWithheld::ControlCharacters => {
             "Command not shown: a name in it contains control characters"

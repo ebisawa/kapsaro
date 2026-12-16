@@ -9,8 +9,11 @@ use std::path::Path;
 use kapsaro_core::api::doctor::types::ActionWithheld;
 
 use super::context::TextContext;
+use super::issue::format_withheld;
 use super::shell::format_shell_command;
 use super::style::Mark;
+
+const LINE_WIDTH: usize = 80;
 
 const ENTRIES: [(&[&str], &[&str], &str); 3] = [
     (&["init"], &[], "create a workspace in this repository"),
@@ -23,39 +26,45 @@ const ENTRIES: [(&[&str], &[&str], &str); 3] = [
 ];
 
 pub(super) fn format_start_block(context: &TextContext<'_>) -> Vec<String> {
-    let palette = context.palette;
-    let mut lines = vec![format!(
-        "  {}",
-        palette.heading(Mark::Waiting, "Start", false)
-    )];
+    let heading = context.palette.heading(Mark::Waiting, "Start", false);
     let commands: Result<Vec<String>, ActionWithheld> = ENTRIES
         .iter()
         .map(|(words, scope, _)| format_start_command(context, words, scope))
         .collect();
-    let commands = match commands {
-        Ok(commands) => commands,
-        Err(ActionWithheld::ControlCharacters) => {
-            lines.push(
-                "  Commands not shown: a name in them contains control characters".to_string(),
-            );
-            return lines;
-        }
-        Err(ActionWithheld::UndecodableName) => {
-            lines.push("  Commands not shown: a path in them is not valid UTF-8".to_string());
-            return lines;
-        }
+    let rows = match commands {
+        Ok(commands) => format_start_rows(context, &commands),
+        Err(reason) => vec![format!("  {}", format_withheld(reason))],
     };
-    let width = commands
-        .iter()
-        .map(|command| command.chars().count())
+    [format!("  {heading}")].into_iter().chain(rows).collect()
+}
+
+/// Each command with what it does beside it, or under it when the pairs
+/// would not fit in 80 columns.
+fn format_start_rows(context: &TextContext<'_>, commands: &[String]) -> Vec<String> {
+    let width = (commands.iter().map(|command| command.chars().count()))
         .max()
         .unwrap_or(0)
         + 4;
-    for (command, (_, _, purpose)) in commands.iter().zip(ENTRIES) {
-        let padding = " ".repeat(width - command.chars().count());
-        lines.push(format!("  {}{padding}{purpose}", palette.command(command)));
-    }
-    lines
+    let purposes = (ENTRIES
+        .iter()
+        .map(|(_, _, purpose)| purpose.chars().count()))
+    .max()
+    .unwrap_or(0);
+    let beside = 2 + width + purposes <= LINE_WIDTH;
+    let rows = commands
+        .iter()
+        .zip(ENTRIES)
+        .flat_map(|(command, (_, _, purpose))| {
+            let styled = context.palette.command(command);
+            match beside {
+                true => {
+                    let padding = " ".repeat(width - command.chars().count());
+                    vec![format!("  {styled}{padding}{purpose}")]
+                }
+                false => vec![format!("  {styled}"), format!("      {purpose}")],
+            }
+        });
+    rows.collect()
 }
 
 fn format_start_command(

@@ -341,7 +341,6 @@ fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(value["status"], "warn");
     assert_eq!(value["exit_code"], 0);
-    assert!(value["summary"]["warn"].as_u64().unwrap() > 0);
     assert!(value["checks"]
         .as_array()
         .unwrap()

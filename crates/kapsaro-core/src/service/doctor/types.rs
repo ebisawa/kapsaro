@@ -5,7 +5,6 @@
 //! Carries check outcomes and the opened local-state root between stages.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use super::DoctorWorkspaceSource;
 use crate::support::fs::anchor::AnchoredDir;
@@ -43,7 +42,7 @@ impl DoctorStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoctorCategory {
     Workspace,
     MembersActive,
@@ -356,13 +355,6 @@ impl DoctorReport {
         }
     }
 
-    pub fn count(&self, status: DoctorStatus) -> usize {
-        self.checks
-            .iter()
-            .filter(|check| check.status == status)
-            .count()
-    }
-
     pub fn finding_checks(&self) -> impl Iterator<Item = &DoctorCheck> {
         self.checks.iter().filter(|check| {
             matches!(
@@ -370,50 +362,6 @@ impl DoctorReport {
                 DoctorStatus::Fail | DoctorStatus::Warn | DoctorStatus::Skip
             )
         })
-    }
-
-    pub fn healthy_categories(&self) -> Vec<DoctorCategory> {
-        let mut categories = BTreeSet::new();
-        for check in &self.checks {
-            if check.status == DoctorStatus::Ok {
-                categories.insert(check.category);
-            }
-        }
-        categories.into_iter().collect()
-    }
-
-    pub fn next_actions(&self) -> Vec<&str> {
-        let mut seen = BTreeSet::new();
-        let mut actions = Vec::new();
-        for status in [DoctorStatus::Fail, DoctorStatus::Warn] {
-            for check in self.checks.iter().filter(|check| check.status == status) {
-                let Some(action) = check.next_action.as_deref() else {
-                    continue;
-                };
-                if seen.insert(action) {
-                    actions.push(action);
-                }
-            }
-        }
-        actions
-    }
-
-    pub fn artifact_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|check| matches!(check.subject, DoctorSubject::Artifact(_)))
-            .map(|check| (check.target, check.subject.as_str()))
-            .collect::<BTreeSet<_>>()
-            .len()
-    }
-
-    pub fn rewrap_recommended_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|check| check.next_action.as_deref() == Some("run kapsaro rewrap"))
-            .map(|check| (check.target, check.subject.as_str()))
-            .collect::<BTreeSet<_>>()
-            .len()
     }
 }
 

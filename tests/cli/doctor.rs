@@ -1,8 +1,11 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
+use crate::cli::common::{add_bob_to_incoming, setup_workspace_with_kv_entries};
 use crate::cli::common::{
-    cmd, setup_secret_home, setup_workspace, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    cmd, setup_secret_home, setup_workspace, tamper_kv_signature, BOB_MEMBER_HANDLE,
+    TEST_MEMBER_HANDLE,
 };
 use kapsaro_core::test_support::storage::keystore::active::load_active_kid;
 use predicates::prelude::*;
@@ -116,9 +119,12 @@ fn test_doctor_unused_workspaces_are_not_applicable_in_json_and_text() {
                 2
             );
         } else {
+            // Neither workspace is named: the answer covers the device alone.
             let output = String::from_utf8(output).unwrap();
-            assert!(output.contains("global_workspace:"));
-            assert!(!output.contains("Workspace is not in use"), "{output}");
+            assert!(
+                output.starts_with("\u{2717} Not ready   1 problem must be fixed\n"),
+                "{output}"
+            );
         }
     }
 }
@@ -290,7 +296,9 @@ fn test_doctor_missing_trust_store_does_not_fail() {
         .arg(TEST_MEMBER_HANDLE)
         .assert()
         .success()
-        .stdout(predicate::str::contains("Status: Ready"));
+        .stdout(predicate::str::starts_with(
+            "\u{2713} Ready   You can read and write secrets in ",
+        ));
 }
 
 #[test]
@@ -468,7 +476,7 @@ fn test_doctor_incomplete_workspace_fails() {
         .arg("--verbose")
         .assert()
         .failure()
-        .stdout(predicate::str::contains("Status: Not ready"))
+        .stdout(predicate::str::starts_with("\u{2717} Not ready"))
         .stdout(predicate::str::contains("workspace.structure"));
 }
 
@@ -635,7 +643,7 @@ fn test_doctor_suggests_commands_for_the_selected_home_member_and_workspace() {
 
     let text = String::from_utf8(output).unwrap();
     let join = format!(
-        "Run: kapsaro join --home {} -m {TEST_MEMBER_HANDLE} -w {}",
+        "     Run     kapsaro join --home {} -m {TEST_MEMBER_HANDLE} -w {}\n",
         empty_home.path().display(),
         workspace_dir.path().display()
     );
@@ -1087,4 +1095,196 @@ fn test_doctor_json_lists_ignored_keystore_entries_as_separate_names() {
         vec!["first, second".to_string(), "third".to_string()]
     );
     assert!(check["reason"].is_null(), "{check:#}");
+}
+
+/// Runs `doctor` for one member of the workspace with a HOME of its own, and
+/// returns the exit code and the text output with the key's expiry, which
+/// moves with the clock, and SSH fingerprints, which differ per run, masked.
+#[cfg(unix)]
+fn run_doctor_text(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    member: &str,
+) -> (i32, String) {
+    let user_home = TempDir::new().unwrap();
+    let output = cmd()
+        .arg("doctor")
+        .arg("--workspace")
+        .arg(workspace)
+        .arg("--home")
+        .arg(home)
+        .arg("--member-handle")
+        .arg(member)
+        .env("HOME", user_home.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let masked: Vec<String> = text
+        .lines()
+        .map(|line| match line.find(" \u{b7} expires ") {
+            Some(at) => format!("{} \u{b7} expires <date>", &line[..at]),
+            None if line.trim_start().starts_with("SHA256:") => {
+                format!(
+                    "{}SHA256:<fingerprint>",
+                    &line[..line.len() - line.trim_start().len()]
+                )
+            }
+            None => line.to_string(),
+        })
+        .collect();
+    (output.status.code().unwrap(), masked.join("\n") + "\n")
+}
+
+#[cfg(unix)]
+fn text_lines(lines: &[&str]) -> String {
+    lines.join("\n") + "\n"
+}
+
+/// The notes a workspace set up outside Git, with no GitHub bindings, carries.
+#[cfg(unix)]
+fn format_workspace_notes(workspace: &std::path::Path) -> [String; 3] {
+    [
+        format!(
+            "  \u{b7} Git     {} is not in a Git repository.",
+            workspace.display()
+        ),
+        "  \u{b7} GitHub  Keys are not bound to GitHub accounts. Compare SSH".to_string(),
+        "            fingerprints in person before you approve a new member.".to_string(),
+    ]
+}
+
+/// A workspace just set up with one store answers Ready in its first line.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_reports_a_fresh_workspace_as_ready() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let (workspace, home) = (workspace_dir.path().display(), home_dir.path().display());
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+
+    assert_eq!(code, 0);
+    let status = format!("\u{2713} Ready   You can read and write secrets in {workspace}");
+    let device = format!("  \u{2713} This device   {home} \u{b7} owner-only access");
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      test@example.com \u{b7} expires <date>",
+            "  \u{2713} Members       1 active",
+            "  \u{2713} Secrets       1 store \u{b7} every member can read it",
+            &device,
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+            "",
+            "  kapsaro doctor -v lists every check",
+        ])
+    );
+}
+
+/// The member who asked to join waits on an active member and is told what to
+/// hand over; the wait alone does not fail the run. Approving the existing
+/// member on this device is theirs to do meanwhile.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+    let (workspace, home) = (workspace_dir.path().display(), home_dir.path().display());
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    assert_eq!(code, 0);
+    let status =
+        format!("\u{25cb} Waiting for approval   You can't read secrets in {workspace} yet");
+    let device = format!("  \u{2713} This device   {home} \u{b7} owner-only access");
+    let approve = format!(
+        "     Run     kapsaro member verify --approve --home {home} -m {BOB_MEMBER_HANDLE} -w {workspace}"
+    );
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      bob@example.com \u{b7} expires <date>",
+            "  ! Members       waiting to join \u{b7} 1 active (test@example.com) \u{b7} 1 key to approve   \u{2192} 1",
+            "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
+            &device,
+            "",
+            "  To do",
+            "  1  test@example.com's key is not approved on this device",
+            "     Approving records that you checked their keys on this device.",
+            &approve,
+            "",
+            "  Next",
+            "  2  Ask an active member to approve you",
+            "     Push members/incoming/bob@example.com.json and open a pull request.",
+            "     Ask     test@example.com to run kapsaro rewrap",
+            "     Share   your SSH fingerprint so test@example.com can verify it:",
+            "             SHA256:<fingerprint>",
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+        ])
+    );
+}
+
+/// A store changed outside kapsaro must be fixed and fails the run; a key
+/// directory others can read is to be done, with the chmod that repairs it.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_reports_a_damaged_store_and_exposed_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let store = workspace_dir.path().join("secrets/default.kvenc");
+    tamper_kv_signature(&store);
+    let keys = home_dir.path().join("keys");
+    fs::set_permissions(&keys, fs::Permissions::from_mode(0o755)).unwrap();
+    let workspace = workspace_dir.path().display();
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+
+    assert_eq!(code, 1);
+    let status = format!("\u{2717} Not ready   1 problem must be fixed in {workspace}");
+    let find = format!("     Find    git log --oneline -- {}", store.display());
+    let run = format!("     Run     chmod go-rwx -- {}", keys.display());
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      test@example.com \u{b7} expires <date>",
+            "  \u{2713} Members       1 active",
+            "  \u{2717} Secrets       1 store \u{b7} default is damaged            \u{2192} 1",
+            "  ! This device   keys/ can be read by other users        \u{2192} 2",
+            "",
+            "  Must fix",
+            "  1  secrets/default.kvenc is damaged or was changed outside kapsaro",
+            "     kapsaro refuses to read it until it is restored.",
+            "     Detail  Signature verification failed",
+            &find,
+            "             then restore the last version you trust",
+            "",
+            "  To do",
+            "  2  Your key directory can be read by other users",
+            &run,
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+        ])
+    );
 }

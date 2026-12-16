@@ -1,0 +1,374 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! The area list of the doctor text output: one row per area, with its symbol and summary.
+//! Rows whose area produced issues point at them by number; -v lists each check under its row.
+
+use kapsaro_core::api::doctor::types::{
+    DoctorArea, DoctorCheck, DoctorIssue, DoctorKeyExpiry, DoctorWorkspaceSummary, MemberRoster,
+    ReaderRole, Severity,
+};
+
+use super::context::TextContext;
+use super::style::Mark;
+use super::verbose::format_check_line;
+use super::wording::{build_issue_wording, format_count, format_date, format_days};
+use crate::cli::common::output::text::layout::escape_field;
+
+const NAME_WIDTH: usize = 12;
+/// Where a summary starts: two spaces, the symbol and a space, then the padded name.
+const SUMMARY_COLUMN: usize = 4 + NAME_WIDTH + 2;
+/// The issue references line up here unless a summary runs past it.
+const REFERENCE_COLUMN: usize = 58;
+const SEPARATOR: &str = " \u{b7} ";
+/// The most the Members row of a newcomer spends on naming the active members.
+const NAMES_WIDTH: usize = 16;
+
+struct AreaRow<'a> {
+    mark: Mark,
+    name: &'static str,
+    summary: String,
+    /// The issues the row points at; waits are the status itself and are not pointed at.
+    numbers: Vec<usize>,
+    /// The checks listed under the row with -v.
+    checks: Vec<&'a DoctorCheck>,
+}
+
+impl<'a> AreaRow<'a> {
+    fn new(name: &'static str, summary: String, issues: &[&DoctorIssue], fallback: Mark) -> Self {
+        let severity = issues.iter().map(|issue| issue.severity()).min();
+        let numbers = (issues.iter())
+            .filter(|issue| issue.severity() != Severity::Waiting)
+            .map(|issue| issue.number);
+        Self {
+            mark: severity.map_or(fallback, Mark::from_severity),
+            name,
+            summary,
+            numbers: numbers.collect(),
+            checks: Vec::new(),
+        }
+    }
+
+    fn with_checks(mut self, checks: Vec<&'a DoctorCheck>) -> Self {
+        self.checks = checks;
+        self
+    }
+}
+
+/// The local state rows, then each shown workspace's rows: one block when a
+/// single workspace is shown, a block per workspace under its path otherwise.
+pub(super) fn format_area_blocks(context: &TextContext<'_>) -> Vec<Vec<String>> {
+    let key = build_key_row(context);
+    let device = build_device_row(context);
+    let sections: Vec<(usize, Vec<AreaRow<'_>>)> = (context.shown.iter())
+        .map(|workspace| (*workspace, build_workspace_rows(context, *workspace)))
+        .collect();
+    let all_rows = (sections.iter().flat_map(|(_, rows)| rows))
+        .chain([&key])
+        .chain(device.as_ref());
+    let column = find_reference_column(all_rows);
+    let format = |rows: &[&AreaRow<'_>]| -> Vec<String> {
+        let lines = rows.iter().flat_map(|row| format_row(context, row, column));
+        lines.collect()
+    };
+    if !context.has_several_workspaces() {
+        let section = sections
+            .first()
+            .map_or(&[][..], |(_, rows)| rows.as_slice());
+        let rows: Vec<&AreaRow<'_>> = [&key].into_iter().chain(section).chain(&device).collect();
+        return vec![format(&rows)];
+    }
+    let local: Vec<&AreaRow<'_>> = [&key].into_iter().chain(&device).collect();
+    let mut blocks = vec![format(&local)];
+    for (workspace, rows) in &sections {
+        let mut block = vec![format_workspace_heading(context, *workspace)];
+        block.extend(format(&rows.iter().collect::<Vec<_>>()));
+        blocks.push(block);
+    }
+    blocks
+}
+
+fn find_reference_column<'r>(rows: impl Iterator<Item = &'r AreaRow<'r>>) -> usize {
+    let ends = (rows.filter(|row| !row.numbers.is_empty()))
+        .map(|row| SUMMARY_COLUMN + row.summary.chars().count() + 3);
+    ends.fold(REFERENCE_COLUMN, usize::max)
+}
+
+fn format_row(context: &TextContext<'_>, row: &AreaRow<'_>, column: usize) -> Vec<String> {
+    let palette = context.palette;
+    let mut line = format!("  {} {}", palette.mark(row.mark), row.name);
+    if !row.summary.is_empty() {
+        let summary = match row.mark {
+            Mark::Ok => palette.dim(&row.summary),
+            _ => row.summary.clone(),
+        };
+        let padding = " ".repeat(NAME_WIDTH - row.name.chars().count() + 2);
+        line.push_str(&format!("{padding}{summary}"));
+    }
+    if !row.numbers.is_empty() {
+        let used = SUMMARY_COLUMN + row.summary.chars().count();
+        let numbers: Vec<String> = row.numbers.iter().map(ToString::to_string).collect();
+        let reference = palette.dim(&format!("\u{2192} {}", numbers.join(", ")));
+        line.push_str(&format!("{}{reference}", " ".repeat(column - used)));
+    }
+    let mut lines = vec![line];
+    if context.options.verbose {
+        lines.extend(
+            row.checks
+                .iter()
+                .map(|check| format_check_line(context, check)),
+        );
+    }
+    lines
+}
+
+fn format_workspace_heading(context: &TextContext<'_>, workspace: usize) -> String {
+    let tag = match (context.is_global(workspace), context.is_detected(workspace)) {
+        (true, _) => "global",
+        (false, true) => "this repository",
+        (false, false) => "project",
+    };
+    let name = context.format_workspace_name(workspace);
+    let palette = context.palette;
+    format!("  {}   {}", palette.bold(&name), palette.dim(tag))
+}
+
+/// What the first issue with something to add says, for the row of its area.
+fn find_phrase(context: &TextContext<'_>, issues: &[&DoctorIssue]) -> Option<String> {
+    let mut phrases = issues
+        .iter()
+        .filter_map(|issue| build_issue_wording(context, issue).phrase);
+    phrases.next()
+}
+
+fn select_local_checks<'a>(
+    context: &TextContext<'a>,
+    in_row: impl Fn(DoctorArea) -> bool,
+) -> Vec<&'a DoctorCheck> {
+    let local = context.local_target();
+    let checks = context.view.checks.iter();
+    let selected = checks.filter(|check| check.target == local && in_row(check.area));
+    selected.collect()
+}
+
+fn select_workspace_checks<'a>(
+    context: &TextContext<'a>,
+    workspace: usize,
+    in_row: impl Fn(DoctorArea) -> bool,
+) -> Vec<&'a DoctorCheck> {
+    let checks = context.view.checks.iter();
+    let selected = checks.filter(|check| check.target == Some(workspace) && in_row(check.area));
+    selected.collect()
+}
+
+fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
+    let key = context.view.key;
+    let issues = context.issues_in(DoctorArea::Key, None);
+    let mut parts: Vec<String> = key
+        .member_handle
+        .iter()
+        .map(|handle| escape_field(handle))
+        .collect();
+    if context.is_ci() {
+        parts.push("from KAPSARO_PRIVATE_KEY".to_string());
+    }
+    match find_phrase(context, &issues) {
+        Some(phrase) => parts.push(phrase),
+        None => parts.extend(
+            key.expiry
+                .as_ref()
+                .map(|expiry| format_expiry(expiry, context.is_ci())),
+        ),
+    }
+    if parts.is_empty() {
+        parts.push("no key".to_string());
+    }
+    let name = if context.is_ci() {
+        "CI key"
+    } else {
+        "Your key"
+    };
+    let checks = select_local_checks(context, |area| area == DoctorArea::Key);
+    AreaRow::new(name, parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks)
+}
+
+/// When the key expires; a runner's key line leaves out the days to keep the
+/// line short.
+fn format_expiry(expiry: &DoctorKeyExpiry, ci: bool) -> String {
+    let date = format_date(&expiry.expires_at);
+    match expiry.days_remaining {
+        days if days <= 0 => format!("expired {date}"),
+        _ if ci => format!("expires {date}"),
+        days => format!("expires {date}, in {}", format_days(days)),
+    }
+}
+
+/// A runner has no device of its own to look after, so the row is left out
+/// there unless -v lists every check.
+fn build_device_row<'a>(context: &TextContext<'a>) -> Option<AreaRow<'a>> {
+    if context.is_ci() && !context.options.verbose {
+        return None;
+    }
+    let issues = context.issues_in(DoctorArea::Device, None);
+    let summary = find_phrase(context, &issues).unwrap_or_else(|| format_device_summary(context));
+    let checks = select_local_checks(context, |area| area != DoctorArea::Key);
+    Some(AreaRow::new("This device", summary, &issues, Mark::Ok).with_checks(checks))
+}
+
+fn format_device_summary(context: &TextContext<'_>) -> String {
+    let device = context.view.device;
+    let Some(home) = device.home.as_deref() else {
+        return "local state not found".to_string();
+    };
+    let access = match device.owner_only {
+        Some(true) => "owner-only access",
+        Some(false) => "other users can reach it",
+        None => "access not checked",
+    };
+    format!("{}{SEPARATOR}{access}", context.paths.format_home(home))
+}
+
+fn build_workspace_rows<'a>(context: &TextContext<'a>, workspace: usize) -> Vec<AreaRow<'a>> {
+    let summary = context.summary(workspace);
+    let rows = [
+        build_layout_row(context, workspace),
+        build_members_row(context, workspace, summary),
+        build_secrets_row(context, workspace, summary),
+    ];
+    rows.into_iter().flatten().collect()
+}
+
+/// The workspace itself gets a row only when something is wrong with it, or
+/// with -v, which lists its checks.
+fn build_layout_row<'a>(context: &TextContext<'a>, workspace: usize) -> Option<AreaRow<'a>> {
+    let issues = context.issues_in(DoctorArea::Workspace, Some(workspace));
+    if issues.is_empty() && !context.options.verbose {
+        return None;
+    }
+    let summary =
+        find_phrase(context, &issues).unwrap_or_else(|| context.format_workspace_name(workspace));
+    let checks = select_workspace_checks(context, workspace, |area| {
+        !matches!(area, DoctorArea::Members | DoctorArea::Secrets)
+    });
+    Some(AreaRow::new("Workspace", summary, &issues, Mark::Ok).with_checks(checks))
+}
+
+fn build_members_row<'a>(
+    context: &TextContext<'a>,
+    workspace: usize,
+    summary: Option<&DoctorWorkspaceSummary>,
+) -> Option<AreaRow<'a>> {
+    let issues = context.issues_in(DoctorArea::Members, Some(workspace));
+    if summary.is_none() && issues.is_empty() {
+        return None;
+    }
+    let mut parts = summary.map_or_else(Vec::new, |summary| format_roster(context, summary));
+    parts.extend(find_phrase(context, &issues));
+    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Members);
+    Some(AreaRow::new("Members", parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks))
+}
+
+/// The members as the reader stands among them.
+fn format_roster(context: &TextContext<'_>, summary: &DoctorWorkspaceSummary) -> Vec<String> {
+    let roster = &summary.members;
+    let active = format!("{} active", roster.active.len());
+    match summary.role {
+        ReaderRole::Active if roster.incoming.is_empty() => vec![active],
+        ReaderRole::Active => {
+            let waiting = format!("{} waiting to join", roster.incoming.len());
+            vec![active, waiting]
+        }
+        ReaderRole::Incoming => vec!["waiting to join".to_string(), format_active_names(roster)],
+        // Without a key the reader's standing is unknown; the key row says why.
+        ReaderRole::NonMember if context.reader_kid().is_none() => vec![active],
+        ReaderRole::NonMember => vec!["not a member".to_string(), active],
+        ReaderRole::Ci => {
+            let reader = context.reader_kid();
+            let listed =
+                (roster.active.iter()).any(|member| Some(member.key.kid.as_str()) == reader);
+            let standing = match (context.reader_handle(), listed) {
+                (Some(handle), true) => Some(format!("{} is one of them", escape_field(handle))),
+                (Some(handle), false) => {
+                    Some(format!("{} is not one of them", escape_field(handle)))
+                }
+                (None, _) => None,
+            };
+            [Some(active), standing].into_iter().flatten().collect()
+        }
+    }
+}
+
+/// The active members a newcomer asks, by name while the names stay short.
+fn format_active_names(roster: &MemberRoster) -> String {
+    let count = roster.active.len();
+    let names: Vec<String> = (roster.active.iter())
+        .map(|member| escape_field(&member.key.member_handle))
+        .collect();
+    let names = names.join(", ");
+    match names.chars().count() {
+        1..=NAMES_WIDTH => format!("{count} active ({names})"),
+        _ => format!("{count} active"),
+    }
+}
+
+/// A store the reader is not let into yet reads as a wait, though no issue
+/// says so: only another member can share it.
+fn build_secrets_row<'a>(
+    context: &TextContext<'a>,
+    workspace: usize,
+    summary: Option<&DoctorWorkspaceSummary>,
+) -> Option<AreaRow<'a>> {
+    let issues = context.issues_in(DoctorArea::Secrets, Some(workspace));
+    if summary.is_none() && issues.is_empty() {
+        return None;
+    }
+    let phrase = find_phrase(context, &issues);
+    let keyless = context.reader_kid().is_none();
+    let with_reach = phrase.is_none() && !keyless;
+    let mut parts = summary.map_or_else(Vec::new, |summary| format_stores(summary, with_reach));
+    parts.extend(phrase);
+    let shut_out = !keyless
+        && summary.is_some_and(|summary| {
+            summary.secrets.stores > 0
+                && matches!(summary.role, ReaderRole::Incoming | ReaderRole::NonMember)
+        });
+    let fallback = if shut_out { Mark::Waiting } else { Mark::Ok };
+    let checks = select_workspace_checks(context, workspace, |area| area == DoctorArea::Secrets);
+    Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, fallback).with_checks(checks))
+}
+
+/// How many stores there are and, unless an issue says more, who can read them.
+fn format_stores(summary: &DoctorWorkspaceSummary, with_reach: bool) -> Vec<String> {
+    let secrets = &summary.secrets;
+    let stores = secrets.stores;
+    if stores == 0 {
+        return vec!["no stores yet".to_string()];
+    }
+    let count = format_count(stores, "store", "stores");
+    if !with_reach {
+        return vec![count];
+    }
+    let reach = match summary.role {
+        ReaderRole::Ci => Some(format_env_key_reach(
+            secrets.env_key_readable.unwrap_or(0),
+            stores,
+        )),
+        ReaderRole::Incoming => Some("not shared with you yet".to_string()),
+        ReaderRole::NonMember => Some("not shared with you".to_string()),
+        ReaderRole::Active if secrets.unreadable.is_empty() => Some(match stores {
+            1 => "every member can read it".to_string(),
+            _ => "every member can read them".to_string(),
+        }),
+        ReaderRole::Active => None,
+    };
+    [Some(count), reach].into_iter().flatten().collect()
+}
+
+fn format_env_key_reach(readable: usize, stores: usize) -> String {
+    match readable {
+        _ if readable == stores && stores == 1 => "readable with this key".to_string(),
+        _ if readable == stores => "all readable with this key".to_string(),
+        0 => "none readable with this key".to_string(),
+        readable => format!("{readable} readable with this key"),
+    }
+}

@@ -259,6 +259,10 @@ fn format_secret_text(issue: &SecretIssue, reader: Option<&str>) -> IssueText {
             format!("This key can't read {}", format_stores(stores)),
             "The stores were not encrypted for this key.",
         ),
+        SecretIssue::EnvKeyRejected { stores } => build_issue_text(
+            format!("This key can't read {}", format_stores(stores)),
+            "kapsaro refuses to read the stores: their signer or recipients break a trust rule.",
+        ),
         SecretIssue::EnvKeyRefused { stores } => {
             let names: Vec<String> = stores.iter().map(|entry| entry.store.clone()).collect();
             build_issue_text(

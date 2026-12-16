@@ -62,6 +62,7 @@ pub(super) fn build_secret_wording(
         }
         SecretIssue::EnvKeyNotRecipient { stores } => build_env_key_wording(context, stores),
         SecretIssue::EnvKeyRefused { stores } => build_refused_wording(context, stores),
+        SecretIssue::EnvKeyRejected { stores } => build_rejected_wording(context, stores),
     }
 }
 
@@ -248,6 +249,24 @@ fn build_env_key_wording(context: &WordingContext<'_>, stores: &[String]) -> Iss
             )
         }
     }
+}
+
+/// Stores reading refuses for this key whatever the runner approves; the
+/// detail names the rule.
+fn build_rejected_wording(context: &WordingContext<'_>, stores: &[String]) -> IssueWording {
+    let (title, explanation) = match stores {
+        [only] => (
+            format!("This key can't read {}", context.store(only)),
+            "Its signer or recipients break a trust rule, so kapsaro refuses it.",
+        ),
+        _ => (
+            format!("This key can't read {} stores", stores.len()),
+            "Their signers or recipients break a trust rule, so kapsaro refuses them.",
+        ),
+    };
+    IssueWording::new(title)
+        .explain(explanation)
+        .phrase("refused by a trust rule")
 }
 
 /// Stores the runner refuses to open with strict key checking, and the keys

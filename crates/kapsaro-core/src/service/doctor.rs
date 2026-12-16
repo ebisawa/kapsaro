@@ -20,10 +20,10 @@ pub mod workspace;
 use std::path::PathBuf;
 
 use self::action::CommandOptions;
-use self::artifacts::EnvKeyReader;
+use self::artifacts::{EnvKeyApprovals, EnvKeyReader};
 use self::finding::{DeviceIssue, DoctorIssueKind, MemberIssue, SecretIssue, WorkspaceIssue};
 use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
-use self::local_state::{KeySource, LocalStateDiagnostics};
+use self::local_state::{ApprovalBasis, KeySource, LocalStateDiagnostics};
 use self::reader::{derive_reader_role, MemberRoster, ReaderRole, WorkspaceView};
 use self::summary::{build_key_summary, summarize_device, summarize_workspace, DoctorKeySummary};
 use self::types::{
@@ -31,6 +31,7 @@ use self::types::{
 };
 use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::service::config::LocalStateSession;
+use crate::service::trust::KnownKeyReview;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::warning::clear_local_state_warnings;
@@ -243,9 +244,6 @@ fn assemble_report(
 }
 
 /// The key from the environment, for judging which stores it reads, when it loaded.
-///
-/// A runner with a verified trust store reads with the approvals it holds;
-/// a runner without one has approved nobody.
 fn build_env_key_reader(
     ci: &ci::DoctorCiReadiness,
     local: Option<&LocalStateDiagnostics>,
@@ -257,13 +255,29 @@ fn build_env_key_reader(
     else {
         return None;
     };
-    let known_keys = local.and_then(|local| local.approvals.known_keys());
+    let known_key_review = match strict_key_checking {
+        ci::DoctorStrictKeyChecking::Disabled => KnownKeyReview::Skipped,
+        _ => KnownKeyReview::Required,
+    };
     Some(EnvKeyReader {
         member_handle: identity.member_handle.clone(),
         kid: identity.kid.clone(),
-        strict_key_checking: *strict_key_checking != ci::DoctorStrictKeyChecking::Disabled,
-        known_keys: known_keys.map(<[_]>::to_vec).unwrap_or_default(),
+        known_key_review,
+        approvals: select_env_key_approvals(local),
     })
+}
+
+/// The local trust store a read with the environment key would load.
+///
+/// A runner with a verified store reads with the approvals it holds, and a
+/// runner without one has approved nobody. A store that could not be verified,
+/// or local state that could not be inspected, leaves the approvals unknown.
+fn select_env_key_approvals(local: Option<&LocalStateDiagnostics>) -> EnvKeyApprovals {
+    match local.map(|local| &local.approvals) {
+        Some(ApprovalBasis::Verified(store)) => EnvKeyApprovals::Loaded(Some(store.clone())),
+        Some(ApprovalBasis::NoTrustStore | ApprovalBasis::NotUsed) => EnvKeyApprovals::Loaded(None),
+        Some(ApprovalBasis::Unavailable) | None => EnvKeyApprovals::Unknown,
+    }
 }
 
 fn build_local_state_target(local_state: &Result<LocalStateSession>) -> DoctorTarget {

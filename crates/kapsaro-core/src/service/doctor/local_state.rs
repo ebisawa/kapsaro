@@ -17,7 +17,6 @@ use crate::error::codes::{
 };
 use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
 use crate::feature::member::verification::derive_member_handle_from_path;
-use crate::feature::trust::store_mutation::TrustStoreState;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::paths::{
     get_keystore_root_from_base, get_private_key_file_path_from_root,
@@ -27,9 +26,10 @@ use crate::io::trust::paths::{get_trust_store_dir, get_trust_store_file_path, TR
 use crate::io::workspace::members::{open_member_documents_at, MemberDocuments, MemberStatus};
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::PublicKey;
-use crate::model::trust_store::KnownKey;
+use crate::model::trust_store::{KnownKey, TrustStoreProtected};
 use crate::service::config::LocalStateSession;
-use crate::service::trust::store::load_optional_trust_store;
+use crate::service::trust::store::load_verified_local_trust_store;
+use crate::service::trust::VerifiedLocalTrustStore;
 use crate::support::display::format_path_for_message;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::open_optional_child_dir;
@@ -85,22 +85,24 @@ impl MemberKeystoreDiagnosis {
 
 /// What each workspace's active members are judged approved against.
 pub(super) enum ApprovalBasis {
-    /// The verified local trust store's known keys.
-    KnownKeys(Vec<KnownKey>),
+    /// The verified local trust store.
+    Verified(Box<VerifiedLocalTrustStore>),
     /// No local trust store exists yet, so no member besides the owner is approved.
     NoTrustStore,
-    /// Approvals cannot be judged: no owner, no verifiable store, or a key from
-    /// the environment, which reads without one.
+    /// No local trust store exists, and the key from the environment reads
+    /// without one, so no approval of the active members is asked for.
+    NotUsed,
+    /// Approvals cannot be judged: no owner, or a store that could not be verified.
     Unavailable,
 }
 
 impl ApprovalBasis {
-    /// The approved keys to judge against, when approvals can be judged.
+    /// The approved keys to judge the active members against, when they are judged.
     pub(super) fn known_keys(&self) -> Option<&[KnownKey]> {
         match self {
-            Self::KnownKeys(keys) => Some(keys),
+            Self::Verified(store) => Some(store.known_keys()),
             Self::NoTrustStore => Some(&[]),
-            Self::Unavailable => None,
+            Self::NotUsed | Self::Unavailable => None,
         }
     }
 }
@@ -656,15 +658,14 @@ pub(super) fn check_trust_store(
     let path = get_trust_store_file_path(base_dir, owner);
     log_trust_store_path(&path, owner.as_str());
     match load_trust_store_state(&path, &local.home, local.keystore.as_ref(), owner.as_str()) {
-        TrustStoreCheck::Loaded(state) => {
-            log_trust_store_state(&state);
-            local.approvals = ApprovalBasis::KnownKeys(state.protected.known_keys);
+        TrustStoreCheck::Loaded(store) => {
+            local.approvals = ApprovalBasis::Verified(Box::new(store));
             vec![check_verified_trust_store(&path)]
         }
         TrustStoreCheck::Missing => {
             local.approvals = match key_source {
                 KeySource::Keystore => ApprovalBasis::NoTrustStore,
-                KeySource::Environment => ApprovalBasis::Unavailable,
+                KeySource::Environment => ApprovalBasis::NotUsed,
             };
             vec![check_missing_trust_store(&path)]
         }
@@ -717,7 +718,7 @@ pub(super) fn check_missing_trust_store(path: &Path) -> DoctorCheck {
 }
 
 enum TrustStoreCheck {
-    Loaded(TrustStoreState),
+    Loaded(VerifiedLocalTrustStore),
     Missing,
     Finding(DoctorCheck),
 }
@@ -734,10 +735,13 @@ fn load_trust_store_state(
     };
     let loaded = MemberHandle::try_from(owner).and_then(|owner| {
         let trust_dir = open_optional_child_dir(base, TRUST_DIR_NAME)?;
-        load_optional_trust_store(base, trust_dir.as_ref(), &owner, keystore)
+        load_verified_local_trust_store(base, trust_dir.as_ref(), owner, keystore)
     });
     match loaded {
-        Ok(Some(state)) => TrustStoreCheck::Loaded(state),
+        Ok(Some(loaded)) => {
+            log_trust_store_state(loaded.protected());
+            TrustStoreCheck::Loaded(loaded.into_store())
+        }
         Ok(None) => TrustStoreCheck::Missing,
         Err(error) => TrustStoreCheck::Finding(build_trust_store_failure_check(path, &error)),
     }
@@ -783,11 +787,11 @@ fn detect_trust_store_fault(error: &Error) -> (TrustStoreFault, &'static str) {
     }
 }
 
-fn log_trust_store_state(state: &TrustStoreState) {
+fn log_trust_store_state(protected: &TrustStoreProtected) {
     debug!(
         "[DOCTOR] trust store: loaded known_keys={}, recipient_sets={}",
-        state.protected.known_keys.len(),
-        state.protected.recipient_sets.len()
+        protected.known_keys.len(),
+        protected.recipient_sets.len()
     );
 }
 

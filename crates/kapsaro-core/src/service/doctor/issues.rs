@@ -241,6 +241,10 @@ fn merge_issue(into: &mut DoctorIssueKind, from: &DoctorIssueKind) -> bool {
             DoctorIssueKind::Secrets(SecretIssue::EnvKeyRefused { stores }),
             DoctorIssueKind::Secrets(SecretIssue::EnvKeyRefused { stores: more }),
         ) => extend_unique(stores, more),
+        (
+            DoctorIssueKind::Secrets(SecretIssue::EnvKeyRejected { stores }),
+            DoctorIssueKind::Secrets(SecretIssue::EnvKeyRejected { stores: more }),
+        ) => extend_unique(stores, more),
         (into, from) => *into == *from,
     }
 }

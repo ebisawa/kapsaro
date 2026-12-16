@@ -21,12 +21,12 @@ use crate::service::config::LocalStateSession;
 use crate::service::doctor::action::{ActionWithheld, DoctorAction, DoctorFingerprint};
 use crate::service::doctor::ci::DoctorCiReadiness;
 use crate::service::doctor::finding::{
-    DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue, MemberIssue,
-    SecretIssue, Severity,
+    DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue,
+    MemberIssue, SecretIssue, Severity,
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{CheckOutcome, DoctorReport, OverallState};
+use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorReport, OverallState};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
     DoctorWorkspaceSource,
@@ -716,6 +716,82 @@ fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
         kinds,
         vec![(&refused, &[][..]), (&not_recipient, &rewrap[..])]
     );
+}
+
+/// The one environment-key check over the store the scene holds.
+fn env_key_check(report: &DoctorReport) -> &DoctorCheck {
+    let mut checks =
+        (report.checks().iter()).filter(|check| check.id == "artifact.env_key_readable");
+    let check = checks.next().expect("an environment key check");
+    assert!(checks.next().is_none(), "{:#?}", report.checks());
+    check
+}
+
+/// A store whose signer the read path refuses outright is one the environment
+/// key cannot read, whether or not strict key checking is on: reading refuses
+/// a signer who is no longer a member before any approval is consulted.
+#[test]
+fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict_checking() {
+    for strict in [true, false] {
+        let scene = Scene::new(&[ALICE, BOB]);
+        scene.write_store("shared", ALICE, &[ALICE, BOB]);
+        scene.remove_member(ALICE);
+
+        let report = scene.run_with_env_key(BOB, strict);
+
+        let rejected = SecretIssue::EnvKeyRejected {
+            stores: vec!["shared.kvenc".to_string()],
+        };
+        let expected = CheckOutcome::Finding(DoctorFinding::Issue(rejected.into()));
+        assert_eq!(env_key_check(&report).outcome, expected, "strict: {strict}");
+        assert!(
+            env_key_check(&report).reason_line().is_some(),
+            "strict: {strict}"
+        );
+        assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(0));
+        assert_eq!(report.exit_code(), 1);
+    }
+}
+
+/// With members/active unreadable the read path's rules cannot be applied, so
+/// whether the key reads a store it is a recipient of goes unjudged rather than
+/// counted as readable.
+#[test]
+fn test_env_key_access_goes_unjudged_while_the_active_members_cannot_be_read() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+    fs::write(
+        scene.workspace.join("members/active/carol.json"),
+        "not a member document",
+    )
+    .unwrap();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
+    assert_eq!(report.workspaces()[0].secrets.env_key_readable, Some(0));
+}
+
+/// A local trust store that cannot be verified leaves unknown what the read
+/// path would accept, so the key's access goes unjudged rather than being
+/// judged as if nothing were approved.
+#[test]
+fn test_env_key_access_goes_unjudged_while_the_trust_store_cannot_be_verified() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let store = scene.home.path().join("trust").join(format!("{BOB}.json"));
+    fs::write(store, "not a trust store").unwrap();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    let integrity = (report.checks().iter()).find(|check| check.id == "trust_store.integrity");
+    assert!(
+        integrity.is_some_and(|check| matches!(check.outcome, CheckOutcome::Finding(_))),
+        "{:#?}",
+        report.checks()
+    );
+    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
 }
 
 /// A store whose name holds a control character, or a format character that

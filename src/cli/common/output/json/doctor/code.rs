@@ -89,6 +89,7 @@ fn derive_secret_code(issue: &SecretIssue) -> &'static str {
         }
         SecretIssue::EnvKeyNotRecipient { .. } => "env_key_not_recipient",
         SecretIssue::EnvKeyRefused { .. } => "env_key_refused",
+        SecretIssue::EnvKeyRejected { .. } => "env_key_rejected",
     }
 }
 

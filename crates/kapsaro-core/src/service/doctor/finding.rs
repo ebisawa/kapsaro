@@ -395,6 +395,9 @@ pub enum SecretIssue {
     /// Strict key checking keeps the key in KAPSARO_PRIVATE_KEY out of these
     /// stores, because they name keys the runner has not approved.
     EnvKeyRefused { stores: Vec<EnvKeyRefusedStore> },
+    /// Reading these stores with the key in KAPSARO_PRIVATE_KEY is refused by a
+    /// trust rule no approval lifts, such as a signer who is not a member.
+    EnvKeyRejected { stores: Vec<String> },
 }
 
 /// A store strict key checking keeps the environment key out of, and the keys
@@ -420,7 +423,8 @@ impl SecretIssue {
             | Self::RecipientHandleConflict { .. }
             | Self::DisclosureHistoryUninspectable { .. }
             | Self::EnvKeyNotRecipient { .. }
-            | Self::EnvKeyRefused { .. } => Severity::MustFix,
+            | Self::EnvKeyRefused { .. }
+            | Self::EnvKeyRejected { .. } => Severity::MustFix,
         }
     }
 
@@ -439,7 +443,8 @@ impl SecretIssue {
             | Self::SignerHandleConflict { .. }
             | Self::RecipientsUninspectable { .. }
             | Self::RecipientHandleConflict { .. }
-            | Self::DisclosureHistoryUninspectable { .. } => IssueStage::Other,
+            | Self::DisclosureHistoryUninspectable { .. }
+            | Self::EnvKeyRejected { .. } => IssueStage::Other,
         }
     }
 
@@ -450,7 +455,8 @@ impl SecretIssue {
             | Self::EntryUninspectable
             | Self::StoreDamaged { .. }
             | Self::RecipientsUninspectable { .. }
-            | Self::DisclosureHistoryUninspectable { .. } => true,
+            | Self::DisclosureHistoryUninspectable { .. }
+            | Self::EnvKeyRejected { .. } => true,
             Self::SignerNotActive { .. }
             | Self::SignerHandleConflict { .. }
             | Self::MissingRecipients { .. }

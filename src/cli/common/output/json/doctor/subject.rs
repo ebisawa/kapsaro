@@ -258,10 +258,12 @@ fn build_secret_subjects<'a>(
                 kid: Some(kid),
             },
         ],
-        SecretIssue::EnvKeyNotRecipient { stores } => stores
-            .iter()
-            .map(|name| build_store_subject(name))
-            .collect(),
+        SecretIssue::EnvKeyNotRecipient { stores } | SecretIssue::EnvKeyRejected { stores } => {
+            stores
+                .iter()
+                .map(|name| build_store_subject(name))
+                .collect()
+        }
         SecretIssue::EnvKeyRefused { stores } => (stores.iter())
             .flat_map(|entry| {
                 std::iter::once(build_store_subject(&entry.store))

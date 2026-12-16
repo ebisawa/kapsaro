@@ -157,6 +157,12 @@ fn secret_kinds() -> Vec<SecretIssue> {
                 members: vec![alice()],
             }],
         },
+        SecretIssue::EnvKeyRejected {
+            stores: vec![store()],
+        },
+        SecretIssue::EnvKeyRejected {
+            stores: vec![store(), "prod.kvenc".into()],
+        },
     ]
 }
 

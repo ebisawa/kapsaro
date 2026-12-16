@@ -23,16 +23,17 @@ use crate::feature::trust::judgment::{
 };
 use crate::feature::trust::known_keys::{add_known_key, KnownKeyIdentity};
 use crate::feature::trust::recipient_sets::{
-    collect_wrap_algs, enforce_wrap_algs_match_members, file_recipient_evidence,
-    find_recipient_handle_mismatch, is_self_only_recipient_set, judge_recipient_set,
-    kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet, RecipientSetJudgment,
-    WrapAlgEntry,
+    collect_wrap_algs, encrypted_content_recipient_evidence, enforce_wrap_algs_match_members,
+    file_recipient_evidence, find_recipient_handle_mismatch, is_self_only_recipient_set,
+    judge_recipient_set, kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet,
+    RecipientSetJudgment, WrapAlgEntry,
 };
 use crate::feature::trust::signer_keys::document_signer_kid;
 use crate::feature::trust::store_mutation::{TrustStoreMutation, TrustStoreState};
 use crate::feature::verify::public_key::{
     verify_public_key_for_verification_context, WORKSPACE_ACTIVE_MEMBER_READ_TRUST_CONTEXT,
 };
+use crate::format::content::EncContent;
 use crate::io::keystore::access::{build_local_keystore_capability_error, KeystoreAccess};
 use crate::io::trust::paths::{get_trust_store_file_path, TRUST_DIR_NAME};
 use crate::io::trust::store::{
@@ -754,7 +755,8 @@ impl CurrentMemberSnapshot {
         Self::from_active_members(load_active_member_files_at(workspace)?)
     }
 
-    fn from_active_members(members: Vec<PublicKey>) -> Result<Self> {
+    /// Verify active member documents already loaded from a workspace.
+    pub(crate) fn from_active_members(members: Vec<PublicKey>) -> Result<Self> {
         if members.is_empty() {
             return Err(Error::build_not_found_error(
                 "No active members found in workspace".to_string(),
@@ -825,7 +827,7 @@ impl TrustPolicyEvaluator {
     pub(crate) fn known_keys(&self) -> &[KnownKey] {
         self.store
             .as_ref()
-            .map(|store| store.protected().known_keys.as_slice())
+            .map(VerifiedLocalTrustStore::known_keys)
             .unwrap_or_default()
     }
 
@@ -1079,9 +1081,25 @@ impl TrustPolicyEvaluator {
     ) -> Result<Vec<TrustReviewRequest>> {
         self.enforce_store_owner(key_ctx)?;
         let self_trust = build_self_trust(key_ctx)?;
-        let mut requests = self.evaluate_signer_with_exceptions(proof, &self_trust, exceptions)?;
+        self.evaluate_read_trust(proof, subject, &self_trust, exceptions)
+    }
+
+    /// Judge one artifact's signer and recipients by the rules every read applies.
+    ///
+    /// A signer or recipient no review can accept fails with the error the read
+    /// reports. A key a review could approve comes back as a request, unless
+    /// known-key review is skipped. The reader enters only through `self_trust`,
+    /// so a caller that holds no loaded key judges a read the same way.
+    pub(crate) fn evaluate_read_trust(
+        &self,
+        proof: &SignatureVerificationProof,
+        subject: &RecipientSetSubject,
+        self_trust: &SelfTrustSet,
+        exceptions: &ReadTrustExceptions,
+    ) -> Result<Vec<TrustReviewRequest>> {
+        let mut requests = self.evaluate_signer_with_exceptions(proof, self_trust, exceptions)?;
         let _unresolved_recipient_kids =
-            self.evaluate_recipient_keys(subject, &self_trust, &mut requests)?;
+            self.evaluate_recipient_keys(subject, self_trust, &mut requests)?;
         if exceptions.known_key_review == KnownKeyReview::Skipped {
             requests.retain(|request| request.kind != TrustReviewKind::KnownKey);
         }
@@ -1644,6 +1662,16 @@ impl RecipientSetSubject {
             .and_then(|evidence| Self::from_inner(evidence.recipient_set, wrap_algs))
     }
 
+    /// The subject of encrypted content whose signature the caller verified.
+    pub(crate) fn from_content(content: &EncContent) -> Result<Self> {
+        let wrap_algs = match content {
+            EncContent::FileEnc(file) => collect_wrap_algs(&file.parse()?.protected.wrap)?,
+            EncContent::KvEnc(kv) => collect_wrap_algs(&kv.parse()?.wrap().wrap)?,
+        };
+        let evidence = encrypted_content_recipient_evidence(content)?;
+        Self::from_inner(evidence.recipient_set, wrap_algs)
+    }
+
     fn from_kv_mutation(
         artifact: &VerifiedKvEncArtifact,
         recipients: &RecipientKeys,
@@ -1728,6 +1756,11 @@ impl VerifiedLocalTrustStore {
 
     fn protected(&self) -> &TrustStoreProtected {
         &self.inner.document().protected
+    }
+
+    /// The keys this store approves.
+    pub(crate) fn known_keys(&self) -> &[KnownKey] {
+        &self.protected().known_keys
     }
 }
 

@@ -95,17 +95,19 @@ impl WorkspaceView {
     /// For one store that is whoever signed it last, when they are still an
     /// active member. Otherwise it is a member who can open every store, since
     /// re-encrypting reads each one, or failing that any other active member.
+    /// The signer is named by members/active, because the handle a signature
+    /// records is the signer's own claim.
     pub(crate) fn select_rewrap_member(
         &self,
         reader: Option<&str>,
         store: Option<&StoreFacts>,
     ) -> Option<String> {
         let is_other = |handle: &str| Some(handle) != reader;
-        let signer = store.map(|store| &store.signer).filter(|signer| {
-            self.roster.find_active(&signer.kid).is_some() && is_other(&signer.member_handle)
-        });
+        let signer = store
+            .and_then(|store| self.roster.find_active(&store.signer.kid))
+            .filter(|signer| is_other(&signer.key.member_handle));
         if let Some(signer) = signer {
-            return Some(signer.member_handle.clone());
+            return Some(signer.key.member_handle.clone());
         }
         let others: Vec<&RosterMember> = (self.roster.active.iter())
             .filter(|member| is_other(&member.key.member_handle))
@@ -136,3 +138,7 @@ pub(crate) fn derive_reader_role(
         _ => ReaderRole::NonMember,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_doctor_reader_test.rs"]
+mod service_doctor_reader_test;

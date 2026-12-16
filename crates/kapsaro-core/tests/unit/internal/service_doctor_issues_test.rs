@@ -51,6 +51,7 @@ fn store(recipient_kids: &[&str]) -> StoreFacts {
         name: "default.kvenc".to_string(),
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
+        left_out: Vec::new(),
         env_key_readable: false,
     }
 }

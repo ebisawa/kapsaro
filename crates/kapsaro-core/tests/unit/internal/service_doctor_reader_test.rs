@@ -34,6 +34,7 @@ fn store(signer: DoctorMemberKey, recipients: &[&str]) -> StoreFacts {
         name: "default.kvenc".to_string(),
         signer,
         recipient_kids: recipients.iter().map(|handle| kid_of(handle)).collect(),
+        left_out: Vec::new(),
         env_key_readable: false,
     }
 }

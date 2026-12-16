@@ -217,12 +217,7 @@ fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> boo
 }
 
 fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
-    context.reader.kid.as_deref().is_some_and(|kid| {
-        store
-            .recipient_kids
-            .iter()
-            .any(|recipient| recipient == kid)
-    })
+    (context.reader.kid.as_deref()).is_some_and(|kid| store.is_readable_by(kid))
 }
 
 fn derive_device_actions(issue: &DeviceIssue, options: &CommandOptions, list: &mut ActionList) {

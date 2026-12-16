@@ -361,12 +361,7 @@ fn leaves_reader_out(view: &WorkspaceView, reader: &DoctorKeySummary) -> bool {
         return false;
     };
     matches!(view.role, ReaderRole::Active | ReaderRole::NonMember)
-        && view.stores.iter().any(|store| {
-            !store
-                .recipient_kids
-                .iter()
-                .any(|recipient| recipient == kid)
-        })
+        && view.count_readable_stores(Some(kid)) < view.stores.len()
 }
 
 #[cfg(test)]

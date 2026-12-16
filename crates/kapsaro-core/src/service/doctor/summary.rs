@@ -111,18 +111,11 @@ pub(super) fn summarize_workspace(
     view: &WorkspaceView,
     reader: &DoctorKeySummary,
 ) -> DoctorWorkspaceSummary {
-    let unreadable = view
-        .stores
-        .iter()
-        .filter_map(|store| {
-            let members: Vec<DoctorMemberKey> = (view.roster.active.iter())
-                .filter(|member| !store.recipient_kids.contains(&member.key.kid))
-                .map(|member| member.key.clone())
-                .collect();
-            (!members.is_empty()).then(|| DoctorStoreReaders {
-                store: store.name.clone(),
-                members,
-            })
+    let unreadable = (view.stores.iter())
+        .filter(|store| !store.left_out.is_empty())
+        .map(|store| DoctorStoreReaders {
+            store: store.name.clone(),
+            members: store.left_out.clone(),
         })
         .collect();
     DoctorWorkspaceSummary {
@@ -132,18 +125,8 @@ pub(super) fn summarize_workspace(
         secrets: DoctorSecretsSummary {
             stores: view.discovered,
             unreadable,
-            readable: count_readable_stores(view, reader),
+            readable: view.count_readable_stores(reader.kid.as_deref()),
         },
-    }
-}
-
-/// How many of the stores whose signature verified the reader can read.
-fn count_readable_stores(view: &WorkspaceView, reader: &DoctorKeySummary) -> usize {
-    let stores = view.stores.iter();
-    match (view.role, reader.kid.as_deref()) {
-        (ReaderRole::Ci, _) => stores.filter(|store| store.env_key_readable).count(),
-        (ReaderRole::Incoming, _) | (_, None) => 0,
-        (_, Some(kid)) => stores.filter(|store| store.is_readable_by(kid)).count(),
     }
 }
 

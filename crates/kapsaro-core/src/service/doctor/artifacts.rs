@@ -49,6 +49,9 @@ pub(crate) struct StoreFacts {
     /// The member who signed the store last.
     pub(crate) signer: DoctorMemberKey,
     pub(crate) recipient_kids: Vec<String>,
+    /// The active members the store is not encrypted for, as the recipient
+    /// check found them; empty when members/active could not be read.
+    pub(crate) left_out: Vec<DoctorMemberKey>,
     /// Whether the environment key can read the store; false outside that mode.
     pub(crate) env_key_readable: bool,
 }
@@ -228,12 +231,12 @@ fn check_artifact(
     checks.push(check_valid_artifact_signature(&store.subject));
     let evidence = artifact_recipient_evidence(&content);
     let mut facts = collect_store_facts(&store.name, &proof, evidence.as_ref().ok());
-    checks.extend(check_member_judgments(
-        &store,
-        &evidence,
-        &proof,
-        active_members,
-    ));
+    let (member_checks, left_out) =
+        check_member_judgments(&store, &evidence, &proof, active_members);
+    checks.extend(member_checks);
+    if let Some(facts) = facts.as_mut() {
+        facts.left_out = left_out;
+    }
     if let (Some(env_key), Some(facts)) = (env_key, facts.as_mut()) {
         let check = env_key.evaluate_access(&store, facts, &content, &proof);
         facts.env_key_readable = check.outcome == CheckOutcome::Ok;
@@ -269,21 +272,26 @@ fn collect_store_facts(
             kid: proof.kid.clone(),
         },
         recipient_kids: evidence?.recipient_set.recipient_kids().to_vec(),
+        left_out: Vec::new(),
         env_key_readable: false,
     })
 }
 
 /// Judge the signer and recipients against the active member set, or say they
-/// went unjudged when the set could not be read.
+/// went unjudged when the set could not be read. The active members the store
+/// leaves out come back with the checks, so the summary reads the same list
+/// the issue names.
 fn check_member_judgments(
     store: &StoreUnderCheck<'_>,
     evidence: &Result<ArtifactRecipientEvidence>,
     proof: &SignatureVerificationProof,
     active_members: &ActiveMemberIndex,
-) -> Vec<DoctorCheck> {
+) -> (Vec<DoctorCheck>, Vec<DoctorMemberKey>) {
     let active_members_by_kid = match active_members {
         ActiveMemberIndex::Loaded(index) => index,
-        ActiveMemberIndex::Unreadable => return build_unjudged_member_checks(&store.subject),
+        ActiveMemberIndex::Unreadable => {
+            return (build_unjudged_member_checks(&store.subject), Vec::new())
+        }
     };
     let snapshot = ActiveMemberSnapshot::new(active_members_by_kid);
     let signer = DoctorMemberKey {
@@ -297,13 +305,10 @@ fn check_member_judgments(
         signer,
         judgment,
     )];
-    checks.extend(check_recipients(
-        &store.name,
-        evidence,
-        active_members_by_kid,
-        &store.subject,
-    ));
-    checks
+    let (recipient_checks, left_out) =
+        check_recipients(&store.name, evidence, active_members_by_kid, &store.subject);
+    checks.extend(recipient_checks);
+    (checks, left_out)
 }
 
 /// Report which signature algorithm signed the artifact; the answer is information only.
@@ -460,10 +465,13 @@ fn check_recipients(
     evidence: &Result<ArtifactRecipientEvidence>,
     active_members_by_kid: &BTreeMap<String, PublicKey>,
     subject: &DoctorSubject,
-) -> Vec<DoctorCheck> {
+) -> (Vec<DoctorCheck>, Vec<DoctorMemberKey>) {
     let evidence = match evidence {
         Ok(evidence) => evidence,
-        Err(error) => return vec![build_uninspectable_recipients_check(store, subject, error)],
+        Err(error) => {
+            let check = build_uninspectable_recipients_check(store, subject, error);
+            return (vec![check], Vec::new());
+        }
     };
 
     let mut checks = Vec::new();
@@ -475,8 +483,9 @@ fn check_recipients(
         ));
     }
     let (missing, stale) = collect_recipient_differences(evidence, active_members_by_kid);
+    let left_out = missing.clone();
     checks.extend(build_recipient_set_checks(store, subject, missing, stale));
-    checks
+    (checks, left_out)
 }
 
 /// The signer and recipient checks a store gets when the active members could

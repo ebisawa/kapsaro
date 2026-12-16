@@ -30,7 +30,7 @@ pub fn check_workspace(resolution: &DoctorWorkspaceResolution) -> DoctorWorkspac
         DoctorWorkspaceResolution::Selection { access, source } => {
             inspect_workspace(access, *source)
         }
-        DoctorWorkspaceResolution::Missing { path, kind, source } => DoctorWorkspaceState {
+        DoctorWorkspaceResolution::Missing { path, source, .. } => DoctorWorkspaceState {
             workspace_dir: None,
             checks: vec![DoctorCheck::new(
                 "workspace.resolve",
@@ -56,12 +56,7 @@ pub fn check_workspace(resolution: &DoctorWorkspaceResolution) -> DoctorWorkspac
                 } else {
                     "Selected workspace does not exist"
                 },
-            )
-            .with_next_action(if *kind == WorkspaceKind::Global {
-                "optionally run kapsaro init --global"
-            } else {
-                "optionally select a workspace with --workspace"
-            })],
+            )],
         },
         DoctorWorkspaceResolution::Failure { error, .. } => DoctorWorkspaceState {
             workspace_dir: None,
@@ -93,15 +88,12 @@ fn inspect_workspace(
         ));
         checks.extend(check_global_permissions(directory));
     } else if is_gitless_layout(access.path()) {
-        checks.push(
-            DoctorCheck::warn(
-                "workspace.gitless",
-                DoctorCategory::Workspace,
-                DoctorSubject::Path(format_path_relative_to_cwd(access.path())),
-                "Workspace is not inside a git checkout",
-            )
-            .with_next_action("confirm this production layout is intentional"),
-        );
+        checks.push(DoctorCheck::warn(
+            "workspace.gitless",
+            DoctorCategory::Workspace,
+            DoctorSubject::Path(format_path_relative_to_cwd(access.path())),
+            "Workspace is not inside a git checkout",
+        ));
     }
     DoctorWorkspaceState {
         workspace_dir: structure_ok.then(|| directory.clone()),
@@ -139,7 +131,6 @@ fn check_structure(directory: &AnchoredDir, path: &Path) -> DoctorCheck {
             "Workspace directories are missing or could not be inspected",
         )
         .with_reason_names(failures)
-        .with_next_action("run kapsaro init or repair the workspace")
     }
 }
 
@@ -151,7 +142,6 @@ fn resolution_failure(error: &Error) -> DoctorCheck {
         "Workspace could not be resolved",
     )
     .with_reason(error.format_user_message())
-    .with_next_action("fix HOME or the workspace configuration, then run the diagnosis again")
     .with_rule(error.recovery().or_else(|| error.rule()))
 }
 
@@ -160,20 +150,25 @@ fn check_global_permissions(directory: &AnchoredDir) -> Vec<DoctorCheck> {
     use crate::support::fs::permission::{
         collect_local_state_tree_violations, PermissionViolationKind,
     };
-    collect_local_state_tree_violations(directory).into_iter().map(|finding| {
-        let status = match finding.kind() {
-            PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => DoctorStatus::Warn,
-            _ => DoctorStatus::Fail,
-        };
-        DoctorCheck::new("global_workspace.permissions", DoctorCategory::Workspace, status,
-            DoctorSubject::Path(format_path_relative_to_cwd(finding.path())), finding.message())
-            .with_next_action(if status == DoctorStatus::Warn {
-                "restore ownership to the current user and restrict directories to 0700 and files to 0600"
-            } else {
-                "repair the reported path or I/O failure, then run kapsaro doctor again"
-            })
+    collect_local_state_tree_violations(directory)
+        .into_iter()
+        .map(|finding| {
+            let status = match finding.kind() {
+                PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => {
+                    DoctorStatus::Warn
+                }
+                _ => DoctorStatus::Fail,
+            };
+            DoctorCheck::new(
+                "global_workspace.permissions",
+                DoctorCategory::Workspace,
+                status,
+                DoctorSubject::Path(format_path_relative_to_cwd(finding.path())),
+                finding.message(),
+            )
             .with_rule((status == DoctorStatus::Warn).then_some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
-    }).collect()
+        })
+        .collect()
 }
 
 #[cfg(not(unix))]

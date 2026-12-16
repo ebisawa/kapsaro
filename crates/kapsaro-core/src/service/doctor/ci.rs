@@ -90,21 +90,19 @@ fn check_active_env_key_mode() -> DoctorCheck {
 fn check_strict_key_checking(strict_key_checking: &DoctorStrictKeyChecking) -> Vec<DoctorCheck> {
     match strict_key_checking {
         DoctorStrictKeyChecking::Enabled => Vec::new(),
-        DoctorStrictKeyChecking::Disabled => vec![DoctorCheck::build_warning_with_next_action(
+        DoctorStrictKeyChecking::Disabled => vec![DoctorCheck::warn(
             "ci.strict_key_checking",
             DoctorCategory::CiReadiness,
             DoctorSubject::Environment("KAPSARO_STRICT_KEY_CHECKING".to_string()),
             "Strict key checking is disabled for read-path approval cache checks",
-            "confirm this is a trusted CI context",
         )],
         DoctorStrictKeyChecking::Invalid(reason) => {
-            vec![DoctorCheck::fail_with_reason_and_next_action(
+            vec![DoctorCheck::fail_with_reason(
                 "ci.strict_key_checking",
                 DoctorCategory::CiReadiness,
                 DoctorSubject::Environment("KAPSARO_STRICT_KEY_CHECKING".to_string()),
                 "Strict key checking is configured with a value that cannot be read",
                 reason.as_str(),
-                "set KAPSARO_STRICT_KEY_CHECKING to yes or no",
             )]
         }
     }
@@ -127,23 +125,21 @@ fn check_env_private_key_load(error: Option<&str>) -> DoctorCheck {
             DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
             "Environment private key can be loaded",
         ),
-        Some(error) => DoctorCheck::fail_with_reason_and_next_action(
+        Some(error) => DoctorCheck::fail_with_reason(
             "ci.env_key.load",
             DoctorCategory::CiReadiness,
             DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string()),
             "Environment private key could not be loaded",
             error,
-            "check CI secret configuration, base64, and password",
         ),
     }
 }
 
 fn check_trusted_ci_context() -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "ci.trusted_context",
         DoctorCategory::CiReadiness,
         DoctorSubject::General("CI platform".to_string()),
         "doctor cannot prove the CI runner, ref, or workflow is trusted",
-        "review the CI workflow and protected branch settings",
     )
 }

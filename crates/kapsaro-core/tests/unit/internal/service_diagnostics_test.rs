@@ -78,10 +78,6 @@ fn assert_trust_store_corruption_check(checks: &[DoctorCheck]) {
     let check = find_check(checks, "trust_store.integrity", DoctorStatus::Fail);
 
     assert_eq!(check.message, "Local trust store is invalid");
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some("follow the trust store recovery procedure")
-    );
 }
 
 fn ensure_workspace_dirs(workspace: &Path) {
@@ -489,10 +485,6 @@ fn test_doctor_reports_trust_store_unavailable_for_symlinked_trust_directory() {
         "{trust_check:#?}"
     );
     assert_eq!(
-        trust_check.next_action.as_deref(),
-        Some("inspect the local state path and permissions")
-    );
-    assert_eq!(
         trust_check.rule.as_deref(),
         Some("E_LOCAL_STATE_PATH_UNSAFE")
     );
@@ -521,10 +513,6 @@ fn test_doctor_reports_keystore_root_io_failure_with_unsafe_rule() {
 
     assert_eq!(check.rule.as_deref(), Some("E_LOCAL_STATE_PATH_UNSAFE"));
     assert!(check.reason_line().unwrap().contains(&"x".repeat(300)));
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some("inspect the local state path and permissions")
-    );
     find_check(&checks, "members.incoming.empty", DoctorStatus::Ok);
 }
 
@@ -563,11 +551,6 @@ fn test_doctor_reports_insecure_keystore_root_permissions_as_a_warning() {
         assert_eq!(
             check.rule.as_deref(),
             Some("W_LOCAL_STATE_PERMISSIONS"),
-            "mode {mode:o}"
-        );
-        assert_eq!(
-            check.next_action.as_deref(),
-            Some("restrict local state permissions to owner only"),
             "mode {mode:o}"
         );
         assert!(
@@ -612,10 +595,6 @@ fn test_doctor_reports_an_unreadable_member_directory_and_keeps_going() {
         "Keystore member namespace cannot be inspected safely"
     );
     assert!(member_check.reason_line().is_some(), "{member_check:#?}");
-    assert_eq!(
-        member_check.next_action.as_deref(),
-        Some("inspect the local keystore entries")
-    );
 
     // Checks that come after the member keystore stage still ran.
     assert!(has_check_id(&checks, "trust_store.present"), "{checks:#?}");
@@ -656,10 +635,6 @@ fn test_doctor_warns_about_ignored_root_entry_during_owner_fallback() {
         warning.message,
         "Unexpected entries in the keystore directory"
     );
-    assert_eq!(
-        warning.next_action.as_deref(),
-        Some("remove or move the entry out of the keystore directory")
-    );
     assert!(warning.rule.is_none());
     assert!(warning
         .reason_line()
@@ -692,10 +667,6 @@ fn test_doctor_warns_about_ignored_root_entry_for_explicit_owner() {
     assert_eq!(
         warning.message,
         "Unexpected entries in the keystore directory"
-    );
-    assert_eq!(
-        warning.next_action.as_deref(),
-        Some("remove or move the entry out of the keystore directory")
     );
     assert!(warning.rule.is_none());
     assert!(warning
@@ -1207,13 +1178,9 @@ fn test_doctor_reports_an_entry_an_unfinished_write_staged() {
     let checks = run_workspace_doctor(&home, &workspace);
 
     let check = find_check(&checks, "local_state.write_residue", DoctorStatus::Warn);
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some(
-            "inspect the staged entry and remove it once no kapsaro command is running and its \
-             contents are no longer needed"
-        )
-    );
+    assert!(check
+        .reason_line()
+        .is_some_and(|reason| reason.contains("rm -r")));
 }
 
 /// The member namespace is opened under the handle with `O_NOFOLLOW`, so a

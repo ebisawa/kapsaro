@@ -53,9 +53,6 @@ fn push_finding(out: &mut String, check: &DoctorCheck, verbose: bool) {
     if let Some(reason) = check.reason_line() {
         push_value(out, "      Reason: ", &reason);
     }
-    if let Some(next) = check.next_action.as_deref() {
-        push_value(out, "      Next: ", next);
-    }
     out.push('\n');
 }
 

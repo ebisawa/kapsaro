@@ -117,7 +117,6 @@ fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
             let output = String::from_utf8(output).unwrap();
             assert!(output.contains("SKIP"));
             assert!(output.contains("global_workspace:"));
-            assert!(output.contains("kapsaro init --global"));
         }
     }
 }
@@ -289,8 +288,7 @@ fn test_doctor_missing_trust_store_warns_but_exits_zero() {
         .arg(TEST_MEMBER_HANDLE)
         .assert()
         .success()
-        .stdout(predicate::str::contains("Status: WARN"))
-        .stdout(predicate::str::contains("kapsaro member verify --approve"));
+        .stdout(predicate::str::contains("Status: WARN"));
 }
 
 #[test]
@@ -345,7 +343,7 @@ fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| { check["id"] == "trust_store.present" && check["next_action"].is_string() }));
+        .any(|check| check["id"] == "trust_store.present"));
 }
 
 #[test]
@@ -661,7 +659,6 @@ fn test_doctor_reports_each_insecure_local_state_entry_as_a_warning() {
             && check["category"] == "local_state"
             && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
             && check["message"] == "Local state entry is reachable by other users"
-            && check["next_action"] == "restrict local state permissions to owner only"
     }));
     assert!(findings
         .iter()
@@ -785,12 +782,6 @@ fn test_doctor_fails_on_an_exposed_private_key_and_names_the_chmod() {
         "Active private key is reachable by other users and was not read"
     );
     assert!(
-        check["next_action"]
-            .as_str()
-            .is_some_and(|action| action.contains("chmod 0600")),
-        "{check:#}"
-    );
-    assert!(
         check["subject"]
             .as_str()
             .is_some_and(|subject| subject.ends_with("private.json")),
@@ -877,8 +868,6 @@ fn test_doctor_reports_a_group_writable_home_ancestor() {
             && check["status"] == "warn"
             && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
             && check["message"] == "Local state ancestor directory is writable by other users"
-            && check["next_action"]
-                == "remove group and other write access from the local state ancestor directory"
             && check["reason"]
                 .as_str()
                 .is_some_and(|reason| reason.contains("chmod go-w"))

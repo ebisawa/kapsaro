@@ -83,13 +83,6 @@ fn test_a_staged_directory_is_reported_with_its_removal() {
             .is_some_and(|reason| reason.contains("rm -r") && reason.contains(STAGED_DIR)),
         "{checks:#?}"
     );
-    assert_eq!(
-        checks[0].next_action.as_deref(),
-        Some(
-            "inspect the staged entry and remove it once no kapsaro command is running and its \
-             contents are no longer needed"
-        )
-    );
 }
 
 /// A document staged beside the one it was replacing sits one level deeper than
@@ -219,13 +212,6 @@ fn test_a_staged_entry_removal_names_the_condition_it_is_safe_under() {
     assert!(
         reason.contains("no other kapsaro command is running"),
         "{reason}"
-    );
-    assert!(
-        checks[0]
-            .next_action
-            .as_deref()
-            .is_some_and(|action| action.contains("no kapsaro command is running")),
-        "{checks:#?}"
     );
 }
 

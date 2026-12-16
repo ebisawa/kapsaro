@@ -179,7 +179,6 @@ fn build_permission_check(
         violation_message(kind),
     )
     .with_reason(reason)
-    .with_next_action(violation_next_action(kind))
     .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE))
 }
 
@@ -231,20 +230,18 @@ fn build_unscanned_ancestor_owner_check(base_dir: &Path) -> DoctorCheck {
 }
 
 fn build_ancestor_owner_check(finding: &AncestorOwnerFinding) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+    DoctorCheck::warn(
         ANCESTOR_OWNER_CHECK_ID,
         DoctorCategory::LocalState,
         DoctorSubject::Path(format_finding_path(finding.path())),
         "Local state ancestor directory is owned by another account",
-        format!(
-            "Ancestor directory {} is owned by uid {}, which is neither the current user nor the \
-             machine administrator; that account can replace the local state path",
-            format_finding_path(finding.path()),
-            finding.owner(),
-        ),
-        "move local state below a directory you own, or select another local state root with \
-         --home or KAPSARO_HOME",
     )
+    .with_reason(format!(
+        "Ancestor directory {} is owned by uid {}, which is neither the current user nor the \
+             machine administrator; that account can replace the local state path",
+        format_finding_path(finding.path()),
+        finding.owner(),
+    ))
     .with_rule(Some(LOCAL_STATE_ANCESTOR_OWNER_RULE))
 }
 
@@ -283,57 +280,6 @@ fn violation_message(kind: PermissionViolationKind) -> &'static str {
         PermissionViolationKind::IncompleteScan => {
             "Local state permissions were not checked across the whole tree"
         }
-    }
-}
-
-/// A shared parent has to stay readable, so only its write bits change.
-const ANCESTOR_WRITE_ACCESS_ACTION: &str =
-    "remove group and other write access from the local state ancestor directory";
-
-const ANCESTOR_READABLE_ACTION: &str =
-    "make the local state ancestor directory readable, or select another local state root with \
-     --home or KAPSARO_HOME";
-
-const ANCESTRY_RESOLVABLE_ACTION: &str =
-    "make every directory on the path to the local state root resolvable, or select another local \
-     state root with --home or KAPSARO_HOME";
-
-/// A scan that ran out of budget needs the tree itself reduced first.
-const REDUCE_TREE_ACTION: &str = "remove what kapsaro did not write below the local state root";
-
-const INSPECT_FOREIGN_ENTRY_ACTION: &str =
-    "inspect the entry kapsaro did not write and remove it if it is not needed";
-
-/// The walk saw two different entries under one name, so what is there now was
-/// never checked. Another run is what settles it.
-const RERUN_ACTION: &str =
-    "find out what is writing below the local state root, then run the check again";
-
-const ENTRY_READABLE_ACTION: &str =
-    "make the local state entry readable so its permissions can be checked";
-
-const OWNER_ONLY_ACTION: &str = "restrict local state permissions to owner only";
-
-/// Changing the mode is not the operator's to make here: the entry belongs to
-/// somebody else, who can set it back at any time.
-const TAKE_OWNERSHIP_ACTION: &str =
-    "take ownership of the local state entry, or select another local state root with --home or \
-     KAPSARO_HOME";
-
-/// Name the repair that fits the entry.
-fn violation_next_action(kind: PermissionViolationKind) -> &'static str {
-    match kind {
-        PermissionViolationKind::InsecureAncestor => ANCESTOR_WRITE_ACCESS_ACTION,
-        PermissionViolationKind::UnreadableAncestor => ANCESTOR_READABLE_ACTION,
-        PermissionViolationKind::UnresolvableAncestry => ANCESTRY_RESOLVABLE_ACTION,
-        PermissionViolationKind::IncompleteScan => REDUCE_TREE_ACTION,
-        PermissionViolationKind::UndecodableName | PermissionViolationKind::UnexpectedEntryType => {
-            INSPECT_FOREIGN_ENTRY_ACTION
-        }
-        PermissionViolationKind::ReplacedEntry => RERUN_ACTION,
-        PermissionViolationKind::Unreadable => ENTRY_READABLE_ACTION,
-        PermissionViolationKind::InsecureMode => OWNER_ONLY_ACTION,
-        PermissionViolationKind::ForeignOwner => TAKE_OWNERSHIP_ACTION,
     }
 }
 

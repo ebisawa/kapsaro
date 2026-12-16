@@ -21,8 +21,7 @@ fn test_doctor_text_output_lists_findings_after_status_and_targets() {
         DoctorSubject::Path("trust/alice@example.com.json".into()),
         "Local trust store is missing",
     )
-    .with_reason("approval cache is not available")
-    .with_next_action("run kapsaro member verify --approve");
+    .with_reason("approval cache is not available");
     finding.target = Some(0);
     report.extend([finding]);
 
@@ -36,7 +35,6 @@ fn test_doctor_text_output_lists_findings_after_status_and_targets() {
     assert!(target < findings);
     assert!(findings < message);
     assert!(output.contains("      Reason: approval cache is not available\n"));
-    assert!(output.contains("      Next: run kapsaro member verify --approve\n"));
 }
 
 #[test]
@@ -73,7 +71,6 @@ fn test_doctor_text_output_keeps_long_messages_and_paths_inline() {
         "recipient hash {} could not be matched to current members",
         "abcdef0123456789".repeat(8)
     );
-    let next_action = format!("run kapsaro rewrap --target {subject}");
     let mut report = DoctorReport::new(vec![DoctorTarget {
         kind: DoctorTargetKind::Workspace,
         path: Some(workspace),
@@ -86,13 +83,12 @@ fn test_doctor_text_output_keeps_long_messages_and_paths_inline() {
         DoctorSubject::Path(subject),
         message,
     )
-    .with_reason(reason)
-    .with_next_action(next_action)]);
+    .with_reason(reason)]);
 
     let output = format_doctor_report(&report, true);
 
     assert!(output.contains("/workspace/nested-directory/"));
     assert!(output.contains("alice.release.engineering."));
     assert!(output.contains("abcdef0123456789"));
-    assert!(output.contains("run kapsaro rewrap --target secrets/"));
+    assert!(output.contains("secrets/long-path-segment"));
 }

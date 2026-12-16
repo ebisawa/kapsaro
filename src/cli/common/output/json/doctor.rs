@@ -44,7 +44,6 @@ struct DoctorCheckOutput<'a> {
     /// instead, and `reason` stays empty for such a check so nothing invites
     /// splitting a line that cannot be split back.
     reason_entries: Option<&'a [String]>,
-    next_action: Option<&'a str>,
     rule: Option<&'a str>,
 }
 
@@ -88,7 +87,6 @@ impl<'a> From<&'a DoctorCheck> for DoctorCheckOutput<'a> {
             message: &check.message,
             reason,
             reason_entries,
-            next_action: check.next_action.as_deref(),
             rule: check.rule.as_deref(),
         }
     }

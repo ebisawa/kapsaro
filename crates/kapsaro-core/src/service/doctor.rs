@@ -222,14 +222,12 @@ fn collect_local_state(
             let mut check =
                 diagnostic_failure("local_state.resolve", DoctorCategory::LocalState, error);
             if matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidOperation) {
-                check = check
-                    .with_rule(
-                        error
-                            .recovery()
-                            .or_else(|| error.rule())
-                            .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
-                    )
-                    .with_next_action("inspect the local state path and permissions");
+                check = check.with_rule(
+                    error
+                        .recovery()
+                        .or_else(|| error.rule())
+                        .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
+                );
             }
             report.extend([check]);
             return None;

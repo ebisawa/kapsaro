@@ -47,15 +47,12 @@ pub fn check_artifacts(workspace_dir: &AnchoredDir) -> Result<Vec<DoctorCheck>> 
     let secrets_subject = DoctorSubject::Path(format_path_relative_to_cwd(&secrets_dir));
     let mut checks = check_skipped_secrets_entries(&listing.warnings, &secrets_subject);
     if listing.artifacts.is_empty() {
-        checks.push(
-            DoctorCheck::warn(
-                "artifacts.discovered",
-                DoctorCategory::Artifacts,
-                secrets_subject,
-                "No encrypted artifacts found",
-            )
-            .with_next_action("add a secret if this workspace should contain secrets"),
-        );
+        checks.push(DoctorCheck::warn(
+            "artifacts.discovered",
+            DoctorCategory::Artifacts,
+            secrets_subject,
+            "No encrypted artifacts found",
+        ));
         return Ok(checks);
     }
 
@@ -115,14 +112,7 @@ fn build_unreadable_active_members_check(workspace_dir: &AnchoredDir, reason: &s
         .path()
         .join(MEMBERS_DIR_NAME)
         .join(ACTIVE_DIR_NAME);
-    DoctorCheck::fail_with_reason_and_next_action(
-        "artifacts.active_members",
-        DoctorCategory::Artifacts,
-        DoctorSubject::Path(format_path_relative_to_cwd(&active_dir)),
-        "Active members could not be read or indexed, so artifact signers and recipients were not judged",
-        reason,
-        "repair members/active, then run the diagnosis again",
-    )
+    DoctorCheck::fail_with_reason("artifacts.active_members", DoctorCategory::Artifacts, DoctorSubject::Path(format_path_relative_to_cwd(&active_dir)), "Active members could not be read or indexed, so artifact signers and recipients were not judged", reason)
 }
 
 /// Report the entries the artifact listing had to leave out.
@@ -137,14 +127,13 @@ fn check_skipped_secrets_entries(
     warnings
         .iter()
         .map(|warning| {
-            DoctorCheck::build_warning_with_reason_and_next_action(
+            DoctorCheck::warn(
                 "artifacts.entry",
                 DoctorCategory::Artifacts,
                 secrets_subject.clone(),
                 "Secrets entry could not be inspected",
-                warning.as_str(),
-                "make the entry readable, then run the diagnosis again",
             )
+            .with_reason(warning.as_str())
         })
         .collect()
 }
@@ -240,13 +229,12 @@ fn load_artifact_for_doctor(
 ) -> ArtifactContentCheck {
     match load_artifact_content(artifact) {
         Ok(content) => ArtifactContentCheck::Loaded(content),
-        Err(error) => ArtifactContentCheck::Finding(DoctorCheck::fail_with_reason_and_next_action(
+        Err(error) => ArtifactContentCheck::Finding(DoctorCheck::fail_with_reason(
             "artifacts.read",
             DoctorCategory::Artifacts,
             subject.clone(),
             "Artifact could not be read or parsed",
             error.format_user_message(),
-            "check path, permissions, and file size",
         )),
     }
 }
@@ -271,16 +259,13 @@ fn check_artifact_signature(
 ) -> ArtifactSignatureCheck {
     match verify_artifact_signature(content) {
         Ok(proof) => ArtifactSignatureCheck::Verified(Box::new(proof)),
-        Err(error) => {
-            ArtifactSignatureCheck::Finding(DoctorCheck::fail_with_reason_and_next_action(
-                "artifact.signature",
-                DoctorCategory::Artifacts,
-                subject.clone(),
-                "Artifact signature verification failed",
-                error.format_user_message(),
-                "restore the artifact from a trusted version",
-            ))
-        }
+        Err(error) => ArtifactSignatureCheck::Finding(DoctorCheck::fail_with_reason(
+            "artifact.signature",
+            DoctorCategory::Artifacts,
+            subject.clone(),
+            "Artifact signature verification failed",
+            error.format_user_message(),
+        )),
     }
 }
 
@@ -319,7 +304,7 @@ fn check_active_signer(
         ),
         CurrentMemberMatch::MemberHandleMismatch {
             active_member_handle,
-        } => DoctorCheck::fail_with_reason_and_next_action(
+        } => DoctorCheck::fail_with_reason(
             "artifact.signer_active",
             DoctorCategory::Artifacts,
             subject.clone(),
@@ -328,15 +313,13 @@ fn check_active_signer(
                 "signer: {}; active member: {}",
                 proof.member_handle, active_member_handle
             ),
-            "investigate the artifact before using it",
         ),
-        CurrentMemberMatch::Missing => DoctorCheck::fail_with_reason_and_next_action(
+        CurrentMemberMatch::Missing => DoctorCheck::fail_with_reason(
             "artifact.signer_active",
             DoctorCategory::Artifacts,
             subject.clone(),
             "Artifact signer is not in current members/active",
             format!("signer: {}; kid: {}", proof.member_handle, proof.kid),
-            "run kapsaro rewrap",
         ),
     }
 }
@@ -349,14 +332,13 @@ fn check_signer_warnings(
         .warnings
         .iter()
         .map(|warning| {
-            DoctorCheck::build_warning_with_reason_and_next_action(
+            DoctorCheck::warn(
                 "key.expiry",
                 DoctorCategory::Artifacts,
                 subject.clone(),
                 "Artifact signer key has an expiry warning",
-                warning,
-                "run kapsaro rewrap",
             )
+            .with_reason(warning)
         })
         .collect()
 }
@@ -419,7 +401,7 @@ fn build_recipient_handle_mismatch_check(
     mismatch: &RecipientHandleMismatch,
     subject: &DoctorSubject,
 ) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "artifact.recipient_handle",
         DoctorCategory::Artifacts,
         subject.clone(),
@@ -428,7 +410,6 @@ fn build_recipient_handle_mismatch_check(
             "kid {} is labeled {} in artifact but {} in members/active",
             mismatch.kid, mismatch.artifact_recipient_handle, mismatch.active_member_handle
         ),
-        "investigate the artifact before using it",
     )
 }
 
@@ -450,17 +431,16 @@ fn check_active_recipient_set(
         KidSetMatch::Differs {
             missing_active_kids,
             stale_kids,
-        } => DoctorCheck::build_warning_with_reason_and_next_action(
+        } => DoctorCheck::warn(
             "artifact.recipients_active",
             DoctorCategory::Artifacts,
             subject.clone(),
             "Artifact recipients differ from current active members",
-            format!(
-                "missing active kids: {:?}; stale kids: {:?}",
-                missing_active_kids, stale_kids
-            ),
-            "run kapsaro rewrap",
-        ),
+        )
+        .with_reason(format!(
+            "missing active kids: {:?}; stale kids: {:?}",
+            missing_active_kids, stale_kids
+        )),
     }
 }
 
@@ -485,14 +465,13 @@ fn check_disclosure_history(content: &EncContent, subject: &DoctorSubject) -> Ve
             "Disclosure history is empty",
         )];
     }
-    vec![DoctorCheck::build_warning_with_reason_and_next_action(
+    vec![DoctorCheck::warn(
         "disclosure_history.present",
         DoctorCategory::Artifacts,
         subject.clone(),
         "Disclosure history is present",
-        format!("{} removed recipient record(s)", removed.len()),
-        "review disclosure history and rotate secret values if needed",
-    )]
+    )
+    .with_reason(format!("{} removed recipient record(s)", removed.len()))]
 }
 
 fn removed_recipients(content: &EncContent) -> Result<Vec<RemovedRecipient>> {

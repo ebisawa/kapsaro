@@ -130,7 +130,6 @@ pub struct DoctorCheck {
     pub subject: DoctorSubject,
     pub message: String,
     pub reason: Option<DoctorReason>,
-    pub next_action: Option<String>,
     pub rule: Option<String>,
 }
 
@@ -150,7 +149,6 @@ impl DoctorCheck {
             subject,
             message: message.into(),
             reason: None,
-            next_action: None,
             rule: None,
         }
     }
@@ -207,24 +205,9 @@ impl DoctorCheck {
         self.reason.as_ref().map(DoctorReason::as_line)
     }
 
-    pub fn with_next_action(mut self, next_action: impl Into<String>) -> Self {
-        self.next_action = Some(next_action.into());
-        self
-    }
-
     pub fn with_rule(mut self, rule: Option<&str>) -> Self {
         self.rule = rule.map(ToOwned::to_owned);
         self
-    }
-
-    pub(crate) fn build_warning_with_next_action(
-        id: &'static str,
-        category: DoctorCategory,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-        next_action: impl Into<String>,
-    ) -> Self {
-        Self::warn(id, category, subject, message).with_next_action(next_action)
     }
 
     pub(crate) fn fail_with_reason(
@@ -235,30 +218,6 @@ impl DoctorCheck {
         reason: impl Into<String>,
     ) -> Self {
         Self::fail(id, category, subject, message).with_reason(reason)
-    }
-
-    pub(crate) fn fail_with_reason_and_next_action(
-        id: &'static str,
-        category: DoctorCategory,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-        reason: impl Into<String>,
-        next_action: impl Into<String>,
-    ) -> Self {
-        Self::fail_with_reason(id, category, subject, message, reason).with_next_action(next_action)
-    }
-
-    pub(crate) fn build_warning_with_reason_and_next_action(
-        id: &'static str,
-        category: DoctorCategory,
-        subject: DoctorSubject,
-        message: impl Into<String>,
-        reason: impl Into<String>,
-        next_action: impl Into<String>,
-    ) -> Self {
-        Self::warn(id, category, subject, message)
-            .with_reason(reason)
-            .with_next_action(next_action)
     }
 }
 

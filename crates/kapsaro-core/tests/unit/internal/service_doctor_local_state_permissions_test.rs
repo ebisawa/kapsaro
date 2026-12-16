@@ -81,8 +81,6 @@ fn test_local_state_permissions_report_one_check_per_reachable_entry() {
             && check.status == DoctorStatus::Warn
             && check.message == "Local state entry is reachable by other users"
             && check.rule.as_deref() == Some(PERMISSIONS_RULE)
-            && check.next_action.as_deref()
-                == Some("restrict local state permissions to owner only")
     }));
     assert!(checks
         .iter()
@@ -126,13 +124,6 @@ fn test_local_state_permissions_report_a_foreign_owner_as_a_failure() {
     assert_eq!(check.status, DoctorStatus::Fail);
     assert_eq!(check.message, "Local state entry is owned by another user");
     assert_eq!(check.rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        check.next_action.as_deref(),
-        Some(
-            "take ownership of the local state entry, or select another local state root with \
-             --home or KAPSARO_HOME"
-        )
-    );
 }
 
 /// A directory another user can write lets them replace the whole local state
@@ -156,10 +147,6 @@ fn test_local_state_permissions_report_a_group_writable_ancestor() {
         .unwrap_or_else(|| panic!("{checks:#?}"));
     assert_eq!(ancestor.status, DoctorStatus::Warn);
     assert_eq!(ancestor.rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        ancestor.next_action.as_deref(),
-        Some("remove group and other write access from the local state ancestor directory")
-    );
     assert!(ancestor
         .reason_line()
         .is_some_and(|reason| reason.contains("chmod go-w")));
@@ -187,10 +174,6 @@ fn test_local_state_permissions_report_a_scan_that_stopped_before_the_whole_tree
         "Local state permissions were not checked across the whole tree"
     );
     assert_eq!(checks[0].rule.as_deref(), Some(PERMISSIONS_RULE));
-    assert_eq!(
-        checks[0].next_action.as_deref(),
-        Some("remove what kapsaro did not write below the local state root")
-    );
 }
 
 /// An ancestry the walk could not resolve at all is reported through the same

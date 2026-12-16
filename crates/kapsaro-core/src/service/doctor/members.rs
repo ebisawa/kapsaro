@@ -160,7 +160,6 @@ fn check_missing_active_members(active_dir: &Path) -> DoctorCheck {
         DoctorSubject::Path(format_path_relative_to_cwd(active_dir)),
         "No active members found",
     )
-    .with_next_action("run kapsaro init or restore members/active")
 }
 
 fn check_present_active_members(count: usize) -> DoctorCheck {
@@ -197,12 +196,11 @@ fn check_empty_incoming_members(incoming_dir: &Path) -> DoctorCheck {
 }
 
 fn check_pending_incoming_members(count: usize) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "members.incoming.pending",
         DoctorCategory::MembersIncoming,
         DoctorSubject::General("members/incoming".to_string()),
         format!("{} incoming member file(s) pending", count),
-        "review the PR and run kapsaro rewrap",
     )
 }
 
@@ -326,13 +324,12 @@ fn check_failed_member_verification(
     path: &Path,
     reason: impl Into<String>,
 ) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         id,
         category,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Member file verification failed",
         reason,
-        "fix the member file and review the PR",
     )
 }
 
@@ -353,8 +350,7 @@ fn check_github_verification(
             DoctorSubject::Member(member_handle.to_string()),
             "GitHub verification was not completed",
         )
-        .with_reason(error.format_user_message())
-        .with_next_action("retry doctor later if online verification is required"),
+        .with_reason(error.format_user_message()),
     }
 }
 
@@ -368,12 +364,11 @@ fn has_github_binding(public_key: &PublicKey) -> bool {
 }
 
 fn check_missing_github_binding(category: DoctorCategory, member_handle: &str) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "github.verify",
         category,
         DoctorSubject::Member(member_handle.to_string()),
         "GitHub binding is not configured",
-        "run kapsaro member verify if manual review is needed",
     )
 }
 
@@ -389,13 +384,12 @@ fn check_github_result(
             DoctorSubject::Member(member_handle.to_string()),
             "GitHub account and SSH key match",
         ),
-        VerificationStatus::Failed => DoctorCheck::fail_with_reason_and_next_action(
+        VerificationStatus::Failed => DoctorCheck::fail_with_reason(
             "github.verify",
             category,
             DoctorSubject::Member(member_handle.to_string()),
             "GitHub verification failed",
             result.message,
-            "check the key owner and GitHub SSH keys",
         ),
         VerificationStatus::NotConfigured => DoctorCheck::warn(
             "github.verify",
@@ -460,17 +454,16 @@ fn build_expiring_member_check(
     expires_at: String,
     days_remaining: i64,
 ) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+    DoctorCheck::warn(
         "key.expiry",
         category,
         DoctorSubject::Member(member_handle.to_string()),
         "Key expiry is near",
-        format!(
-            "expires_at: {}; days remaining: {}",
-            expires_at, days_remaining
-        ),
-        "plan key new, join, and rewrap",
     )
+    .with_reason(format!(
+        "expires_at: {}; days remaining: {}",
+        expires_at, days_remaining
+    ))
 }
 
 fn build_expired_member_check(
@@ -478,13 +471,12 @@ fn build_expired_member_check(
     member_handle: &str,
     expires_at: String,
 ) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "key.expiry",
         category,
         DoctorSubject::Member(member_handle.to_string()),
         "Key is expired",
         format!("expires_at: {}", expires_at),
-        "rotate the key and run kapsaro rewrap",
     )
 }
 
@@ -514,7 +506,7 @@ fn check_kid_uniqueness(active: &MemberDocuments, incoming: &MemberDocuments) ->
 }
 
 fn check_duplicate_kid(kid: String, previous: &Path, path: &Path) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "members.kid_unique",
         DoctorCategory::MembersActive,
         DoctorSubject::General(kid),
@@ -524,7 +516,6 @@ fn check_duplicate_kid(kid: String, previous: &Path, path: &Path) -> DoctorCheck
             format_path_relative_to_cwd(previous),
             format_path_relative_to_cwd(path)
         ),
-        "remove or reissue the conflicting member file",
     )
 }
 

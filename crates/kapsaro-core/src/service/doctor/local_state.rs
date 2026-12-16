@@ -35,7 +35,6 @@ use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::open_optional_child_dir;
 use crate::support::kid::format_kid_half_display_lossy;
 use crate::support::path::format_path_relative_to_cwd;
-use crate::support::shell::append_repair_command;
 use crate::{Error, ErrorKind, Result};
 use tracing::debug;
 
@@ -141,8 +140,7 @@ fn check_configuration(session: &LocalStateSession) -> DoctorCheck {
             "Configuration could not be loaded",
         )
         .with_reason(error.format_user_message())
-        .with_rule(error.recovery().or_else(|| error.rule()))
-        .with_next_action("repair config.toml, then run kapsaro doctor again"),
+        .with_rule(error.recovery().or_else(|| error.rule())),
     }
 }
 
@@ -322,12 +320,11 @@ fn check_opened_keystore_root(
 }
 
 fn build_missing_keystore_root_check(subject: DoctorSubject) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "keystore.root",
         DoctorCategory::LocalKeystore,
         subject,
         "Keystore root does not exist",
-        "create or import a local key",
     )
 }
 
@@ -358,8 +355,7 @@ fn check_ignored_keystore_root_entries(
             DoctorSubject::Path(format_path_relative_to_cwd(access.root())),
             "Unexpected entries in the keystore directory",
         )
-        .with_reason_names(escape_ignored_entry_names(&entries))
-        .with_next_action("remove or move the entry out of the keystore directory"),
+        .with_reason_names(escape_ignored_entry_names(&entries)),
     )
 }
 
@@ -381,13 +377,12 @@ fn build_unsafe_keystore_root_check(
     subject: DoctorSubject,
     reason: impl Into<String>,
 ) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "keystore.root",
         DoctorCategory::LocalKeystore,
         subject,
         "Keystore root cannot be opened safely",
         reason,
-        "inspect the local state path and permissions",
     )
     .with_rule(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY))
 }
@@ -420,36 +415,33 @@ fn build_uninspectable_keystore_member_check(
         || DoctorSubject::Path(format_path_relative_to_cwd(keystore_root)),
         |owner| DoctorSubject::Member(owner.to_string()),
     );
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "keystore.member",
         DoctorCategory::LocalKeystore,
         subject,
         "Keystore member namespace cannot be inspected safely",
         error.format_user_message(),
-        "inspect the local keystore entries",
     )
     .with_rule(reportable_code(error))
 }
 
 fn build_owner_resolution_failure_check(base_dir: &Path, error: &Error) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "keystore.member",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
         "Member handle could not be resolved",
         error.format_user_message(),
-        "fix the member handle configuration or specify --member-handle",
     )
     .with_rule(reportable_code(error))
 }
 
 fn check_unresolved_keystore_owner(base_dir: &Path) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "keystore.member",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
         "Member handle could not be resolved",
-        "specify --member-handle",
     )
 }
 
@@ -484,12 +476,11 @@ pub(super) fn check_trust_store(
 }
 
 fn check_unresolved_trust_store_owner(base_dir: &Path) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "trust_store.present",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(&get_trust_store_dir(base_dir))),
         "Local trust store owner could not be resolved",
-        "specify --member-handle",
     )
 }
 
@@ -502,12 +493,11 @@ fn log_trust_store_path(path: &Path, owner: &str) {
 }
 
 fn check_missing_trust_store(path: &Path) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "trust_store.present",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Local trust store is missing",
-        "run kapsaro member verify --approve",
     )
 }
 
@@ -553,37 +543,34 @@ fn build_trust_store_failure_check(path: &Path, error: &Error) -> DoctorCheck {
     if is_unsafe_local_state_error(error) {
         return build_unavailable_trust_store_check(path, error.format_user_message());
     }
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "trust_store.integrity",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Local trust store is invalid",
         error.format_user_message(),
-        "follow the trust store recovery procedure",
     )
     .with_rule(reportable_code(error))
 }
 
 fn build_missing_trust_store_keystore_check(path: &Path, error: &Error) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "trust_store.integrity",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Local trust store cannot be verified without the local keystore",
         error.format_user_message(),
-        "restore the local keystore or select the correct home",
     )
     .with_rule(reportable_code(error))
 }
 
 fn build_missing_trust_signer_key_check(path: &Path, error: &Error) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "trust_store.integrity",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Local trust store signer key is unavailable",
         error.format_user_message(),
-        "restore the signer public key or follow the trust store recovery procedure",
     )
     .with_rule(reportable_code(error))
 }
@@ -597,13 +584,12 @@ fn log_trust_store_state(state: &TrustStoreState) {
 }
 
 fn build_unavailable_trust_store_check(path: &Path, reason: &str) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "trust_store.integrity",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Local trust store state is unavailable",
         reason,
-        "inspect the local state path and permissions",
     )
     .with_rule(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY))
 }
@@ -677,12 +663,11 @@ enum ActiveKidCheck {
 }
 
 fn check_missing_member_keystore(member_handle: &str) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "keystore.member",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Member(member_handle.to_string()),
         "No key directory exists for member handle",
-        "create or import a local key",
     )
 }
 
@@ -713,12 +698,11 @@ fn check_active_kid(
 }
 
 fn check_missing_active_kid(member_handle: &str) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "keystore.active_key",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Member(member_handle.to_string()),
         "No active key is configured",
-        "run kapsaro key activate or kapsaro key new",
     )
 }
 
@@ -766,35 +750,23 @@ fn check_private_key(
     }
 }
 
-/// Report a private key the command could not read, naming the right repair.
+/// Report a private key the command could not read, telling an exposed key
+/// apart from one that is missing or broken.
 ///
-/// A key others can reach is refused rather than handed out, and the operator
-/// repairs that with one `chmod`. The key itself is present and intact, so
-/// sending them to a backup would have them restore over a file that is fine.
-/// Every other failure leaves the stored key in doubt and keeps that route.
+/// A key others can reach is refused rather than handed out, yet the key itself
+/// is present and intact, so it is named as such rather than as a lost key.
 fn build_unloadable_private_key_check(path: &Path, error: &Error) -> DoctorCheck {
-    let (message, next_action) = if is_exposed_private_key_error(error) {
-        (
-            "Active private key is reachable by other users and was not read",
-            append_repair_command(
-                "restrict the private key file to owner-only access",
-                "chmod 0600",
-                path,
-            ),
-        )
+    let message = if is_exposed_private_key_error(error) {
+        "Active private key is reachable by other users and was not read"
     } else {
-        (
-            "Active private key cannot be loaded",
-            "check key backup or restore".to_string(),
-        )
+        "Active private key cannot be loaded"
     };
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "keystore.private_key",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         message,
         error.format_user_message(),
-        next_action,
     )
     .with_rule(reportable_code(error))
 }
@@ -859,27 +831,25 @@ fn build_expiring_public_key_check(
     expires_at: String,
     days_remaining: i64,
 ) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+    DoctorCheck::warn(
         "keystore.expiry",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Active local key expiry is near",
-        format!(
-            "expires_at: {}; days remaining: {}",
-            expires_at, days_remaining
-        ),
-        "plan key rotation",
     )
+    .with_reason(format!(
+        "expires_at: {}; days remaining: {}",
+        expires_at, days_remaining
+    ))
 }
 
 fn build_expired_public_key_check(path: &Path, expires_at: String) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
+    DoctorCheck::fail_with_reason(
         "keystore.expiry",
         DoctorCategory::LocalKeystore,
         DoctorSubject::Path(format_path_relative_to_cwd(path)),
         "Active local key is expired",
         format!("expires_at: {}", expires_at),
-        "rotate the key before write-path commands",
     )
 }
 
@@ -940,7 +910,6 @@ fn build_unchecked_member_approval(path: &Path, error: &Error) -> DoctorCheck {
         "Active member approval was not checked",
     )
     .with_reason(error.format_user_message())
-    .with_next_action("repair the member file, then run kapsaro doctor again")
 }
 
 fn check_active_member_approval(member: &PublicKey, known_keys: &[KnownKey]) -> DoctorCheck {
@@ -955,11 +924,10 @@ fn check_active_member_approval(member: &PublicKey, known_keys: &[KnownKey]) -> 
             "Active member key is approved",
         );
     }
-    DoctorCheck::build_warning_with_next_action(
+    DoctorCheck::warn(
         "trust_store.active_approval",
         DoctorCategory::LocalTrustStore,
         DoctorSubject::Member(member.protected.subject_handle.clone()),
         "Active member key is not in local approval cache",
-        "run kapsaro member verify --approve",
     )
 }

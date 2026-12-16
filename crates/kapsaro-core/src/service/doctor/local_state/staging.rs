@@ -100,25 +100,23 @@ fn build_unsearched_check(root: &Path, gap: ResidueScanGap, limits: ResidueLimit
 /// staging of a write in progress destroys what that write was saving, so the
 /// removal is offered together with the condition it is safe under.
 fn build_residue_check(path: &Path) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+    DoctorCheck::warn(
         CHECK_ID,
         DoctorCategory::LocalState,
         DoctorSubject::Path(format_finding_path(path)),
         "Local state holds an entry an unfinished write staged",
-        append_repair_command(
-            &format!(
-                "{} was staged by a write that never published it and may hold the only copy of \
+    )
+    .with_reason(append_repair_command(
+        &format!(
+            "{} was staged by a write that never published it and may hold the only copy of \
                  what that write was saving. A write that is still running stages \
                  under a name of this shape too, so check that no other kapsaro command is \
                  running against this local state root before removing it",
-                format_finding_path(path)
-            ),
-            "rm -r",
-            path,
+            format_finding_path(path)
         ),
-        "inspect the staged entry and remove it once no kapsaro command is running and its \
-         contents are no longer needed",
-    )
+        "rm -r",
+        path,
+    ))
     .with_rule(Some(LOCAL_STATE_WRITE_RESIDUE_RULE))
 }
 

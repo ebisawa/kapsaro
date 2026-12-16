@@ -62,11 +62,13 @@ impl MemberRoster {
         self.incoming.iter().find(|member| member.key.kid == kid)
     }
 
-    pub(crate) fn find_by_handle(&self, member_handle: &str) -> Option<&RosterMember> {
-        self.active
-            .iter()
-            .chain(&self.incoming)
-            .find(|member| member.key.member_handle == member_handle)
+    /// The member waiting to join under this handle.
+    ///
+    /// Only members/incoming is searched: an active member under the same
+    /// handle holds another key, and comparing its fingerprint would vouch for
+    /// a key nobody compared.
+    pub(crate) fn find_incoming_by_handle(&self, member_handle: &str) -> Option<&RosterMember> {
+        (self.incoming.iter()).find(|member| member.key.member_handle == member_handle)
     }
 }
 

@@ -106,7 +106,7 @@ fn derive_incoming_actions(
         }
         let pending = members
             .iter()
-            .filter_map(|member| workspace.roster.find_by_handle(member));
+            .filter_map(|member| workspace.roster.find_incoming_by_handle(member));
         for value in pending.filter_map(|member| member.ssh_fingerprint()) {
             list.verify(value);
         }

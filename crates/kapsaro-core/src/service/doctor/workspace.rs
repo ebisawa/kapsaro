@@ -15,7 +15,7 @@ use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::permission::collect_local_state_tree_violations;
 use crate::support::path::format_path_relative_to_cwd;
-use crate::Error;
+use crate::{Error, ErrorKind};
 
 /// workspace.target: whether this selection names a workspace to diagnose.
 ///
@@ -143,6 +143,9 @@ const LAYOUT: [&[&str]; 3] = [
 
 /// workspace.layout: whether members/active, members/incoming and secrets/ are there.
 ///
+/// A directory that exists but cannot be opened is left to members.files and
+/// secrets.listing, which read it.
+///
 /// A directory workspace.files found unsafe is not opened; that finding is
 /// why the layout cannot be used.
 pub(super) fn check_workspace_layout(
@@ -161,8 +164,12 @@ pub(super) fn check_workspace_layout(
         let opened = (components.iter()).try_fold(access.directory().clone(), |parent, name| {
             parent.open_child(name)
         });
-        if let Err(error) = opened {
-            failures.push(error.format_user_message().to_owned());
+        // A directory that is there but cannot be listed is the listing
+        // check's to report; this check only judges what is missing.
+        if let Err(error) = opened.as_ref().map(drop) {
+            if error.kind() == ErrorKind::NotFound {
+                failures.push(error.format_user_message().to_owned());
+            }
         }
     }
     if !unusable.is_empty() {

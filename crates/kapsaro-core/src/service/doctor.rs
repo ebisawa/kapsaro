@@ -179,7 +179,7 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
             member_handle: &member_handle,
             ci: &ci,
             strict: &strict_key_checking,
-            workspace_roots: merged.collect_opened_roots(),
+            global_roots: merged.collect_global_roots(),
         },
     );
     let views = collect_workspaces(&mut log, &merged, &local);
@@ -283,11 +283,15 @@ struct WorkspaceTargets {
 }
 
 impl WorkspaceTargets {
-    /// The workspaces that opened, whose trees their own checks judge.
-    fn collect_opened_roots(&self) -> Vec<&Path> {
+    /// The global workspaces that opened, whose trees workspace.files judges.
+    fn collect_global_roots(&self) -> Vec<&Path> {
         (self.resolutions.iter())
             .filter_map(|resolution| match resolution {
-                DoctorWorkspaceResolution::Selection { access, .. } => Some(access.path()),
+                DoctorWorkspaceResolution::Selection { access, .. }
+                    if access.kind() == WorkspaceKind::Global =>
+                {
+                    Some(access.path())
+                }
                 _ => None,
             })
             .collect()

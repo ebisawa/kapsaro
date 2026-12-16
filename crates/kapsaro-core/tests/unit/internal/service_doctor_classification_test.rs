@@ -762,6 +762,18 @@ fn approval_row(
     (files, role): (MemberFiles, ReaderRole),
     (source, strict): (DoctorKeySource, DoctorStrictKeyChecking),
 ) -> Row {
+    approval_row_with_stores(situation, grade, (files, role), (source, strict), &[])
+}
+
+/// An approval row judged with the stores the reader reads, which a runner's
+/// unapproved keys may hold up.
+fn approval_row_with_stores(
+    situation: &'static str,
+    grade: Grade,
+    (files, role): (MemberFiles, ReaderRole),
+    (source, strict): (DoctorKeySource, DoctorStrictKeyChecking),
+    stores: &[crate::service::doctor::secrets::StoreReading],
+) -> Row {
     let approvals = Ok(None);
     let reader_kid = kid_of(ALICE);
     let input = ApprovalInput {
@@ -772,10 +784,18 @@ fn approval_row(
         source,
         strict: &strict,
         approvals: &approvals,
-        stores: &[],
+        stores,
     };
     let check = only(record(|log| drop(check_members_approval(log, &input))));
     row(situation, (CheckId::MembersApproval, grade, MEMBERS), check)
+}
+
+/// A store bob signed for alice and bob, which alice reads only once she
+/// has approved bob.
+fn held_store() -> crate::service::doctor::secrets::StoreReading {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.read_store("default")
 }
 
 fn member_rows() -> Vec<Row> {
@@ -911,9 +931,16 @@ fn member_rows() -> Vec<Row> {
             pair(),
             (Keystore, Enabled),
         ),
-        approval_row(
-            "approval: unapproved, runner cannot approve",
+        approval_row_with_stores(
+            "approval: unapproved, runner cannot approve and a read stops",
             MustFix,
+            pair(),
+            (Environment, Enabled),
+            &[held_store()],
+        ),
+        approval_row(
+            "approval: unapproved, runner cannot approve and no read stops yet",
+            ToDo,
             pair(),
             (Environment, Enabled),
         ),

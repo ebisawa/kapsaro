@@ -166,6 +166,14 @@ fn find_entries(checks: &[DoctorCheck], covers: impl Fn(&Path) -> bool) -> Vec<u
         .collect()
 }
 
+/// Every entry a file finding judged unusable.
+pub(super) fn collect_unusable_paths(checks: &[DoctorCheck]) -> Vec<std::path::PathBuf> {
+    (checks.iter())
+        .filter_map(unusable_entry)
+        .map(Path::to_path_buf)
+        .collect()
+}
+
 fn unusable_entry(check: &DoctorCheck) -> Option<&Path> {
     match check.issue_kind()? {
         DoctorIssueKind::Device(

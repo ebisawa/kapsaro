@@ -98,9 +98,12 @@ fn collect_unapproved(
         .collect()
 }
 
+/// A runner's unapproved keys must be fixed once they stop a read it makes;
+/// while they name no store it reads, they are still to approve.
 fn build_approval_check(members: Vec<DoctorMemberKey>, input: &ApprovalInput<'_>) -> DoctorCheck {
     let subject = DoctorSubject::General("members/active".to_string());
-    if input.source == DoctorKeySource::Keystore {
+    let stores = collect_held_stores(&members, input.stores, input.reader_kid);
+    if input.source == DoctorKeySource::Keystore || stores.is_empty() {
         let message = "Active member keys are not in the local approval record";
         return DoctorCheck::issue(
             CheckId::MembersApproval,
@@ -109,7 +112,6 @@ fn build_approval_check(members: Vec<DoctorMemberKey>, input: &ApprovalInput<'_>
             message,
         );
     }
-    let stores = collect_held_stores(&members, input.stores, input.reader_kid);
     DoctorCheck::issue(
         CheckId::MembersApproval,
         MemberIssue::ApprovalRequired {

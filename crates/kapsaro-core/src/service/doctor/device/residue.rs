@@ -39,17 +39,23 @@ const MAX_RESIDUE_ENTRIES: usize = 1024;
 ///
 /// Normal readers ignore internal staging names, so doctor owns reporting the
 /// residue and the recovery action.
-pub(super) fn check_local_state_write_residue(root: &AnchoredDir) -> Vec<DoctorCheck> {
-    let search = search_residue(root, ResidueLimits::DEFAULT);
+///
+/// A directory device.files judged unusable is not entered: that finding is
+/// already the issue about it, and the search would only repeat it as a gap.
+pub(super) fn check_local_state_write_residue(
+    root: &AnchoredDir,
+    unusable: &[PathBuf],
+) -> Vec<DoctorCheck> {
+    let search = search_residue(root, ResidueLimits::DEFAULT, unusable);
     build_residue_checks(root.path(), &search)
 }
 
 /// Search the tree below `root` under the bounds `limits` names.
-fn search_residue<D>(root: &D, limits: ResidueLimits) -> ResidueSearch
+fn search_residue<D>(root: &D, limits: ResidueLimits, unusable: &[PathBuf]) -> ResidueSearch
 where
     D: DirectoryFd,
 {
-    let mut search = ResidueSearch::new(limits);
+    let mut search = ResidueSearch::new(limits, unusable.to_vec());
     search.walk(root, 0);
     search
 }
@@ -189,15 +195,18 @@ struct ResidueSearch {
     remaining_entries: usize,
     gap: Option<ResidueScanGap>,
     limits: ResidueLimits,
+    /// Directories another check already found unusable, left unentered.
+    unusable: Vec<PathBuf>,
 }
 
 impl ResidueSearch {
-    fn new(limits: ResidueLimits) -> Self {
+    fn new(limits: ResidueLimits, unusable: Vec<PathBuf>) -> Self {
         Self {
             found: Vec::new(),
             remaining_entries: limits.max_entries,
             gap: None,
             limits,
+            unusable,
         }
     }
 
@@ -249,7 +258,7 @@ impl ResidueSearch {
             self.found.push(name.path_under(dir));
             return;
         }
-        if child_type != ChildType::Directory {
+        if child_type != ChildType::Directory || self.unusable.contains(&name.path_under(dir)) {
             return;
         }
         if depth + 1 >= self.limits.max_depth {

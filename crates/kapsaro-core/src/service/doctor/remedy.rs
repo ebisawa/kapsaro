@@ -83,7 +83,11 @@ fn derive_member_actions(issue: &MemberIssue, context: &RemedyContext<'_>, list:
         MemberIssue::NotAMember if context.key_usable => {
             list.run(build_scoped_kapsaro(context, workspace, &["join"]));
         }
-        MemberIssue::NotApproved { .. } if context.key_usable => {
+        // A runner reading with the environment key cannot run commands
+        // that record approvals.
+        MemberIssue::NotApproved { .. }
+            if context.key_usable && workspace.role != ReaderRole::Ci =>
+        {
             let words = ["member", "verify", "--approve"];
             list.run(build_scoped_kapsaro(context, workspace, &words));
         }

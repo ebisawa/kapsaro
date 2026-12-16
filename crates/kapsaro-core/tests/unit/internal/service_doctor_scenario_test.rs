@@ -21,7 +21,11 @@ use super::finding::{
 };
 use super::issues::{assemble_issues, AssemblyInput, DoctorIssue, DoctorNote};
 use super::reader::DoctorKeySource;
-use super::secrets::{check_store_integrity, check_store_recipients, check_store_signer};
+use super::reader::ReaderRole;
+use super::secrets::{
+    check_store_integrity, check_store_reader, check_store_recipients, check_store_signer,
+    StoreReaderInput,
+};
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, is_blocked, kid_of, run, Scene,
 };
@@ -210,6 +214,59 @@ fn test_reader_key_expiry_is_one_key_issue_across_two_workspaces() {
     });
 }
 
+/// 2: the reader's own key past its expiry is key.expiry's must fix once,
+/// with an approval record and a store it reads in each of two workspaces;
+/// nothing else refuses the expired key a second time.
+#[test]
+fn test_expired_reader_key_is_one_key_issue_across_two_workspaces() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(ALICE, BOB);
+    let home = scene.home.path();
+    update_active_private_key_expires_at(home, ALICE, "2026-01-01T00:00:00Z");
+    save_active_public_key_to_workspace(home, &scene.workspace, ALICE).unwrap();
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    let global = TempDir::new().unwrap();
+
+    let report = scene.run_with_global_copy(ALICE, &global.path().join("kapsaro"));
+
+    assert_eq!(report.workspaces().len(), 2);
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Key(KeyIssue::ActiveKeyExpired { .. })
+        )
+    });
+    assert!(issue.actions.is_empty());
+}
+
+const STAGED_DIR: &str = ".tmp-3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+/// 4c: an entry an interrupted write left in keys/, or in the reader's key
+/// directory, is device.residue's to-do alone, with its removal.
+#[test]
+fn test_staged_entry_in_the_keystore_is_one_residue_issue() {
+    for depth in ["keys", "keys/alice@example.com"] {
+        let scene = Scene::new(&[ALICE]);
+        let staged = scene.home.path().join(depth).join(STAGED_DIR);
+        fs::create_dir(&staged).unwrap();
+        set_mode(&staged, 0o700);
+
+        let report = scene.run(ALICE);
+
+        let issue = assert_single_issue(&report, Severity::ToDo, |kind| {
+            *kind
+                == DeviceIssue::WriteResidue {
+                    path: staged.clone(),
+                }
+                .into()
+        });
+        assert_eq!(
+            issue.actions,
+            vec![run(&["rm", "-r", "--", staged.to_str().unwrap()])]
+        );
+    }
+}
+
 /// 3a: keys/ replaced by a symlink is one device.files issue; the key checks
 /// do not run and the key row points at it.
 #[test]
@@ -336,7 +393,15 @@ fn test_unreadable_member_key_directory_is_one_issue() {
     let report = scene.run(ALICE);
     set_mode(&member_dir, 0o700);
 
-    assert_single_issue(&report, Severity::MustFix, |_| true);
+    assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind
+            == DeviceIssue::UnsafeEntry {
+                path: member_dir.clone(),
+                reason: UnsafeEntryReason::Unreadable,
+            }
+            .into()
+    });
+    assert!(is_blocked(&report, CheckId::KeyMember));
 }
 
 /// 4a: a symlink entry in keys/ is device.files' alone; the keystore lists
@@ -472,7 +537,6 @@ fn test_unlistable_active_members_is_one_issue() {
         matches!(
             kind,
             DoctorIssueKind::Members(MemberIssue::MembersUninspectable)
-                | DoctorIssueKind::Workspace(WorkspaceIssue::Incomplete { .. })
         )
     });
 }
@@ -635,25 +699,48 @@ fn test_store_signed_by_a_non_member_is_one_issue_for_an_env_key() {
     assert!(is_blocked(&report, CheckId::StoreReader));
 }
 
-/// 8c: a signer handle the member list contradicts is store.signer's issue
-/// alone; the recipient and reader checks rest on it.
-#[test]
-fn test_conflicting_signer_handle_is_one_issue() {
+/// Judge a store alice signed for alice and bob, read by bob's key from the
+/// environment, against a member list `relabel` doctors: the handles the
+/// list gives cannot be made to disagree with verified member files on disk.
+fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<DoctorCheck>) {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", ALICE, &[ALICE, BOB]);
     let workspace = WorkspaceAccess::open(&scene.workspace, WorkspaceKind::Regular).unwrap();
     let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
     let mut log = DoctorCheckLog::new();
     let store = check_store_integrity(&mut log, &listing.artifacts[0]).unwrap();
-    let mut relabeled = crate::test_utils::load_fixture_public_key(ALICE);
-    relabeled.protected.subject_handle = CAROL.to_string();
-    let members = Ok([(kid_of(ALICE), relabeled)].into_iter().collect());
+    let members = [ALICE, BOB].map(|member| {
+        let mut key = crate::test_utils::load_fixture_public_key(member);
+        if member == relabel.0 {
+            key.protected.subject_handle = relabel.1.to_string();
+        }
+        (kid_of(member), key)
+    });
+    let members = Ok(members.into_iter().collect());
+    let reader_kid = kid_of(BOB);
+    let input = StoreReaderInput {
+        source: DoctorKeySource::Environment,
+        reader_kid: Some(&reader_kid),
+        role: &Ok(ReaderRole::Ci),
+        approval: &Ok(()),
+        judge: Err(Blockers::none()),
+    };
 
     let signer = check_store_signer(&mut log, &store, &members);
-    let recipients = check_store_recipients(&mut log, &store, &signer, &members, None);
-    let (issues, _) = assemble(log.into_checks());
+    let recipients = check_store_recipients(&mut log, &store, &signer, &members, Some(&reader_kid));
+    let readable = check_store_reader(&mut log, &store, (&signer, &recipients.gate), &input);
 
-    assert!(recipients.gate.is_err());
+    assert!(!readable);
+    let checks = log.into_checks();
+    (assemble(checks.clone()).0, checks)
+}
+
+/// 8c: a signer handle the member list contradicts is store.signer's issue
+/// alone for a CI reader; the recipient and reader checks rest on it.
+#[test]
+fn test_conflicting_signer_handle_is_one_issue() {
+    let (issues, checks) = judge_relabeled_store((ALICE, CAROL));
+
     let [issue] = issues.as_slice() else {
         panic!("{issues:#?}");
     };
@@ -662,6 +749,31 @@ fn test_conflicting_signer_handle_is_one_issue() {
         DoctorIssueKind::Secrets(SecretIssue::SignerHandleConflict { .. })
     ));
     assert_eq!(issue.severity(), Severity::MustFix);
+    let reader = checks
+        .iter()
+        .find(|check| check.id == CheckId::StoreReader)
+        .unwrap();
+    assert!(reader.is_blocked());
+}
+
+/// 8c: a recipient label the member list contradicts is store.recipients'
+/// issue alone for a CI reader; the reader check rests on it.
+#[test]
+fn test_conflicting_recipient_label_is_one_issue() {
+    let (issues, checks) = judge_relabeled_store((BOB, CAROL));
+
+    let [issue] = issues.as_slice() else {
+        panic!("{issues:#?}");
+    };
+    assert!(matches!(
+        issue.kind,
+        DoctorIssueKind::Secrets(SecretIssue::RecipientHandleConflict { .. })
+    ));
+    let reader = checks
+        .iter()
+        .find(|check| check.id == CheckId::StoreReader)
+        .unwrap();
+    assert_eq!(reader.blocked_by.as_deref(), Some(&issue.checks[..]));
 }
 
 /// 8d: under strict key checking a runner that has not approved a member is
@@ -688,6 +800,31 @@ fn test_unapproved_member_on_a_strict_runner_is_one_approval_issue() {
         area_numbers(&report, DoctorArea::Secrets, workspace),
         vec![issue.number]
     );
+}
+
+/// Under strict key checking, keys a runner has not approved that name no
+/// store it reads stop nothing yet: still to approve, with nothing the runner
+/// can run about it.
+#[test]
+fn test_unapproved_member_naming_no_store_the_runner_reads_is_to_do() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.write_store("own", BOB, &[BOB]);
+    fs::remove_file(scene.store_path("default")).unwrap();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    assert_prerequisites_honored(&report);
+    let approval = (report.issues().iter())
+        .find(|issue| {
+            matches!(
+                issue.kind,
+                DoctorIssueKind::Members(MemberIssue::NotApproved { .. })
+            )
+        })
+        .unwrap_or_else(|| panic!("{:#?}", report.issues()));
+    assert_eq!(approval.severity(), Severity::ToDo);
+    assert!(approval.actions.is_empty());
 }
 
 /// The request a CLI makes when config.toml cannot be read: the handle

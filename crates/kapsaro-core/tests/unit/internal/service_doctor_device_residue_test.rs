@@ -29,7 +29,7 @@ fn opened_dir(home: &TempDir) -> AnchoredDir {
 /// The checks one search produces, under bounds a test can reach.
 fn residue_checks(home: &TempDir, limits: ResidueLimits) -> Vec<DoctorCheck> {
     let root = opened_dir(home);
-    build_residue_checks(root.path(), &search_residue(&root, limits))
+    build_residue_checks(root.path(), &search_residue(&root, limits, &[]))
 }
 
 fn create_member_key_dirs(home: &Path) {
@@ -45,7 +45,7 @@ fn test_a_tree_with_no_staged_entry_is_reported_as_clean() {
     create_member_key_dirs(home.path());
     save_local_state_file(&home.path().join("keys/alice/kid/public.json"), "{}");
 
-    let checks = check_local_state_write_residue(&opened_dir(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home), &[]);
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(checks[0].id, CheckId::DeviceResidue);
@@ -66,7 +66,7 @@ fn test_a_staged_directory_is_reported_with_its_removal() {
     let staged = home.path().join("keys/alice").join(STAGED_DIR);
     ensure_local_state_dir(&staged);
 
-    let checks = check_local_state_write_residue(&opened_dir(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home), &[]);
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
@@ -92,7 +92,7 @@ fn test_a_staged_document_inside_a_key_directory_is_reported() {
     create_member_key_dirs(home.path());
     save_local_state_file(&home.path().join("keys/alice/kid").join(STAGED_FILE), "{}");
 
-    let checks = check_local_state_write_residue(&opened_dir(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home), &[]);
 
     assert_eq!(checks.len(), 1, "{checks:#?}");
     assert_eq!(grade(&checks[0].outcome), Grade::ToDo);
@@ -204,7 +204,7 @@ fn test_a_staged_entry_removal_names_the_condition_it_is_safe_under() {
     let staged = home.path().join("keys/alice").join(STAGED_DIR);
     ensure_local_state_dir(&staged);
 
-    let checks = check_local_state_write_residue(&opened_dir(&home));
+    let checks = check_local_state_write_residue(&opened_dir(&home), &[]);
 
     let reason = checks[0].reason_line().unwrap();
     assert!(

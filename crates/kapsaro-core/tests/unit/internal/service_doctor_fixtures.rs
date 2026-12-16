@@ -37,7 +37,7 @@ use crate::service::doctor::{
 };
 use crate::service::key::EnvironmentKeyIdentity;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
-use crate::test_support::storage::keystore::active::set_active_kid;
+use crate::test_support::storage::keystore::active::{load_active_kid, set_active_kid};
 use crate::test_support::storage::keystore::storage::load_public_key;
 use crate::test_support::storage::trust::store::save_trust_store;
 use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
@@ -330,13 +330,16 @@ pub(crate) fn env_identity(member: &str) -> EnvironmentKeyIdentity {
     }
 }
 
+/// A store `signer` signs for `recipients`, each with the key active in the
+/// keystore, which is the fixture key unless a test rotated it.
 pub(crate) fn encrypt_store(home: &Path, signer: &str, recipients: &[&str]) -> String {
     let keystore_root = home.join("keys");
-    let signer_kid = kid_of(signer);
+    let active = |member: &str| load_active_kid(member, &keystore_root).unwrap().unwrap();
+    let signer_kid = active(signer);
     let key_ctx = setup_member_key_context_at(home, signer, Some(&signer_kid));
     let recipients = recipients
         .iter()
-        .map(|member| load_public_key(&keystore_root, member, &kid_of(member)).unwrap())
+        .map(|member| load_public_key(&keystore_root, member, &active(member)).unwrap())
         .collect::<Vec<_>>();
     let mut values = HashMap::new();
     values.insert("API_TOKEN".to_string(), "secret".to_string());
@@ -389,12 +392,22 @@ pub(crate) fn assert_single_issue(
     matches: impl Fn(&DoctorIssueKind) -> bool,
 ) -> &DoctorIssue {
     assert_prerequisites_honored(report);
+    assert_nothing_unconfirmed(report);
     let [issue] = report.issues() else {
         panic!("expected one issue, got {:#?}", report.issues());
     };
     assert!(matches(&issue.kind), "unexpected issue: {issue:#?}");
     assert_eq!(issue.severity(), severity, "{issue:#?}");
     issue
+}
+
+/// No check went unconfirmed for a reason of its own: such a check is shown
+/// as a note beside the issue, which would say the one state a second time.
+pub(crate) fn assert_nothing_unconfirmed(report: &DoctorReport) {
+    let unconfirmed: Vec<&DoctorCheck> = (report.checks().iter())
+        .filter(|check| check.outcome == CheckOutcome::NotChecked && !check.is_blocked())
+        .collect();
+    assert!(unconfirmed.is_empty(), "{unconfirmed:#?}");
 }
 
 /// Every check that did not run points only at issues its declared

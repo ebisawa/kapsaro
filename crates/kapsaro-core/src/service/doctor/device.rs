@@ -9,7 +9,8 @@ pub(super) mod residue;
 use std::path::Path;
 
 use crate::error::codes::{
-    LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_PATH_UNSAFE_RECOVERY,
+    LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_ANCESTOR_OWNER_RULE,
+    LOCAL_STATE_PATH_UNSAFE_RECOVERY, LOCAL_STATE_PERMISSIONS_RULE,
     TRUST_SIGNER_KEY_MISSING_RECOVERY,
 };
 use crate::io::keystore::access::KeystoreAccess;
@@ -30,7 +31,10 @@ use crate::{Error, ErrorKind};
 
 use super::catalog::CheckId;
 use super::ci::DoctorStrictKeyChecking;
-use super::files::{build_ancestor_owner_check, build_local_file_check, find_unusable_entries};
+use super::files::{
+    build_ancestor_owner_check, build_local_file_check, collect_unusable_paths,
+    find_unusable_entries,
+};
 use super::finding::{DeviceIssue, DoctorNoteKind, TrustStoreFault};
 use super::format_one_line;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -85,9 +89,8 @@ fn build_unresolvable_home_check(error: &Error) -> DoctorCheck {
 ///
 /// The ancestry is inspected even when the root does not exist, because a
 /// directory another user can write is why the root may be missing or wrong.
-/// A workspace nested inside the root is left to its own checks, so each
-/// entry is judged once and a regular workspace's tree, which Git keeps, is
-/// not judged by mode at all.
+/// A global workspace nested inside the root is left to workspace.files, so
+/// each entry is judged once.
 pub(super) fn check_device_files(
     log: &mut DoctorCheckLog,
     home: &Gate<&LocalStateSession>,
@@ -138,7 +141,8 @@ pub(super) fn build_ancestry_checks(
             let message = "Local state ancestry could not be resolved";
             return vec![
                 DoctorCheck::not_checked(CheckId::DeviceFiles, subject, message)
-                    .with_reason(reason),
+                    .with_reason(reason)
+                    .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE)),
             ];
         }
     };
@@ -154,7 +158,8 @@ pub(super) fn build_ancestry_checks(
                 DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
                 "Local state ancestor ownership was not checked",
             )
-            .with_reason(reason.as_str()),
+            .with_reason(reason.as_str())
+            .with_rule(Some(LOCAL_STATE_ANCESTOR_OWNER_RULE)),
         ),
         None => checks.extend(
             (scan.owners.iter())
@@ -241,7 +246,10 @@ pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalS
         }
     };
     match session.home() {
-        Some(root) => log.extend(residue::check_local_state_write_residue(root)),
+        Some(root) => {
+            let unusable = collect_unusable_paths(log.checks());
+            log.extend(residue::check_local_state_write_residue(root, &unusable))
+        }
         None => log.extend([residue::build_no_residue_check(session.base_dir())]),
     }
 }

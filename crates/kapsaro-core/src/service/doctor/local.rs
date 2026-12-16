@@ -31,9 +31,9 @@ pub(super) struct LocalInput<'a> {
     pub(super) member_handle: &'a Result<Option<String>>,
     pub(super) ci: &'a DoctorCiReadiness,
     pub(super) strict: &'a DoctorStrictKeyChecking,
-    /// The opened workspaces. One that lies inside the local state root is
-    /// judged by its own checks, never as local state.
-    pub(super) workspace_roots: Vec<&'a Path>,
+    /// The opened global workspaces. One that lies inside the local state
+    /// root is judged by workspace.files, never as local state.
+    pub(super) global_roots: Vec<&'a Path>,
 }
 
 /// What the local state checks read, for the workspace checks and the report.
@@ -68,7 +68,7 @@ struct KeyReading {
 
 pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_>) -> LocalReading {
     let home = check_device_home(log, input.local_state);
-    let nested: Vec<&Path> = (input.workspace_roots.iter().copied())
+    let nested: Vec<&Path> = (input.global_roots.iter().copied())
         .filter(|root| is_nested_below(root, input.local_state))
         .collect();
     check_device_files(log, &home, &nested);
@@ -109,8 +109,8 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
     }
 }
 
-/// Whether a workspace lies strictly inside the local state root, so the
-/// local walk leaves its tree alone.
+/// Whether a global workspace lies strictly inside the local state root, so
+/// the local walk leaves its tree to workspace.files.
 fn is_nested_below(workspace: &Path, local_state: &Result<LocalStateSession>) -> bool {
     let Ok(session) = local_state else {
         return false;

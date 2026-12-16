@@ -111,7 +111,7 @@ pub(super) fn assemble_issues(input: &AssemblyInput<'_>) -> (Vec<DoctorIssue>, V
             continue;
         };
         let workspace = input.workspace_of(check);
-        match read_finding(finding, input.view(workspace), input.reader) {
+        match build_reading(finding, input.view(workspace), input.reader) {
             Some(Reading::Issue(kind)) => {
                 add_draft(&mut issues, kind, workspace, index, merge_issue)
             }
@@ -157,7 +157,7 @@ fn collect_membership_drafts<'a>(
 /// to-do on members or stores is someone else's and becomes a note. A store
 /// that leaves out the environment key itself is the key's own must fix, so
 /// it joins that issue instead of being said again as a note.
-fn read_finding(
+fn build_reading(
     finding: &DoctorFinding,
     view: Option<&WorkspaceView>,
     reader: &DoctorKeySummary,

@@ -235,7 +235,7 @@ fn check_artifact(
         active_members,
     ));
     if let (Some(env_key), Some(facts)) = (env_key, facts.as_mut()) {
-        let check = env_key.evaluate(&store, facts, &content, &proof);
+        let check = env_key.evaluate_access(&store, facts, &content, &proof);
         facts.env_key_readable = check.outcome == CheckOutcome::Ok;
         checks.push(check);
     }

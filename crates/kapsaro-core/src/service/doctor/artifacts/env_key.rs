@@ -77,7 +77,7 @@ impl<'a> EnvKeyRules<'a> {
     /// The key has to be a recipient before anything else matters. Past that,
     /// the store is judged by the trust service exactly as a read judges it:
     /// a refusal no approval lifts, keys still to approve, or a clean read.
-    pub(super) fn evaluate(
+    pub(super) fn evaluate_access(
         &self,
         store: &StoreUnderCheck<'_>,
         facts: &StoreFacts,

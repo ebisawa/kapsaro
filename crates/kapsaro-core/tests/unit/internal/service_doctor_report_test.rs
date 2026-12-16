@@ -818,8 +818,13 @@ fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict
         };
         let expected = CheckOutcome::Finding(DoctorFinding::Issue(rejected.into()));
         assert_eq!(env_key_check(&report).outcome, expected, "strict: {strict}");
-        assert!(
-            env_key_check(&report).reason_line().is_some(),
+        let reason = env_key_check(&report).reason_line().unwrap_or_default();
+        assert_eq!(
+            reason,
+            format!(
+                "Signer is not in active members; signer: {ALICE}; kid: {}",
+                kid_of(ALICE)
+            ),
             "strict: {strict}"
         );
         assert_eq!(report.workspaces()[0].secrets.readable, 0);

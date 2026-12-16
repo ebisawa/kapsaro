@@ -169,11 +169,21 @@ fn build_unreadable_check(store: &StoreUnderCheck<'_>, issue: SecretIssue) -> Do
     )
 }
 
-/// A read would fail outright, with the error that names the rule it breaks.
+/// A read would fail outright; the error that names the rule it breaks is
+/// the reason, joined into the one line a detail is shown on.
 fn build_rejected_check(store: &StoreUnderCheck<'_>, error: &Error) -> DoctorCheck {
     let stores = vec![store.name.clone()];
     build_unreadable_check(store, SecretIssue::EnvKeyRejected { stores })
-        .with_reason(error.format_user_message())
+        .with_reason(format_one_line(error.format_user_message()))
+}
+
+/// Join the lines of an error message into clauses of one line.
+fn format_one_line(message: &str) -> String {
+    let clauses: Vec<&str> = (message.lines())
+        .map(|line| line.trim().trim_end_matches('.'))
+        .filter(|line| !line.is_empty())
+        .collect();
+    clauses.join("; ")
 }
 
 fn build_unjudged_check(store: &StoreUnderCheck<'_>, reason: &str) -> DoctorCheck {

@@ -110,5 +110,6 @@ fn derive_workspace_code(issue: &WorkspaceIssue) -> &'static str {
         WorkspaceIssue::GlobalPermissionsExposed { .. } => "global_workspace_exposed",
         WorkspaceIssue::GlobalForeignOwner { .. } => "global_workspace_foreign_owner",
         WorkspaceIssue::GlobalEntryUnsafe { .. } => "global_workspace_unsafe_entry",
+        WorkspaceIssue::GlobalNested { .. } => "global_workspace_nested",
     }
 }

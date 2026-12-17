@@ -18,7 +18,7 @@ use super::device::build_ancestry_checks;
 use super::files::build_local_file_check;
 use super::finding::{
     DeviceIssue, DoctorArea, DoctorIssueKind, DoctorNoteKind, KeyIssue, MemberIssue, SecretIssue,
-    Severity, UnsafeEntryReason, WorkspaceIssue,
+    Severity, TreeNesting, UnsafeEntryReason, WorkspaceIssue,
 };
 use super::issues::{assemble_issues, AssemblyInput, DoctorIssue, DoctorNote};
 use super::reader::DoctorKeySource;
@@ -37,6 +37,7 @@ use super::{DoctorSelection, DoctorWorkspaceResolution, DoctorWorkspaceSource};
 use crate::error::Error;
 use crate::model::kv_enc::header::KvWrap;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
+use crate::service::config::LocalStateSession;
 use crate::service::doctor::types::CheckOutcome;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::permission::{
@@ -760,15 +761,62 @@ fn test_unusable_global_member_file_is_the_issue_the_secrets_row_points_at() {
     );
 }
 
-/// 7d: a global workspace inside the local state root is judged once, by
-/// workspace.files.
+/// A staged entry name, as an interrupted write leaves behind.
+const STAGED_FILE: &str = ".public.json.tmp.3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+/// The workspace.target issue about a global workspace and the local state
+/// root nesting as `nesting`, after checking it is the report's one issue.
+fn assert_nested_layout_issue(report: &DoctorReport, nesting: TreeNesting) -> &DoctorIssue {
+    assert_single_issue(report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Workspace(WorkspaceIssue::GlobalNested { nesting: found, .. })
+                if *found == nesting
+        )
+    })
+}
+
+/// The checks that read the global workspace stay out, and its areas point
+/// at the layout issue.
+fn assert_global_workspace_withheld(report: &DoctorReport, issue: &DoctorIssue) {
+    for id in [
+        CheckId::WorkspaceFiles,
+        CheckId::WorkspaceLayout,
+        CheckId::MembersFiles,
+        CheckId::SecretsListing,
+    ] {
+        let [check] = checks_of(report, id)[..] else {
+            panic!("{id}: {:#?}", report.checks());
+        };
+        assert_eq!(check.blocked_by.as_deref(), Some(&issue.checks[..]), "{id}");
+    }
+    for area in [
+        DoctorArea::Workspace,
+        DoctorArea::Members,
+        DoctorArea::Secrets,
+    ] {
+        assert_eq!(
+            area_numbers(report, area, issue.workspace),
+            vec![issue.number],
+            "{area:?}"
+        );
+    }
+}
+
+/// 7d: a global workspace inside the local state root is a layout kapsaro
+/// does not expect, which workspace.target must fix. Nothing reads the
+/// global workspace, and the local state checks do not walk its tree: an
+/// entry others can read and a staged entry below it go unreported.
 #[test]
-fn test_global_workspace_nested_in_local_state_is_judged_once() {
+fn test_global_workspace_inside_local_state_is_one_target_issue() {
     let scene = Scene::new(&[ALICE]);
     let global = scene.home.path().join(".kapsaro");
     scene.copy_workspace_as_global(&global);
-    let readable = global.join("members/active").join(format!("{ALICE}.json"));
-    set_mode(&readable, 0o644);
+    set_mode(
+        &global.join("members/active").join(format!("{ALICE}.json")),
+        0o644,
+    );
+    fs::write(global.join(STAGED_FILE), "staged").unwrap();
     let mut request = scene.build_request(
         DoctorWorkspaceSource::Global,
         Ok(Some(ALICE.to_string())),
@@ -776,15 +824,37 @@ fn test_global_workspace_nested_in_local_state_is_judged_once() {
     );
     request.workspaces = vec![scene.open_global(&global)];
 
-    let report = super::execute_doctor_command(request).unwrap();
+    let report = execute_doctor(request);
 
-    assert_single_issue(&report, Severity::ToDo, |kind| {
-        *kind
-            == WorkspaceIssue::GlobalPermissionsExposed {
-                path: readable.clone(),
-            }
-            .into()
-    });
+    let issue = assert_nested_layout_issue(&report, TreeNesting::GlobalInLocalState);
+    assert_global_workspace_withheld(&report, issue);
+}
+
+/// 7e: a local state root inside the global workspace is the same layout;
+/// sharing the global workspace would carry the keys along. The local state
+/// checks still judge the local state tree, which is all their own.
+#[test]
+fn test_local_state_inside_global_workspace_is_one_target_issue() {
+    let scene = Scene::new(&[ALICE]);
+    let outer = TempDir::new().unwrap();
+    let global = outer.path().join(".kapsaro");
+    scene.copy_workspace_as_global(&global);
+    let home = global.join("state");
+    scene.copy_home_to(&home);
+    let mut request = scene.build_request(
+        DoctorWorkspaceSource::Global,
+        Ok(Some(ALICE.to_string())),
+        DoctorCiReadiness::Inactive,
+    );
+    request.local_state = LocalStateSession::open(home);
+    request.workspaces = vec![scene.open_global(&global)];
+
+    let report = execute_doctor(request);
+
+    let issue = assert_nested_layout_issue(&report, TreeNesting::LocalStateInGlobal);
+    assert_global_workspace_withheld(&report, issue);
+    assert!(!is_blocked(&report, CheckId::DeviceFiles));
+    assert!(!is_blocked(&report, CheckId::KeyPair));
 }
 
 /// 2r: a reader removed from the members whom an older store still lists

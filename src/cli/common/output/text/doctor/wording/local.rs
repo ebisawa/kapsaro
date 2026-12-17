@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use kapsaro_core::api::doctor::types::{
-    DeviceIssue, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    DeviceIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
 use super::{FixedWording, IssueWording, WordingContext};
@@ -88,6 +88,39 @@ pub(super) fn build_workspace_wording(
         WorkspaceIssue::GlobalForeignOwner { path } => build_foreign_owner_wording(context, path),
         WorkspaceIssue::GlobalEntryUnsafe { path, reason } => {
             build_unsafe_entry_wording(context, path, *reason, GLOBAL_WORKSPACE)
+        }
+        WorkspaceIssue::GlobalNested {
+            path,
+            local_state,
+            nesting,
+        } => build_nested_wording(context, path, local_state, *nesting),
+    }
+}
+
+/// No command moves a tree for the reader, so the explanation says which one
+/// has to move out of the other.
+fn build_nested_wording(
+    context: &WordingContext<'_>,
+    global: &Path,
+    local_state: &Path,
+    nesting: TreeNesting,
+) -> IssueWording {
+    let paths = &context.text.paths;
+    let (global, local_state) = (paths.format_home(global), paths.format_home(local_state));
+    match nesting {
+        TreeNesting::LocalStateInGlobal => {
+            IssueWording::new("Your local state is inside the global workspace")
+                .explain(format!(
+                    "Sharing or backing up {global} would carry your private keys too."
+                ))
+                .phrase("holds your local state")
+        }
+        TreeNesting::GlobalInLocalState => {
+            IssueWording::new("The global workspace is inside your local state")
+                .explain(format!(
+                    "Keep {global} outside your local state at {local_state}."
+                ))
+                .phrase("lies inside your local state")
         }
     }
 }

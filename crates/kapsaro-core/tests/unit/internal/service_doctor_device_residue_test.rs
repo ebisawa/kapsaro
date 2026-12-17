@@ -232,7 +232,7 @@ fn test_a_root_the_file_check_found_unusable_is_not_searched() {
         PermissionViolation::for_test(home.path(), PermissionViolationKind::ForeignOwner, None);
     let finding = log.record(build_local_file_check(&foreign, false));
 
-    check_device_residue(&mut log, &Ok(&session));
+    check_device_residue(&mut log, &Ok(&session), &[]);
 
     let residue: Vec<&DoctorCheck> = (log.checks().iter())
         .filter(|check| check.id == CheckId::DeviceResidue)

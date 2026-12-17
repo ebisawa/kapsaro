@@ -288,5 +288,11 @@ fn build_workspace_subjects(issue: &WorkspaceIssue) -> Vec<SubjectOutput<'_>> {
         | WorkspaceIssue::GlobalPermissionsExposed { path }
         | WorkspaceIssue::GlobalForeignOwner { path }
         | WorkspaceIssue::GlobalEntryUnsafe { path, .. } => vec![build_path_buf_subject(path)],
+        WorkspaceIssue::GlobalNested {
+            path, local_state, ..
+        } => vec![
+            build_path_buf_subject(path),
+            build_path_buf_subject(local_state),
+        ],
     }
 }

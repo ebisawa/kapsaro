@@ -863,16 +863,23 @@ const MAX_LOCAL_STATE_TREE_DEPTH: usize = 6;
 #[cfg(unix)]
 const MAX_LOCAL_STATE_TREE_ENTRIES: usize = 1024;
 
-/// Collect violations across the whole local state tree below `root`.
+/// Collect violations across the whole local state tree below `root`,
+/// leaving the entries at `skipped` and everything below them unread.
 ///
 /// Walking from the opened root keeps every entry kapsaro owns in scope, the
 /// configuration and the trust store included, without naming them one by one.
+/// A skipped entry is another tree that happens to lie below the root, such
+/// as a global workspace, so the walk neither judges it nor spends its entry
+/// budget on it.
 #[cfg(unix)]
-pub(crate) fn collect_local_state_tree_violations<D>(root: &D) -> Vec<PermissionViolation>
+pub(crate) fn collect_local_state_tree_violations<D>(
+    root: &D,
+    skipped: &[&Path],
+) -> Vec<PermissionViolation>
 where
     D: DirectoryFd,
 {
-    let mut walk = LocalStateTreeWalk::new();
+    let mut walk = LocalStateTreeWalk::new(skipped);
     walk.inspect_root(root);
     walk.finish(root.path())
 }
@@ -891,17 +898,20 @@ struct LocalStateTreeWalk {
     reached_limit: Option<ScanLimit>,
     effective_uid: u32,
     base: DisplayBase,
+    /// Entries the walk leaves unread, with everything below them.
+    skipped: Vec<PathBuf>,
 }
 
 #[cfg(unix)]
 impl LocalStateTreeWalk {
-    fn new() -> Self {
+    fn new(skipped: &[&Path]) -> Self {
         Self {
             violations: Vec::new(),
             remaining_entries: MAX_LOCAL_STATE_TREE_ENTRIES,
             reached_limit: None,
             effective_uid: effective_uid(),
             base: DisplayBase::resolve(),
+            skipped: skipped.iter().map(|path| path.to_path_buf()).collect(),
         }
     }
 
@@ -985,6 +995,9 @@ impl LocalStateTreeWalk {
         }
         let mut descendable = Vec::new();
         for child in scanned.entries {
+            if self.skipped.contains(&child.name().path_under(dir)) {
+                continue;
+            }
             self.spend_entry();
             descendable.extend(self.inspect_child(dir, child));
         }
@@ -1189,7 +1202,7 @@ pub(crate) fn judge_scanned_children<D>(
 where
     D: DirectoryFd,
 {
-    let mut walk = LocalStateTreeWalk::new();
+    let mut walk = LocalStateTreeWalk::new(&[]);
     let mut descendable = Vec::new();
     for child in children {
         descendable.extend(walk.inspect_child(dir, child).map(|pending| pending.name));

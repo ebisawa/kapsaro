@@ -224,6 +224,12 @@ impl Scene {
         restrict_tree(global);
     }
 
+    /// Copy the local state to `home`, kept owner-only as kapsaro keeps it.
+    pub(crate) fn copy_home_to(&self, home: &Path) {
+        copy_dir(self.home.path(), home);
+        restrict_tree(home);
+    }
+
     pub(crate) fn open_global(&self, path: &Path) -> DoctorWorkspaceResolution {
         DoctorWorkspaceResolution::Selection {
             access: WorkspaceAccess::open(path, WorkspaceKind::Global).unwrap(),

@@ -3,7 +3,7 @@
 
 use kapsaro_core::api::doctor::types::{
     DeviceIssue, DoctorIssueKind, DoctorMemberKey, KeyIssue, MemberIssue, OverallState,
-    SecretIssue, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    SecretIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
 use super::{issue, Parts, LOCAL_STATE, PROJECT, WORKSPACE};
@@ -236,6 +236,16 @@ fn workspace_kinds() -> Vec<WorkspaceIssue> {
         WorkspaceIssue::GlobalEntryUnsafe {
             path: global,
             reason: UnsafeEntryReason::Replaced,
+        },
+        WorkspaceIssue::GlobalNested {
+            path: "/home/alice/.kapsaro".into(),
+            local_state: "/home/alice/.kapsaro/state".into(),
+            nesting: TreeNesting::LocalStateInGlobal,
+        },
+        WorkspaceIssue::GlobalNested {
+            path: "/home/alice/.kapsaro".into(),
+            local_state: "/home/alice".into(),
+            nesting: TreeNesting::GlobalInLocalState,
         },
     ]
 }

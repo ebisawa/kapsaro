@@ -595,18 +595,33 @@ fn workspace_rows() -> Vec<Row> {
     };
     let target = |resolution: &DoctorWorkspaceResolution, config: Gate<()>| {
         only(record(|log| {
-            drop(check_workspace_target(log, resolution, &config))
+            let _ = check_workspace_target(log, resolution, None, &config);
+        }))
+    };
+    let global_selection = DoctorWorkspaceResolution::Selection {
+        access: open_workspace(workspace.path(), WorkspaceKind::Global),
+        source: DoctorWorkspaceSource::Global,
+    };
+    let nested_target = |local_root: &Path| {
+        only(record(|log| {
+            let _ = check_workspace_target(log, &global_selection, Some(local_root), &Ok(()));
         }))
     };
     let global_access = open_workspace(workspace.path(), WorkspaceKind::Global);
     let files = only(record(|log| {
-        check_workspace_files(log, &global_access, None)
+        check_workspace_files(log, &Ok(&global_access))
     }));
     let regular = open_workspace(workspace.path(), WorkspaceKind::Regular);
-    let layout = only(record(|log| drop(check_workspace_layout(log, &regular))));
+    let layout = only(record(|log| {
+        drop(check_workspace_layout(log, &Ok(&regular)))
+    }));
     let incomplete_dir = TempDir::new().unwrap();
     let incomplete = open_workspace(incomplete_dir.path(), WorkspaceKind::Regular);
-    let missing_layout = only(record(|log| drop(check_workspace_layout(log, &incomplete))));
+    let missing_layout = only(record(|log| {
+        drop(check_workspace_layout(log, &Ok(&incomplete)))
+    }));
+    let gitless =
+        |access: &WorkspaceAccess| only(record(|log| check_workspace_gitless(log, &Ok(access))));
     let checkout = TempDir::new().unwrap();
     fs::create_dir(checkout.path().join(".git")).unwrap();
     fs::create_dir(checkout.path().join("workspace")).unwrap();
@@ -617,6 +632,16 @@ fn workspace_rows() -> Vec<Row> {
             "target: selected",
             id(CheckId::WorkspaceTarget, Clean),
             target(&selection, Ok(())),
+        ),
+        row(
+            "target: global workspace inside the local state",
+            id(CheckId::WorkspaceTarget, MustFix),
+            nested_target(workspace.path().parent().unwrap()),
+        ),
+        row(
+            "target: local state inside the global workspace",
+            id(CheckId::WorkspaceTarget, MustFix),
+            nested_target(&workspace.path().join("state")),
         ),
         row(
             "target: none auto-detected",
@@ -701,17 +726,17 @@ fn workspace_rows() -> Vec<Row> {
         row(
             "gitless: regular workspace outside Git",
             id(CheckId::WorkspaceGitless, Note),
-            check_workspace_gitless(&regular),
+            gitless(&regular),
         ),
         row(
             "gitless: regular workspace inside Git",
             id(CheckId::WorkspaceGitless, Clean),
-            check_workspace_gitless(&in_git),
+            gitless(&in_git),
         ),
         row(
             "gitless: global workspace",
             id(CheckId::WorkspaceGitless, Clean),
-            check_workspace_gitless(&global_access),
+            gitless(&global_access),
         ),
     ]
 }

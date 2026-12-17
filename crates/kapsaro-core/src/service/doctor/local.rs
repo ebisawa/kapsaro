@@ -17,6 +17,7 @@ use super::device::{
     check_device_config, check_device_files, check_device_home, check_device_residue,
     check_device_runner, check_device_strict, check_device_trust_store, TrustStoreInput,
 };
+use super::finding::TreeNesting;
 use super::key::{
     build_unused_keystore_checks, check_key_env, check_key_keystore, check_key_member,
     check_key_pair, check_reader_key_expiry, KeystoreInput,
@@ -24,6 +25,7 @@ use super::key::{
 use super::reader::DoctorKeySource;
 use super::summary::DoctorKeyExpiry;
 use super::types::{Blockers, DoctorCheckLog, Gate};
+use super::workspace::find_tree_nesting;
 
 /// What the local state checks need from the caller.
 pub(super) struct LocalInput<'a> {
@@ -31,8 +33,9 @@ pub(super) struct LocalInput<'a> {
     pub(super) member_handle: &'a Result<Option<String>>,
     pub(super) ci: &'a DoctorCiReadiness,
     pub(super) strict: &'a DoctorStrictKeyChecking,
-    /// The opened global workspaces. One that lies inside the local state
-    /// root is judged by workspace.files, never as local state.
+    /// The opened global workspaces. The local state checks do not walk the
+    /// tree of one that lies inside the local state root; workspace.target
+    /// reports that layout.
     pub(super) global_roots: Vec<&'a Path>,
 }
 
@@ -68,12 +71,10 @@ struct KeyReading {
 
 pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_>) -> LocalReading {
     let home = check_device_home(log, input.local_state);
-    let nested: Vec<&Path> = (input.global_roots.iter().copied())
-        .filter(|root| is_nested_below(root, input.local_state))
-        .collect();
+    let nested = collect_nested_globals(&input);
     check_device_files(log, &home, &nested);
     let config = check_device_config(log, &home);
-    check_device_residue(log, &home);
+    check_device_residue(log, &home, &nested);
     let key = match input.ci {
         DoctorCiReadiness::Inactive => {
             collect_keystore_key(log, &home, &config, input.member_handle)
@@ -109,13 +110,17 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
     }
 }
 
-/// Whether a global workspace lies strictly inside the local state root, so
-/// the local walk leaves its tree to workspace.files.
-fn is_nested_below(workspace: &Path, local_state: &Result<LocalStateSession>) -> bool {
-    let Ok(session) = local_state else {
-        return false;
+/// The global workspaces that lie inside the local state root, whose trees
+/// the local state checks leave unwalked.
+fn collect_nested_globals<'a>(input: &LocalInput<'a>) -> Vec<&'a Path> {
+    let Ok(session) = input.local_state else {
+        return Vec::new();
     };
-    workspace != session.base_dir() && workspace.starts_with(session.base_dir())
+    (input.global_roots.iter().copied())
+        .filter(|root| {
+            find_tree_nesting(root, session.base_dir()) == Some(TreeNesting::GlobalInLocalState)
+        })
+        .collect()
 }
 
 fn collect_keystore_key(

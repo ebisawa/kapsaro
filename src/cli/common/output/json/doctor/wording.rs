@@ -6,7 +6,7 @@
 
 use kapsaro_core::api::doctor::types::{
     DeviceIssue, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue, MemberIssue,
-    SecretIssue, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    SecretIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
 /// The headline of an issue and the sentence that explains it.
@@ -345,6 +345,31 @@ fn format_workspace_text(issue: &WorkspaceIssue) -> IssueText {
         WorkspaceIssue::GlobalEntryUnsafe { path, reason } => build_issue_text(
             format!("kapsaro can't vouch for {}", path.display()),
             format_unsafe_entry_reason(*reason),
+        ),
+        WorkspaceIssue::GlobalNested {
+            path,
+            local_state,
+            nesting: TreeNesting::LocalStateInGlobal,
+        } => build_issue_text(
+            "The local state lies inside the global workspace",
+            format!(
+                "{} lies inside {}. Sharing or backing up the global workspace would carry \
+                 the private keys and approvals in the local state.",
+                local_state.display(),
+                path.display()
+            ),
+        ),
+        WorkspaceIssue::GlobalNested {
+            path,
+            local_state,
+            nesting: TreeNesting::GlobalInLocalState,
+        } => build_issue_text(
+            "The global workspace lies inside the local state",
+            format!(
+                "{} lies inside {}. Keep the global workspace outside the local state.",
+                path.display(),
+                local_state.display()
+            ),
         ),
     }
 }

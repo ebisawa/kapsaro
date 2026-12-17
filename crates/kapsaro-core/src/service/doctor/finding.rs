@@ -567,6 +567,22 @@ pub enum WorkspaceIssue {
         path: PathBuf,
         reason: UnsafeEntryReason,
     },
+    /// The global workspace at `path` and the local state root at
+    /// `local_state` lie one inside the other.
+    GlobalNested {
+        path: PathBuf,
+        local_state: PathBuf,
+        nesting: TreeNesting,
+    },
+}
+
+/// Which of the global workspace and the local state root holds the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeNesting {
+    /// The global workspace lies inside the local state root.
+    GlobalInLocalState,
+    /// The local state root lies inside the global workspace, or is its root.
+    LocalStateInGlobal,
 }
 
 impl WorkspaceIssue {
@@ -579,7 +595,8 @@ impl WorkspaceIssue {
             | Self::Incomplete { .. }
             | Self::GlobalWritable { .. }
             | Self::GlobalForeignOwner { .. }
-            | Self::GlobalEntryUnsafe { .. } => Severity::MustFix,
+            | Self::GlobalEntryUnsafe { .. }
+            | Self::GlobalNested { .. } => Severity::MustFix,
         }
     }
 
@@ -591,7 +608,8 @@ impl WorkspaceIssue {
             | Self::GlobalWritable { .. }
             | Self::GlobalPermissionsExposed { .. }
             | Self::GlobalForeignOwner { .. }
-            | Self::GlobalEntryUnsafe { .. } => false,
+            | Self::GlobalEntryUnsafe { .. }
+            | Self::GlobalNested { .. } => false,
         }
     }
 }

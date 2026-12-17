@@ -210,7 +210,7 @@ If you prefer not to use an SSH agent, Kapsaro can sign directly using `ssh-keyg
 
 ### Use a Global Workspace Across Projects
 
---global (short form -g) selects .kapsaro/ directly under HOME as captured when the command starts. The same HOME selects the same store from different Git repositories and outside Git. Set HOME to a non-empty absolute path. --home and KAPSARO_HOME select the local keys, configuration, and approval records; they do not change the global workspace location.
+--global (short form -g) selects .kapsaro/ directly under HOME as captured when the command starts. The same HOME selects the same store from different Git repositories and outside Git. Set HOME to a non-empty absolute path. --home and KAPSARO_HOME select the local keys, configuration, and approval records; they do not change the global workspace location. Keep the two apart. If one lies inside the other, sharing or backing up the outer directory carries the inner one with it, and with the local state inside, that includes your private keys. doctor reports either layout as a must-fix issue and does not check that global workspace.
 
 Prepare an Ed25519 SSH key before initialization. This example saves a value and checks decryption without printing secrets.
 
@@ -1031,6 +1031,7 @@ The checks cover:
 - Local keystore readiness and active private key access
 - Local trust store approvals
 - Permissions and ownership under `<KAPSARO_HOME>` and in the global workspace
+- Whether the local state and the global workspace lie one inside the other
 - Temporary files left by interrupted writes
 - Integrity and signatures of encrypted files under `.kapsaro/secrets/`
 - The environment key when `KAPSARO_PRIVATE_KEY` is configured, and the value of `KAPSARO_STRICT_KEY_CHECKING`

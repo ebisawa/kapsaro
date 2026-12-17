@@ -106,8 +106,8 @@ fn require_home<'a>(
 ///
 /// The ancestry is inspected even when the root does not exist, because a
 /// directory another user can write is why the root may be missing or wrong.
-/// A global workspace nested inside the root is left to workspace.files, so
-/// each entry is judged once.
+/// The tree of a global workspace nested inside the root is not walked: it
+/// is not local state, and workspace.target reports the layout.
 pub(super) fn check_device_files(
     log: &mut DoctorCheckLog,
     home: &Gate<&LocalStateSession>,
@@ -185,9 +185,7 @@ pub(super) fn build_ancestry_checks(
 /// loader refuses it under.
 fn collect_tree_checks(root: &AnchoredDir, nested: &[&Path]) -> Vec<DoctorCheck> {
     let keystore_root = get_keystore_root_from_base(root.path());
-    let in_workspace = |path: &Path| nested.iter().any(|workspace| path.starts_with(workspace));
-    (collect_local_state_tree_violations(root).iter())
-        .filter(|violation| !in_workspace(violation.path()))
+    (collect_local_state_tree_violations(root, nested).iter())
         .map(|violation| {
             let private_key = is_private_key_file_path(&keystore_root, violation.path());
             build_local_file_check(violation, private_key)
@@ -239,8 +237,14 @@ pub(super) fn build_configuration_check(path: &Path, loaded: crate::Result<()>) 
 ///
 /// A root device.files found unusable is not searched: what lies below it is
 /// whatever the account controlling it put there, so a name shaped like a
-/// staged write is no unfinished write of the reader's to remove.
-pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalStateSession>) {
+/// staged write is no unfinished write of the reader's to remove. Neither is
+/// the tree of a global workspace nested inside the root, which is not local
+/// state.
+pub(super) fn check_device_residue(
+    log: &mut DoctorCheckLog,
+    home: &Gate<&LocalStateSession>,
+    nested: &[&Path],
+) {
     let Ok(session) = require_home(log, home, CheckId::DeviceResidue, LOCAL_STATE) else {
         return;
     };
@@ -251,8 +255,9 @@ pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalS
     }
     match session.home() {
         Some(root) => {
-            let unusable = collect_unusable_paths(log.checks());
-            log.extend(residue::check_local_state_write_residue(root, &unusable))
+            let mut skipped = collect_unusable_paths(log.checks());
+            skipped.extend(nested.iter().map(|path| path.to_path_buf()));
+            log.extend(residue::check_local_state_write_residue(root, &skipped))
         }
         None => log.extend([residue::build_no_residue_check(session.base_dir())]),
     }

@@ -40,22 +40,23 @@ const MAX_RESIDUE_ENTRIES: usize = 1024;
 /// Normal readers ignore internal staging names, so doctor owns reporting the
 /// residue and the recovery action.
 ///
-/// A directory device.files judged unusable is not entered: that finding is
-/// already the issue about it, and the search would only repeat it as a gap.
+/// The directories in `skipped` are not entered: one device.files judged
+/// unusable is already the issue about it, and the search would only repeat
+/// it as a gap; a global workspace nested in the root is not local state.
 pub(super) fn check_local_state_write_residue(
     root: &AnchoredDir,
-    unusable: &[PathBuf],
+    skipped: &[PathBuf],
 ) -> Vec<DoctorCheck> {
-    let search = search_residue(root, ResidueLimits::DEFAULT, unusable);
+    let search = search_residue(root, ResidueLimits::DEFAULT, skipped);
     build_residue_checks(root.path(), &search)
 }
 
 /// Search the tree below `root` under the bounds `limits` names.
-fn search_residue<D>(root: &D, limits: ResidueLimits, unusable: &[PathBuf]) -> ResidueSearch
+fn search_residue<D>(root: &D, limits: ResidueLimits, skipped: &[PathBuf]) -> ResidueSearch
 where
     D: DirectoryFd,
 {
-    let mut search = ResidueSearch::new(limits, unusable.to_vec());
+    let mut search = ResidueSearch::new(limits, skipped.to_vec());
     search.walk(root, 0);
     search
 }
@@ -195,18 +196,18 @@ struct ResidueSearch {
     remaining_entries: usize,
     gap: Option<ResidueScanGap>,
     limits: ResidueLimits,
-    /// Directories another check already found unusable, left unentered.
-    unusable: Vec<PathBuf>,
+    /// Directories the search leaves unentered.
+    skipped: Vec<PathBuf>,
 }
 
 impl ResidueSearch {
-    fn new(limits: ResidueLimits, unusable: Vec<PathBuf>) -> Self {
+    fn new(limits: ResidueLimits, skipped: Vec<PathBuf>) -> Self {
         Self {
             found: Vec::new(),
             remaining_entries: limits.max_entries,
             gap: None,
             limits,
-            unusable,
+            skipped,
         }
     }
 
@@ -258,7 +259,7 @@ impl ResidueSearch {
             self.found.push(name.path_under(dir));
             return;
         }
-        if child_type != ChildType::Directory || self.unusable.contains(&name.path_under(dir)) {
+        if child_type != ChildType::Directory || self.skipped.contains(&name.path_under(dir)) {
             return;
         }
         if depth + 1 >= self.limits.max_depth {

@@ -26,6 +26,7 @@ use super::secrets::{
 use super::types::{DoctorCheckLog, DoctorSubject, Gate};
 use super::workspace::{
     check_workspace_files, check_workspace_gitless, check_workspace_layout, check_workspace_target,
+    TargetReading,
 };
 use super::DoctorWorkspaceResolution;
 
@@ -67,10 +68,16 @@ pub(super) fn collect_workspace(
     (target, global): (usize, bool),
     context: &WorkspaceContext<'_>,
 ) -> Option<WorkspaceView> {
-    let access = check_workspace_target(log, resolution, &context.local.config).ok()?;
-    check_workspace_files(log, access, context.local.home.as_deref());
-    let layout = check_workspace_layout(log, access);
-    log.record(check_workspace_gitless(access));
+    let local = context.local;
+    let access = match check_workspace_target(log, resolution, local.home.as_deref(), &local.config)
+    {
+        TargetReading::Open(access) => Ok(access),
+        TargetReading::Withheld(blockers) => Err(blockers),
+        TargetReading::Absent => return None,
+    };
+    check_workspace_files(log, &access);
+    let layout = check_workspace_layout(log, &access);
+    check_workspace_gitless(log, &access);
     let files = check_members_files(log, &layout);
     let members = collect_member_checks(log, &files, context);
     let (discovered, stores) = collect_store_checks(log, &layout, &files, &members, context);

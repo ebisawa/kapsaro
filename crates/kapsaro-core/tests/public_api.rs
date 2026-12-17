@@ -1083,7 +1083,8 @@ mod every_public_name {
         DoctorStoreReaders as _, DoctorSubject as _, DoctorTarget as _, DoctorTargetKind as _,
         DoctorWorkspaceSummary as _, IssueStage as _, KeyIssue as _, MemberIssue as _,
         MemberRoster as _, OverallState as _, ReaderRole as _, RosterMember as _, SecretIssue as _,
-        Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
+        Severity as _, TreeNesting as _, TrustStoreFault as _, UnsafeEntryReason as _,
+        WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, format_command_path as _, DoctorCiReadiness as _,

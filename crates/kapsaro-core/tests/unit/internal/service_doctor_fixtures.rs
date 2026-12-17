@@ -14,6 +14,7 @@ use crate::api::trust::{ApprovalConflictHandling, LocalTrustStore, TrustApproval
 use crate::crypto::kem::{X25519_ENC_SIZE, XWING_ENC_SIZE};
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
+use crate::feature::trust::judgment::TrustIdentity;
 use crate::feature::trust::signature::sign_trust_store;
 use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::token::TokenCodec;
@@ -24,6 +25,7 @@ use crate::io::keystore::paths::{
 use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::kv_enc::header::KvWrap;
+use crate::model::public_key::PublicKey;
 use crate::model::trust_store::TrustStoreProtected;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
@@ -47,8 +49,8 @@ use crate::test_support::storage::keystore::storage::load_public_key;
 use crate::test_support::storage::trust::store::save_trust_store;
 use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
 use crate::test_utils::{
-    load_fixture_public_key, restrict_local_state_file, setup_member_key_context,
-    setup_member_key_context_at, setup_test_workspace_from_fixtures,
+    add_member_to_keystore, load_fixture_public_key, restrict_local_state_file,
+    setup_member_key_context, setup_member_key_context_at, setup_test_workspace_from_fixtures,
 };
 use tempfile::TempDir;
 
@@ -95,6 +97,29 @@ impl Scene {
         .unwrap();
     }
 
+    /// Give `member` a new key, active in the keystore and in members/active,
+    /// and return the kid of the key it replaces, which the keystore keeps.
+    pub(crate) fn rotate_key(&self, member: &str) -> String {
+        let keystore_root = self.home.path().join("keys");
+        let former = load_active_kid(member, &keystore_root).unwrap().unwrap();
+        let kid = add_member_to_keystore(self.home.path(), member);
+        set_active_kid(member, &kid, &keystore_root).unwrap();
+        let public_key = load_public_key(&keystore_root, member, &kid).unwrap();
+        fs::write(
+            self.member_file(member),
+            serde_json::to_vec(&public_key).unwrap(),
+        )
+        .unwrap();
+        former
+    }
+
+    /// The public key `member` reads with: the one active in the keystore.
+    pub(crate) fn load_active_public_key(&self, member: &str) -> PublicKey {
+        let keystore_root = self.home.path().join("keys");
+        let kid = load_active_kid(member, &keystore_root).unwrap().unwrap();
+        load_public_key(&keystore_root, member, &kid).unwrap()
+    }
+
     pub(crate) fn remove_member(&self, member: &str) {
         fs::remove_file(self.member_file(member)).unwrap();
     }
@@ -137,6 +162,18 @@ impl Scene {
         };
         let document = sign_trust_store(&protected, key_ctx.signing_key(), key_ctx.kid()).unwrap();
         save_trust_store(&self.trust_path(owner), &document).unwrap();
+    }
+
+    /// Write a store `signer` signs with the key `kid` names rather than their
+    /// active key, for the recipients' active keys.
+    pub(crate) fn write_store_signed_with(
+        &self,
+        name: &str,
+        signer: (&str, &str),
+        recipients: &[&str],
+    ) {
+        let content = encrypt_store_signed_with(self.home.path(), signer, recipients, |_| ());
+        fs::write(self.store_path(name), content).unwrap();
     }
 
     pub(crate) fn write_store(&self, name: &str, signer: &str, recipients: &[&str]) {
@@ -242,9 +279,11 @@ impl Scene {
         execute_doctor(self.build_env_key_request(member, strict))
     }
 
-    /// The request of a runner reading with `member`'s key from the environment.
+    /// The request of a runner reading with `member`'s active key from the
+    /// environment.
     pub(crate) fn build_env_key_request(&self, member: &str, strict: bool) -> DoctorRequest {
-        let ci = DoctorCiReadiness::active(Ok(env_identity(member)));
+        let identity = identify_env_key(&self.load_active_public_key(member));
+        let ci = DoctorCiReadiness::active(Ok(identity));
         let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, Ok(None), ci);
         request.strict_key_checking = strict_key_checking(strict);
         request
@@ -368,11 +407,17 @@ pub(crate) fn fingerprint_of(member: &str) -> DoctorFingerprint {
 }
 
 pub(crate) fn env_identity(member: &str) -> EnvironmentKeyIdentity {
-    let document = load_fixture_public_key(member);
+    identify_env_key(&load_fixture_public_key(member))
+}
+
+/// The identity an environment key holding `document`'s key loads as.
+fn identify_env_key(document: &PublicKey) -> EnvironmentKeyIdentity {
+    let identity = TrustIdentity::from_public_key(document).unwrap();
     EnvironmentKeyIdentity {
-        member_handle: member.to_string(),
-        kid: document.protected.kid,
-        expires_at: document.protected.expires_at,
+        member_handle: document.protected.subject_handle.clone(),
+        kid: document.protected.kid.clone(),
+        expires_at: document.protected.expires_at.clone(),
+        signing_public_key: identity.sig_public_key().clone(),
     }
 }
 
@@ -384,10 +429,23 @@ pub(crate) fn encrypt_store(
     (signer, recipients): (&str, &[&str]),
     mutate: impl FnOnce(&mut KvWrap),
 ) -> String {
+    let signer_kid = load_active_kid(signer, &home.join("keys"))
+        .unwrap()
+        .unwrap();
+    encrypt_store_signed_with(home, (signer, &signer_kid), recipients, mutate)
+}
+
+/// A store `signer` signs with the key `signer_kid` names, for each
+/// recipient's active key, after `mutate` changed its wrap items.
+fn encrypt_store_signed_with(
+    home: &Path,
+    (signer, signer_kid): (&str, &str),
+    recipients: &[&str],
+    mutate: impl FnOnce(&mut KvWrap),
+) -> String {
     let keystore_root = home.join("keys");
     let active = |member: &str| load_active_kid(member, &keystore_root).unwrap().unwrap();
-    let signer_kid = active(signer);
-    let key_ctx = setup_member_key_context_at(home, signer, Some(&signer_kid));
+    let key_ctx = setup_member_key_context_at(home, signer, Some(signer_kid));
     let recipients = recipients
         .iter()
         .map(|member| load_public_key(&keystore_root, member, &active(member)).unwrap())
@@ -396,8 +454,8 @@ pub(crate) fn encrypt_store(
     values.insert("API_TOKEN".to_string(), "secret".to_string());
     let signing = SigningContext {
         signing_key: key_ctx.signing_key(),
-        signer_kid: &signer_kid,
-        signer_pub: load_public_key(&keystore_root, signer, &signer_kid).unwrap(),
+        signer_kid,
+        signer_pub: load_public_key(&keystore_root, signer, signer_kid).unwrap(),
     };
     encrypt_kv_map_with_wrap_mutation(
         &values,

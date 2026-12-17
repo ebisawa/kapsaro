@@ -9,8 +9,10 @@ use std::path::Path;
 use time::OffsetDateTime;
 use tracing::debug;
 
+use crate::crypto::sign::SigPublicKey;
 use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::feature::context::expiry::{check_key_expiry, compute_days_remaining, KeyExpiryStatus};
+use crate::feature::trust::judgment::TrustIdentity;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::paths::{
     get_keystore_root_from_base, get_private_key_file_path_from_root,
@@ -54,6 +56,13 @@ impl KeystoreReading {
 pub(super) struct ActiveKey {
     pub(super) owner: MemberHandle,
     pub(super) kid: Kid,
+}
+
+/// What key.pair loaded from the active key's public half.
+pub(super) struct KeyPairReading {
+    pub(super) expires_at: String,
+    /// The public signing key, by which a read knows the reader's signature.
+    pub(super) signing_public_key: SigPublicKey,
 }
 
 /// What key.keystore reads besides the opened root.
@@ -442,7 +451,7 @@ pub(super) fn check_key_pair(
     log: &mut DoctorCheckLog,
     active: &Gate<ActiveKey>,
     access: Option<&KeystoreAccess>,
-) -> Gate<String> {
+) -> Gate<KeyPairReading> {
     let subject = DoctorSubject::General("key pair".to_string());
     let (active, access) = match (active, access) {
         (Ok(active), Some(access)) => (active, access),
@@ -462,27 +471,30 @@ pub(super) fn check_key_pair(
     let loaded = load_key_pair(access, active, (&private_path, &public_path))
         .map_err(|(path, error)| build_unloadable_key_pair_check(path, &error));
     match loaded {
-        Ok(expires_at) => log.record_gate(
-            build_loadable_key_pair_check(&private_path),
-            Some(expires_at),
-        ),
+        Ok(reading) => log.record_gate(build_loadable_key_pair_check(&private_path), Some(reading)),
         Err(check) => log.record_gate(check, None),
     }
 }
 
-/// Load both halves and read the expiry; a failure names the file that broke.
+/// Load both halves and read the expiry and the signing key; a failure names
+/// the file that broke.
 fn load_key_pair<'p>(
     access: &KeystoreAccess,
     active: &ActiveKey,
     (private_path, public_path): (&'p Path, &'p Path),
-) -> std::result::Result<String, (&'p Path, Error)> {
+) -> std::result::Result<KeyPairReading, (&'p Path, Error)> {
     let public_key = (access.load_public_key(&active.owner, &active.kid))
         .map_err(|error| (public_path, error))?;
+    let identity =
+        TrustIdentity::from_public_key(&public_key).map_err(|error| (public_path, error))?;
     let expires_at = public_key.protected.expires_at;
     check_key_expiry(&expires_at, OffsetDateTime::now_utc())
         .map_err(|error| (public_path, error))?;
     (access.load_private_key(&active.owner, &active.kid)).map_err(|error| (private_path, error))?;
-    Ok(expires_at)
+    Ok(KeyPairReading {
+        expires_at,
+        signing_public_key: identity.sig_public_key().clone(),
+    })
 }
 
 pub(super) fn build_loadable_key_pair_check(path: &Path) -> DoctorCheck {

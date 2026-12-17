@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use super::{collect_workspace, WorkspaceContext};
-use crate::feature::trust::judgment::{SelfTrustSet, TrustIdentity};
+use crate::api::key::KeyContext;
+use crate::feature::trust::judgment::SelfTrustSet;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::model::identity::MemberHandle;
@@ -30,7 +31,7 @@ use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::{open_optional_child_dir, DirectoryScope};
 use crate::test_utils::{
-    load_fixture_public_key, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE,
+    setup_member_key_context_at, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE,
 };
 
 const ALICE: &str = ALICE_MEMBER_HANDLE;
@@ -105,13 +106,15 @@ fn judge_as_doctor(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
 /// What a read concludes about each store, verified and judged as a read
 /// verifies and judges it: refused outright, or allowed once the keys it asks
 /// about are approved, which only a reader with a prompt can do, and only
-/// when a wrap is addressed to bob's key.
+/// when a wrap is addressed to bob's active key.
 fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let workspace = WorkspaceAccess::open(&scene.workspace, WorkspaceKind::Regular).unwrap();
     let members = CurrentMemberSnapshot::load_at(workspace.directory()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(members, load_approvals(scene, BOB));
-    let own = TrustIdentity::from_public_key(&load_fixture_public_key(BOB)).unwrap();
-    let self_trust = SelfTrustSet::try_new(BOB, [own.sig_public_key().clone()]).unwrap();
+    let own_kid = scene.load_active_public_key(BOB).protected.kid;
+    let key_ctx = setup_member_key_context_at(scene.home.path(), BOB, Some(&own_kid));
+    let key_ctx = KeyContext::from_inner(key_ctx);
+    let self_trust = build_self_trust(&evaluator, &key_ctx, reader);
     let review = match reader.strict() {
         false => KnownKeyReview::Skipped,
         true => KnownKeyReview::Required,
@@ -120,7 +123,7 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
     let judge = |text: &str| {
         let artifact = VerifiedKvEncArtifact::verify_text(text, OperationOptions::new()).unwrap();
-        let wrapped = (artifact.wrap_items().iter()).any(|item| item.kid == kid_of(BOB));
+        let wrapped = (artifact.wrap_items().iter()).any(|item| item.kid == own_kid);
         let subject = artifact.recipient_set_subject().unwrap();
         let verdict =
             evaluator.evaluate_read_trust(artifact.proof(), &subject, &self_trust, &exceptions);
@@ -136,6 +139,22 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
             (artifact.name().to_string(), judge(&text))
         })
         .collect()
+}
+
+/// The keys a read takes for bob's own: with his own key, the keys his
+/// keystore holds; with the environment key, that key alone.
+fn build_self_trust(
+    evaluator: &TrustPolicyEvaluator,
+    key_ctx: &KeyContext,
+    reader: Reader,
+) -> SelfTrustSet {
+    match reader {
+        Reader::Keystore { .. } => evaluator.self_trust(key_ctx).unwrap(),
+        Reader::Runner { .. } => {
+            let own = key_ctx.inner().signing_public_key().clone();
+            SelfTrustSet::try_new(BOB, [own]).unwrap()
+        }
+    }
 }
 
 /// bob's approvals as a read loads them; none before bob approves anybody.
@@ -206,6 +225,9 @@ fn build_states() -> Vec<State> {
     let own_anomaly_read = scene_with(&[ALICE, BOB], &[ALICE]);
     own_anomaly_read.record_known_key(BOB, CAROL, &kid_of(BOB));
     own_anomaly_read.write_store(STORE, ALICE, &[ALICE, BOB]);
+    let former_key_signed = scene_with(&[ALICE, BOB], &[ALICE]);
+    let former = former_key_signed.rotate_key(BOB);
+    former_key_signed.write_store_signed_with(STORE, (BOB, &former), &[ALICE, BOB]);
     vec![
         state("fresh", fresh, [true, true, true, true]),
         state("approved", approved, [true, true, true, true]),
@@ -271,6 +293,11 @@ fn build_states() -> Vec<State> {
             "own key under another handle, signed by another",
             own_anomaly_read,
             [false, false, false, false],
+        ),
+        state(
+            "signed by the reader's former key",
+            former_key_signed,
+            [true, true, false, false],
         ),
     ]
 }

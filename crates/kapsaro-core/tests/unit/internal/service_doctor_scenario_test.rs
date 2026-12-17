@@ -1065,7 +1065,7 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
     };
 
     let kid = Some(kid_of(BOB));
-    let signer = check_store_signer(&mut log, &store, &members, kid.as_deref());
+    let signer = check_store_signer(&mut log, &store, &members, None);
     let recipients = check_store_recipients(&mut log, &store, &signer, &members, kid.as_deref());
     let readable = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
 

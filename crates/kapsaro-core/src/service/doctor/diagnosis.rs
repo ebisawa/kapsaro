@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::feature::trust::judgment::SelfTrustSet;
 use crate::model::public_key::PublicKey;
 use crate::support::fs::anchor::AnchoredDir;
 
@@ -167,8 +168,9 @@ fn collect_store_checks(
         reader_kid: &context.local.reader_kid,
         approval: &approval,
     };
+    let self_trust = context.local.self_trust.as_ref();
     let facts = (readings.iter())
-        .map(|store| collect_store_facts(log, store, &index, &input))
+        .map(|store| collect_store_facts(log, store, (&index, self_trust), &input))
         .collect();
     for (name, blockers) in &unread {
         record_unread_store(log, name, blockers);
@@ -203,15 +205,16 @@ fn record_approval(
     check_members_approval(log, &input)
 }
 
-/// Judge one verified store, and record who can read it.
+/// Judge one verified store against the active members and the keys a read
+/// takes for the reader's own, and record who can read it.
 fn collect_store_facts(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
-    index: &Gate<BTreeMap<String, PublicKey>>,
+    (index, self_trust): (&Gate<BTreeMap<String, PublicKey>>, Option<&SelfTrustSet>),
     input: &StoreReaderInput<'_>,
 ) -> StoreFacts {
     let reader_kid = input.reader_kid.as_ref().ok().map(String::as_str);
-    let signer = check_store_signer(log, store, index, reader_kid);
+    let signer = check_store_signer(log, store, index, self_trust);
     let recipients = check_store_recipients(log, store, &signer, index, reader_kid);
     let readable = check_store_reader(log, store, (&signer, &recipients), input);
     check_store_disclosure(log, store);

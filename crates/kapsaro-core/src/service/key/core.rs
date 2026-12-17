@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::crypto::sign::SigPublicKey;
 use crate::feature::context::crypto::{
     load_crypto_context_from_keystore, load_crypto_context_from_keystore_with_selected_kid,
     CryptoContext,
@@ -35,6 +36,9 @@ pub struct EnvironmentKeyIdentity {
     pub member_handle: String,
     pub kid: String,
     pub expires_at: String,
+    /// The key's public signing key, by which a read knows a signature as
+    /// the key's own.
+    pub(crate) signing_public_key: SigPublicKey,
 }
 
 /// Validate an encoded password-protected key without constructing a context,
@@ -51,6 +55,7 @@ pub fn load_environment_key(
         member_handle: parsed.member_handle.as_str().to_string(),
         kid: parsed.verified_key.proof().kid().to_string(),
         expires_at: parsed.expires_at.as_str().to_string(),
+        signing_public_key: parsed.signing_key.public_key().clone(),
     })
 }
 

@@ -523,6 +523,34 @@ fn test_store_signed_by_a_removed_member_offers_only_the_rewrap_that_accepts_the
     assert_eq!(blocked_by, vec![CheckId::StoreSigner]);
 }
 
+/// A read takes a key the reader's keystore still holds for their own, so a
+/// store signed by the key they replaced is read; it is still signed by no
+/// member, which the other members' reads refuse.
+#[test]
+fn test_store_signed_by_the_readers_former_key_is_read_and_still_must_be_fixed() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let former = scene.rotate_key(BOB);
+    scene.write_store_signed_with("default", (BOB, &former), &[ALICE, BOB]);
+
+    let report = scene.run(BOB);
+
+    let signer = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+        )
+    });
+    assert_eq!(signer.severity(), Severity::MustFix);
+    let reader = checks_of(&report, CheckId::StoreReader);
+    let [reader] = reader.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.outcome, CheckOutcome::Ok);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(report.exit_code(), 1);
+}
+
 /// The issue's checks, by catalog id.
 fn check_ids(report: &DoctorReport, issue: &DoctorIssue) -> Vec<CheckId> {
     (issue.checks.iter())

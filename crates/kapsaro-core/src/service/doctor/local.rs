@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::feature::trust::judgment::SelfTrustSet;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::model::identity::MemberHandle;
 use crate::service::config::LocalStateSession;
@@ -54,6 +55,8 @@ pub(super) struct LocalReading {
     /// Whether config.toml could be read, which a selection taken from it needs.
     pub(super) config: Gate<()>,
     pub(super) strict: DoctorStrictKeyChecking,
+    /// The keys a read takes for the reader's own, once the reader's key loaded.
+    pub(super) self_trust: Option<SelfTrustSet>,
 }
 
 /// What the key checks read, in either key mode.
@@ -66,6 +69,7 @@ struct KeyReading {
     /// key.pair's reading, whose failure explains a missing signer key.
     key_pair: Gate<()>,
     expires_at: Gate<String>,
+    self_trust: Option<SelfTrustSet>,
 }
 
 pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_>) -> LocalReading {
@@ -107,6 +111,7 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
         approvals,
         config,
         strict: input.strict.clone(),
+        self_trust: key.self_trust,
     }
 }
 
@@ -134,21 +139,31 @@ fn collect_keystore_key(
     };
     let keystore = check_key_keystore(log, input);
     let active = check_key_member(log, &keystore);
-    let expires_at = check_key_pair(log, &active, keystore.access.as_ref());
+    let pair = check_key_pair(log, &active, keystore.access.as_ref());
     let _ = check_key_env(log, &DoctorCiReadiness::Inactive);
+    let self_trust = match (&active, &pair, &keystore.access) {
+        (Ok(active), Ok(pair), Some(access)) => {
+            let own = [pair.signing_public_key.clone()];
+            SelfTrustSet::try_new_with_keystore(active.owner.clone(), own, access.clone()).ok()
+        }
+        _ => None,
+    };
     KeyReading {
         trust_owner: (keystore.gate.clone())
             .or_else(|blockers| keystore.owner.clone().ok_or(blockers)),
         owner: keystore.owner,
         access: keystore.access,
         reader_kid: active.map(|active| active.kid.into_string()),
-        key_pair: expires_at.as_ref().map(drop).map_err(Clone::clone),
-        expires_at,
+        key_pair: pair.as_ref().map(drop).map_err(Clone::clone),
+        expires_at: pair.map(|pair| pair.expires_at),
+        self_trust,
     }
 }
 
 /// The key from the environment names its own member; the keystore is opened
 /// quietly, since verifying an existing trust store needs the signer's key.
+/// A read with the environment key takes only that key for the reader's own,
+/// whatever the keystore holds.
 fn collect_env_key(
     log: &mut DoctorCheckLog,
     home: &Gate<&LocalStateSession>,
@@ -165,10 +180,15 @@ fn collect_env_key(
         .and_then(|identity| {
             MemberHandle::try_from(identity.member_handle.as_str()).map_err(|_| Blockers::none())
         });
+    let self_trust = (identity.as_ref().ok()).and_then(|identity| {
+        let own = [identity.signing_public_key.clone()];
+        SelfTrustSet::try_new(identity.member_handle.as_str(), own).ok()
+    });
     KeyReading {
         owner: trust_owner.as_ref().ok().cloned(),
         trust_owner,
         access,
+        self_trust,
         reader_kid: identity
             .as_ref()
             .map(|identity| identity.kid.clone())

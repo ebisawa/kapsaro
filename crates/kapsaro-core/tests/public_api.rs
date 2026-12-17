@@ -250,11 +250,7 @@ fn test_doctor_strict_key_checking_states_are_public() {
         DoctorStrictKeyChecking::Disabled,
         DoctorStrictKeyChecking::Invalid("value cannot be read".to_string()),
     ];
-    let env_key: DoctorEnvironmentKey = Ok(kapsaro_core::api::key::EnvironmentKeyIdentity {
-        member_handle: "alice".to_string(),
-        kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
-        expires_at: "2027-01-01T00:00:00Z".to_string(),
-    });
+    let env_key: DoctorEnvironmentKey = Err("KAPSARO_KEY_PASSWORD is not set".to_string());
     let _readiness = [
         DoctorCiReadiness::active(env_key),
         DoctorCiReadiness::Active {

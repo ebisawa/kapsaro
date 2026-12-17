@@ -27,7 +27,7 @@ use crate::{Error, Result};
 
 use super::catalog::CheckId;
 use super::files::find_unusable_blockers;
-use super::finding::{DoctorMemberKey, DoctorNoteKind, MemberIssue};
+use super::finding::{DoctorMemberFile, DoctorMemberKey, DoctorNoteKind, MemberIssue};
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, RosterMember};
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
@@ -256,11 +256,11 @@ pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles
     if let Err(blockers) = &files.all_set {
         return log.record_blocked(CheckId::MembersUnique, subject, blockers.clone());
     }
-    let mut seen: BTreeMap<&str, &Path> = BTreeMap::new();
+    let mut seen: BTreeMap<&str, &MemberFile> = BTreeMap::new();
     for file in files.verified() {
         let kid = file.key.protected.kid.as_str();
-        if let Some(previous) = seen.insert(kid, &file.path) {
-            let check = build_duplicate_kid_check(kid, previous, &file.path);
+        if let Some(previous) = seen.insert(kid, file) {
+            let check = build_duplicate_kid_check(kid, previous, file);
             return log.record_gate(check, None);
         }
     }
@@ -271,14 +271,15 @@ pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles
     )
 }
 
-/// Two files carrying one kid, named by path: the handles alone cannot tell
-/// a member's active file from the same member's incoming one.
-pub(super) fn build_duplicate_kid_check(kid: &str, first: &Path, second: &Path) -> DoctorCheck {
-    let (first, second) = (
-        format_path_relative_to_cwd(first),
-        format_path_relative_to_cwd(second),
-    );
-    let reason = format!("{first} conflicts with {second}");
+/// Two files carrying one kid, named by handle and path: the handles alone
+/// cannot tell a member's active file from the same member's incoming one.
+pub(super) fn build_duplicate_kid_check(
+    kid: &str,
+    first: &MemberFile,
+    second: &MemberFile,
+) -> DoctorCheck {
+    let (first, second) = (describe_member_file(first), describe_member_file(second));
+    let reason = format!("{} conflicts with {}", first.path, second.path);
     DoctorCheck::issue(
         CheckId::MembersUnique,
         MemberIssue::DuplicateKid {
@@ -290,6 +291,13 @@ pub(super) fn build_duplicate_kid_check(kid: &str, first: &Path, second: &Path) 
         "Two member files carry the same kid",
     )
     .with_reason(reason)
+}
+
+fn describe_member_file(file: &MemberFile) -> DoctorMemberFile {
+    DoctorMemberFile {
+        member_handle: file.key.protected.subject_handle.clone(),
+        path: format_path_relative_to_cwd(&file.path),
+    }
 }
 
 /// members.present: whether members/active holds anybody.

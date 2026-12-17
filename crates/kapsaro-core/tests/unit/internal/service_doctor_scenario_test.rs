@@ -17,8 +17,8 @@ use super::ci::DoctorCiReadiness;
 use super::device::build_ancestry_checks;
 use super::files::build_local_file_check;
 use super::finding::{
-    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue,
-    MemberIssue, SecretIssue, Severity, TreeNesting, UnsafeEntryReason, WorkspaceIssue,
+    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberFile, DoctorMemberKey, DoctorNoteKind,
+    KeyIssue, MemberIssue, SecretIssue, Severity, TreeNesting, UnsafeEntryReason, WorkspaceIssue,
 };
 use super::issues::{assemble_issues, AssemblyInput, DoctorIssue, DoctorNote};
 use super::reader::DoctorKeySource;
@@ -670,8 +670,14 @@ fn test_duplicate_kid_is_one_members_issue() {
         *kind
             == MemberIssue::DuplicateKid {
                 kid: kid_of(BOB),
-                first: format_path_relative_to_cwd(&scene.member_file(BOB)),
-                second: format_path_relative_to_cwd(&incoming),
+                first: DoctorMemberFile {
+                    member_handle: BOB.to_string(),
+                    path: format_path_relative_to_cwd(&scene.member_file(BOB)),
+                },
+                second: DoctorMemberFile {
+                    member_handle: BOB.to_string(),
+                    path: format_path_relative_to_cwd(&incoming),
+                },
             }
             .into()
     });

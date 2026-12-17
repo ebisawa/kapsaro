@@ -6,7 +6,7 @@ use kapsaro_core::api::doctor::types::{
     SecretIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
-use super::{issue, Parts, LOCAL_STATE, PROJECT, WORKSPACE};
+use super::{issue, member_file, Parts, LOCAL_STATE, PROJECT, WORKSPACE};
 
 fn alice() -> DoctorMemberKey {
     DoctorMemberKey {
@@ -75,13 +75,13 @@ fn member_kinds() -> Vec<MemberIssue> {
         MemberIssue::NotAMember,
         MemberIssue::DuplicateKid {
             kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
-            first: ".kapsaro/members/active/alice.json".into(),
-            second: ".kapsaro/members/incoming/bob.json".into(),
+            first: member_file("alice", ".kapsaro/members/active/alice.json"),
+            second: member_file("bob", ".kapsaro/members/incoming/bob.json"),
         },
         MemberIssue::DuplicateKid {
             kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
-            first: ".kapsaro/members/active/alice.json".into(),
-            second: ".kapsaro/members/incoming/alice.json".into(),
+            first: member_file("alice", ".kapsaro/members/active/alice.json"),
+            second: member_file("alice", ".kapsaro/members/incoming/alice.json"),
         },
         MemberIssue::KeyExpiring {
             member: "bob".into(),

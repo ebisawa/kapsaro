@@ -8,10 +8,10 @@ use crate::cli::common::context::LocalStateSource;
 use kapsaro_core::api::doctor::types::{
     ActionWithheld, CheckId, DeviceIssue, DoctorAction, DoctorCheck, DoctorDeviceSummary,
     DoctorFingerprint, DoctorIssue, DoctorIssueKind, DoctorKeyExpiry, DoctorKeySource,
-    DoctorKeySummary, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReason, DoctorReport,
-    DoctorSecretsSummary, DoctorStoreReaders, DoctorSubject, DoctorTarget, DoctorTargetKind,
-    DoctorWorkspaceSummary, MemberIssue, MemberRoster, OverallState, ReaderRole, RosterMember,
-    SecretIssue,
+    DoctorKeySummary, DoctorMemberFile, DoctorMemberKey, DoctorNote, DoctorNoteKind, DoctorReason,
+    DoctorReport, DoctorSecretsSummary, DoctorStoreReaders, DoctorSubject, DoctorTarget,
+    DoctorTargetKind, DoctorWorkspaceSummary, MemberIssue, MemberRoster, OverallState, ReaderRole,
+    RosterMember, SecretIssue,
 };
 use kapsaro_core::api::doctor::{DoctorSelection, DoctorWorkspaceSource};
 
@@ -182,6 +182,13 @@ fn member_key(handle: &str) -> DoctorMemberKey {
     DoctorMemberKey {
         member_handle: handle.into(),
         kid: kid_of(handle).into(),
+    }
+}
+
+fn member_file(handle: &str, path: &str) -> DoctorMemberFile {
+    DoctorMemberFile {
+        member_handle: handle.into(),
+        path: path.into(),
     }
 }
 
@@ -786,8 +793,14 @@ fn test_doctor_text_newcomer_row_with_an_issue_fits_80_columns() {
     parts.workspaces = vec![summary];
     let duplicate = MemberIssue::DuplicateKid {
         kid: ALICE_KID.into(),
-        first: ".kapsaro/members/active/test@example.com.json".into(),
-        second: ".kapsaro/members/incoming/bob@example.com.json".into(),
+        first: member_file(
+            "test@example.com",
+            ".kapsaro/members/active/test@example.com.json",
+        ),
+        second: member_file(
+            "bob@example.com",
+            ".kapsaro/members/incoming/bob@example.com.json",
+        ),
     };
     let waiting = MemberIssue::AwaitingApproval {
         member: "bob@example.com".into(),
@@ -806,6 +819,38 @@ fn test_doctor_text_newcomer_row_with_an_issue_fits_80_columns() {
         output.lines().all(|line| line.chars().count() <= 80),
         "{output}"
     );
+}
+
+/// The title names the members the two files hold, whatever the files are
+/// called, and says so once when both files are one member's.
+#[test]
+fn test_doctor_text_duplicate_kid_names_the_members_of_both_files() {
+    let title = |first: DoctorMemberFile, second: DoctorMemberFile| {
+        let mut parts = Parts::alice();
+        let duplicate = MemberIssue::DuplicateKid {
+            kid: ALICE_KID.into(),
+            first,
+            second,
+        };
+        parts.issues = vec![issue(1, duplicate, Some(PROJECT))];
+        parts.state = OverallState::NotReady;
+        parts.format_plain()
+    };
+
+    let same = title(
+        member_file("bob", "members/active/renamed.json"),
+        member_file("bob", "members/incoming/bob.json"),
+    );
+    let apart = title(
+        member_file("alice", "members/active/alice.json"),
+        member_file("bob", "members/incoming/bob.json"),
+    );
+
+    assert!(
+        same.contains("bob's two member files share one key ID"),
+        "{same}"
+    );
+    assert!(apart.contains("alice and bob share one key ID"), "{apart}");
 }
 
 /// With -v every check of local state and of each shown workspace is listed

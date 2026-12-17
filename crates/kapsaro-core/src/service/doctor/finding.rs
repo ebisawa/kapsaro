@@ -53,6 +53,13 @@ pub struct DoctorMemberKey {
     pub kid: String,
 }
 
+/// A member file, named by the handle of the member it holds and its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorMemberFile {
+    pub member_handle: String,
+    pub path: String,
+}
+
 /// What a check that did not come out clean found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoctorFinding {
@@ -252,11 +259,11 @@ pub enum MemberIssue {
     AwaitingApproval { member: String },
     /// The reader has a key that neither members/active nor members/incoming holds.
     NotAMember,
-    /// Two member files, named by path, carry the same kid.
+    /// Two member files carry the same kid.
     DuplicateKid {
         kid: String,
-        first: String,
-        second: String,
+        first: DoctorMemberFile,
+        second: DoctorMemberFile,
     },
     /// Another member's key expires soon.
     KeyExpiring {

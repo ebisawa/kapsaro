@@ -742,14 +742,16 @@ fn workspace_rows() -> Vec<Row> {
     ]
 }
 
+fn located_file(dir: &str, key: PublicKey) -> MemberFile {
+    MemberFile {
+        path: Path::new(dir).join(format!("{}.json", key.protected.subject_handle)),
+        key,
+    }
+}
+
 fn member_files(active: Vec<PublicKey>, incoming: Vec<PublicKey>) -> MemberFiles {
     let located = |dir: &str, keys: Vec<PublicKey>| -> Vec<MemberFile> {
-        (keys.into_iter())
-            .map(|key| MemberFile {
-                path: Path::new(dir).join(format!("{}.json", key.protected.subject_handle)),
-                key,
-            })
-            .collect()
+        keys.into_iter().map(|key| located_file(dir, key)).collect()
     };
     MemberFiles {
         active_dir: PathBuf::from("members/active"),
@@ -890,8 +892,8 @@ fn member_rows() -> Vec<Row> {
             id(CheckId::MembersUnique, MustFix),
             build_duplicate_kid_check(
                 &kid_of(ALICE),
-                Path::new("members/active/alice.json"),
-                Path::new("members/incoming/alice.json"),
+                &located_file("members/active", key(ALICE)),
+                &located_file("members/incoming", key(ALICE)),
             ),
         ),
         row(

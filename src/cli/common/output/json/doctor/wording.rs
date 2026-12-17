@@ -144,7 +144,8 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
         MemberIssue::DuplicateKid { kid, first, second } => build_issue_text(
             "Two member files carry the same key ID",
             format!(
-                "{first} and {second} both carry {kid}. Remove the one that should not be there."
+                "{} and {} both carry {kid}. Remove the one that should not be there.",
+                first.path, second.path
             ),
         ),
         MemberIssue::GithubVerificationFailed { member } => build_issue_text(

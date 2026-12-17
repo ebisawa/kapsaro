@@ -193,7 +193,10 @@ fn build_member_subjects<'a>(
         }
         MemberIssue::NotAMember => context.build_reader_subjects(),
         MemberIssue::DuplicateKid { first, second, .. } => {
-            vec![build_path_subject(first), build_path_subject(second)]
+            vec![
+                build_path_subject(&first.path),
+                build_path_subject(&second.path),
+            ]
         }
         MemberIssue::NotApproved { members } => {
             members.iter().map(build_member_key_subject).collect()

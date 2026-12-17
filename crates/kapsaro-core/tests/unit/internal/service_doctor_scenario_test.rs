@@ -503,6 +503,30 @@ fn test_broken_incoming_member_file_is_the_issue_the_secrets_row_points_at() {
     );
 }
 
+/// The reader's own active member file that does not verify leaves their
+/// standing unknown: they may be the member it names, so members.reader
+/// points at the file rather than calling them no member.
+#[test]
+fn test_broken_member_file_of_the_reader_is_the_issue_their_standing_points_at() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    fs::write(scene.member_file(BOB), "{ not json").unwrap();
+
+    let report = scene.run(BOB);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::ActiveMemberFileInvalid { member, .. })
+                if member == BOB
+        )
+    });
+    let [reader] = checks_of(&report, CheckId::MembersReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.blocked_by.as_deref(), Some(&issue.checks[..]));
+}
+
 /// An approval record that does not verify leaves unknown which keys the
 /// reader approved, so whether the reader reads each store goes unjudged,
 /// and the members and secrets rows point at the record.

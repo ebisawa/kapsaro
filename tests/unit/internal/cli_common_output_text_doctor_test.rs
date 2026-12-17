@@ -670,8 +670,8 @@ fn test_doctor_text_newcomer_row_with_an_issue_fits_80_columns() {
     parts.workspaces = vec![summary];
     let duplicate = MemberIssue::DuplicateKid {
         kid: ALICE_KID.into(),
-        first: "test@example.com".into(),
-        second: "bob@example.com".into(),
+        first: ".kapsaro/members/active/test@example.com.json".into(),
+        second: ".kapsaro/members/incoming/bob@example.com.json".into(),
     };
     let waiting = MemberIssue::AwaitingApproval {
         member: "bob@example.com".into(),

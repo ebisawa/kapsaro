@@ -4,6 +4,8 @@
 //! Wording of the issues with the workspace members.
 //! Members waiting to join are worded for whoever can accept them, and for the one waiting.
 
+use std::path::Path;
+
 use kapsaro_core::api::doctor::types::{DoctorMemberKey, MemberIssue};
 
 use super::{
@@ -99,16 +101,31 @@ fn build_awaiting_wording(context: &WordingContext<'_>, member: &str) -> IssueWo
     ))
 }
 
+/// Two member files carrying one key ID, named by the handles their file
+/// names carry; the paths tell apart two files of one member.
 fn build_duplicate_kid_wording(
     context: &WordingContext<'_>,
     kid: &str,
-    members: [&String; 2],
+    files: [&String; 2],
 ) -> IssueWording {
-    let [first, second] = members.map(|member| context.name(member));
+    let [first, second] = files.map(|file| context.name(&extract_member_handle(file)));
+    let title = match first == second {
+        true => format!("{first}'s two member files share one key ID"),
+        false => format!("{first} and {second} share one key ID"),
+    };
+    let [first_path, second_path] = files.map(|file| context.path(file));
     let kid = format_kid_display_text(kid, KidDisplayFallback::Sanitized);
-    IssueWording::new(format!("{first} and {second} share one key ID"))
-        .explain(format!("kapsaro can't tell their keys apart:\n{kid}"))
+    IssueWording::new(title)
+        .explain(format!(
+            "kapsaro can't tell their keys apart:\n{first_path}\n{second_path}\n{kid}"
+        ))
         .phrase("two members share a key ID")
+}
+
+/// The handle a member file is named after.
+fn extract_member_handle(file: &str) -> String {
+    let stem = Path::new(file).file_stem().unwrap_or_default();
+    stem.to_string_lossy().into_owned()
 }
 
 fn build_expiring_wording(

@@ -719,6 +719,7 @@ fn workspace_rows() -> Vec<Row> {
 fn member_files(active: Vec<PublicKey>, incoming: Vec<PublicKey>) -> MemberFiles {
     MemberFiles {
         active_dir: PathBuf::from("members/active"),
+        incoming_dir: PathBuf::from("members/incoming"),
         active,
         incoming,
         active_set: Ok(()),
@@ -854,7 +855,11 @@ fn member_rows() -> Vec<Row> {
         row(
             "unique: one kid in two files",
             id(CheckId::MembersUnique, MustFix),
-            build_duplicate_kid_check(&key(ALICE), &relabeled),
+            build_duplicate_kid_check(
+                &kid_of(ALICE),
+                Path::new("members/active/alice.json"),
+                Path::new("members/incoming/alice.json"),
+            ),
         ),
         row(
             "present: active members",

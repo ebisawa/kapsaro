@@ -75,8 +75,13 @@ fn member_kinds() -> Vec<MemberIssue> {
         MemberIssue::NotAMember,
         MemberIssue::DuplicateKid {
             kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
-            first: "alice".into(),
-            second: "bob".into(),
+            first: ".kapsaro/members/active/alice.json".into(),
+            second: ".kapsaro/members/incoming/bob.json".into(),
+        },
+        MemberIssue::DuplicateKid {
+            kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
+            first: ".kapsaro/members/active/alice.json".into(),
+            second: ".kapsaro/members/incoming/alice.json".into(),
         },
         MemberIssue::KeyExpiring {
             member: "bob".into(),

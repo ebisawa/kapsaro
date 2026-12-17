@@ -42,6 +42,7 @@ use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::permission::{
     AncestorOwnerFinding, LocalStateAncestryScan, PermissionViolation, PermissionViolationKind,
 };
+use crate::support::path::format_path_relative_to_cwd;
 use crate::test_utils::{
     build_expiring_soon_timestamp, permission_denial_can_be_staged,
     save_active_public_key_to_workspace, update_active_private_key_expires_at, ALICE_MEMBER_HANDLE,
@@ -560,22 +561,26 @@ fn test_damaged_store_is_one_secrets_issue() {
     );
 }
 
-/// 5b: one kid listed twice is members.unique's issue alone.
+/// 5b: one kid listed twice is members.unique's issue alone, naming the two
+/// files by path, which tells them apart even under one handle.
 #[test]
 fn test_duplicate_kid_is_one_members_issue() {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.approve(ALICE, BOB);
     scene.write_store("default", ALICE, &[ALICE, BOB]);
     let incoming = scene.workspace.join(format!("members/incoming/{BOB}.json"));
-    fs::copy(scene.member_file(BOB), incoming).unwrap();
+    fs::copy(scene.member_file(BOB), &incoming).unwrap();
 
     let report = scene.run(ALICE);
 
     assert_single_issue(&report, Severity::MustFix, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Members(MemberIssue::DuplicateKid { .. })
-        )
+        *kind
+            == MemberIssue::DuplicateKid {
+                kid: kid_of(BOB),
+                first: format_path_relative_to_cwd(&scene.member_file(BOB)),
+                second: format_path_relative_to_cwd(&incoming),
+            }
+            .into()
     });
     assert!(is_blocked(&report, CheckId::StoreSigner));
 }

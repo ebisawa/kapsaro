@@ -270,6 +270,39 @@ fn test_doctor_json_checks_name_their_member_and_store_subjects() {
     assert_eq!(signature["code"], Value::Null);
 }
 
+/// Two member files carrying one kid are named by their paths, which tell
+/// them apart even when both are under one handle.
+#[test]
+fn test_doctor_json_names_the_two_files_sharing_a_kid_by_path() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let members = fixture.workspace.path().join("members");
+    let file = format!("{TEST_MEMBER_HANDLE}.json");
+    fs::copy(
+        members.join("active").join(&file),
+        members.join("incoming").join(&file),
+    )
+    .unwrap();
+
+    let report = doctor_fixture(&fixture, TEST_MEMBER_HANDLE);
+
+    let duplicate = find_issue(&report, "duplicate_kid");
+    let paths: Vec<&str> = array(&duplicate["subjects"])
+        .iter()
+        .map(|subject| subject["path"].as_str().unwrap())
+        .collect();
+    let [first, second] = paths[..] else {
+        panic!("{duplicate:#}");
+    };
+    assert!(
+        first.ends_with(&format!("members/active/{file}")),
+        "{first}"
+    );
+    assert!(
+        second.ends_with(&format!("members/incoming/{file}")),
+        "{second}"
+    );
+}
+
 /// The active member who can re-encrypt every store compares the newcomer's
 /// fingerprint and runs the rewrap that accepts them.
 #[test]

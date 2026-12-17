@@ -252,7 +252,7 @@ pub enum MemberIssue {
     AwaitingApproval { member: String },
     /// The reader has a key that neither members/active nor members/incoming holds.
     NotAMember,
-    /// Two member files carry the same kid.
+    /// Two member files, named by path, carry the same kid.
     DuplicateKid {
         kid: String,
         first: String,

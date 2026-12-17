@@ -36,6 +36,8 @@ use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 pub(super) struct MemberFiles {
     /// Where members/active stands, for a finding that names it.
     pub(super) active_dir: PathBuf,
+    /// Where members/incoming stands, for a finding that names one of its files.
+    pub(super) incoming_dir: PathBuf,
     pub(super) active: Vec<PublicKey>,
     pub(super) incoming: Vec<PublicKey>,
     /// Complete when every active file verified; the blockers otherwise.
@@ -55,6 +57,23 @@ impl MemberFiles {
     fn verified(&self) -> impl Iterator<Item = &PublicKey> {
         self.active.iter().chain(&self.incoming)
     }
+
+    /// Every member file that verified, with where it stands; members.files
+    /// verified that each file is named after the handle it carries.
+    fn locate_verified(&self) -> impl Iterator<Item = (PathBuf, &PublicKey)> {
+        locate_member_files(&self.active_dir, &self.active)
+            .chain(locate_member_files(&self.incoming_dir, &self.incoming))
+    }
+}
+
+fn locate_member_files<'a>(
+    dir: &'a Path,
+    keys: &'a [PublicKey],
+) -> impl Iterator<Item = (PathBuf, &'a PublicKey)> {
+    (keys.iter()).map(move |key| {
+        let name = format!("{}.json", key.protected.subject_handle);
+        (dir.join(name), key)
+    })
 }
 
 /// Name a verified member and the fingerprint `kapsaro member show` prints for them.
@@ -99,6 +118,7 @@ pub(super) fn check_members_files(
         Err(error) => return log.record_gate(build_uninspectable_members_check(&error), None),
     };
     let active_dir = active.dir_path().to_path_buf();
+    let incoming_dir = incoming.dir_path().to_path_buf();
     if active.names().is_empty() && incoming.names().is_empty() {
         let subject = DoctorSubject::General("members".to_string());
         let message = "members/active and members/incoming hold no member file";
@@ -110,6 +130,7 @@ pub(super) fn check_members_files(
     all_failures.extend(&incoming.failures);
     Ok(MemberFiles {
         active_dir,
+        incoming_dir,
         active_set: completeness(active.failures),
         all_set: completeness(all_failures),
         active: active.verified,
@@ -244,10 +265,11 @@ pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles
     if let Err(blockers) = &files.all_set {
         return log.record_blocked(CheckId::MembersUnique, subject, blockers.clone());
     }
-    let mut seen: BTreeMap<&str, &PublicKey> = BTreeMap::new();
-    for public_key in files.verified() {
-        if let Some(previous) = seen.insert(&public_key.protected.kid, public_key) {
-            let check = build_duplicate_kid_check(previous, public_key);
+    let mut seen: BTreeMap<&str, PathBuf> = BTreeMap::new();
+    for (path, public_key) in files.locate_verified() {
+        let kid = public_key.protected.kid.as_str();
+        if let Some(previous) = seen.insert(kid, path.clone()) {
+            let check = build_duplicate_kid_check(kid, &previous, &path);
             return log.record_gate(check, None);
         }
     }
@@ -258,23 +280,25 @@ pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles
     )
 }
 
-pub(super) fn build_duplicate_kid_check(first: &PublicKey, second: &PublicKey) -> DoctorCheck {
-    let kid = first.protected.kid.clone();
+/// Two files carrying one kid, named by path: the handles alone cannot tell
+/// a member's active file from the same member's incoming one.
+pub(super) fn build_duplicate_kid_check(kid: &str, first: &Path, second: &Path) -> DoctorCheck {
     let (first, second) = (
-        &first.protected.subject_handle,
-        &second.protected.subject_handle,
+        format_path_relative_to_cwd(first),
+        format_path_relative_to_cwd(second),
     );
+    let reason = format!("{first} conflicts with {second}");
     DoctorCheck::issue(
         CheckId::MembersUnique,
         MemberIssue::DuplicateKid {
-            kid: kid.clone(),
-            first: first.clone(),
-            second: second.clone(),
+            kid: kid.to_string(),
+            first,
+            second,
         },
-        DoctorSubject::General(kid),
+        DoctorSubject::General(kid.to_string()),
         "Two member files carry the same kid",
     )
-    .with_reason(format!("{first} conflicts with {second}"))
+    .with_reason(reason)
 }
 
 /// members.present: whether members/active holds anybody.

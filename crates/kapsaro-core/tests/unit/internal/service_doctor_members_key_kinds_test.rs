@@ -45,6 +45,7 @@ fn files(active: Vec<PublicKey>, all_verified: bool) -> MemberFiles {
     };
     MemberFiles {
         active_dir: PathBuf::from("members/active"),
+        incoming_dir: PathBuf::from("members/incoming"),
         active,
         incoming: Vec::new(),
         active_set: set.clone(),

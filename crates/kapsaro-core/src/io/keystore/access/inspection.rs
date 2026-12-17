@@ -57,9 +57,10 @@ fn parse_stored_member_handle(name: &str) -> Option<MemberHandle> {
 ///
 /// Dot-prefixed names are omitted as OS and tool metadata. A regular file, and
 /// a directory whose name no member could carry, are listed so an operator
-/// running diagnostics can see the name that will never be read as a member. A
-/// symlink is not a safe entry: the local state file check reports it, so it
-/// is not listed here a second time.
+/// running diagnostics can see the name that will never be read as a member.
+/// A symlink is left out even where the reading paths pass it over: the local
+/// state file check reports every symlink in local state, so it is not named
+/// here a second time.
 fn is_ignored_root_entry(name: &str, child_type: ChildType) -> bool {
     if name.starts_with('.') {
         return false;

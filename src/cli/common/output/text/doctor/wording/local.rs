@@ -112,7 +112,7 @@ fn build_writable_ancestor_wording(context: &WordingContext<'_>, path: &Path) ->
 }
 
 fn build_foreign_owner_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
-    let name = name_local_entry(context, path);
+    let name = build_entry_name(context, path);
     let full = context.text.paths.format_home(path);
     IssueWording::new(format!("{full} is owned by another user"))
         .explain("That user can change it, so kapsaro can't trust it.")
@@ -144,7 +144,7 @@ fn build_unsafe_entry_wording(
             "kapsaro can't read its owner or permissions.".to_string(),
         ),
     };
-    let name = name_local_entry(context, path);
+    let name = build_entry_name(context, path);
     IssueWording::new(title)
         .explain(explanation)
         .phrase(format!("{} is not safe to use", name.row))
@@ -171,14 +171,14 @@ fn build_missing_workspace_wording(
 }
 
 fn build_exposed_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
-    let name = name_local_entry(context, path);
+    let name = build_entry_name(context, path);
     IssueWording::new(format!("{} can be read by other users", name.title))
         .phrase(format!("{} can be read by other users", name.row))
 }
 
 /// Whoever can write local state can plant approvals or settings in it.
 fn build_writable_wording(context: &WordingContext<'_>, path: &Path) -> IssueWording {
-    let name = name_local_entry(context, path);
+    let name = build_entry_name(context, path);
     IssueWording::new(format!("{} can be changed by other users", name.title))
         .explain("Others could forge approvals or settings through it.")
         .phrase(format!("{} can be changed by others", name.row))
@@ -192,7 +192,7 @@ struct EntryName {
     row: String,
 }
 
-fn name_local_entry(context: &WordingContext<'_>, path: &Path) -> EntryName {
+fn build_entry_name(context: &WordingContext<'_>, path: &Path) -> EntryName {
     let home = context.text.view.device.home.as_deref();
     let relative = home.and_then(|home| path.strip_prefix(home).ok());
     let relative = relative.map(|relative| relative.to_string_lossy());

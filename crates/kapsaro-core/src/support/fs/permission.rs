@@ -69,9 +69,34 @@ impl PermissionViolation {
         }
     }
 
-    /// Whether the mode this finding judged lets group or other read the entry.
-    pub(crate) fn is_readable_by_others(&self) -> bool {
-        self.mode.is_some_and(|mode| mode & 0o044 != 0)
+    /// Whether the mode this finding judged lets group or other write the entry.
+    pub(crate) fn is_writable_by_others(&self) -> bool {
+        self.mode
+            .is_some_and(|mode| mode & GROUP_OTHER_WRITE_BITS != 0)
+    }
+
+    /// Whether this finding, met on a private key file, is one the private key
+    /// loader refuses to read past.
+    ///
+    /// Any group or other bit hands the key to somebody else once it is read,
+    /// and an owner who is somebody else can set those bits at any moment. A
+    /// finding of any other kind says nothing about who can read the key.
+    ///
+    /// The kinds are spelled out one at a time rather than caught by a
+    /// wildcard, so a kind added later does not compile until it is judged
+    /// against the private half.
+    pub(crate) fn refuses_private_key(&self) -> bool {
+        match self.kind {
+            PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => true,
+            PermissionViolationKind::Unreadable
+            | PermissionViolationKind::UndecodableName
+            | PermissionViolationKind::UnexpectedEntryType
+            | PermissionViolationKind::ReplacedEntry
+            | PermissionViolationKind::InsecureAncestor
+            | PermissionViolationKind::UnreadableAncestor
+            | PermissionViolationKind::UnresolvableAncestry
+            | PermissionViolationKind::IncompleteScan => false,
+        }
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -84,6 +109,31 @@ impl PermissionViolation {
 
     pub(crate) fn message(&self) -> &str {
         &self.message
+    }
+}
+
+/// A finding built from literal parts, for tests of how a finding is graded;
+/// a foreign owner or a replaced entry cannot be arranged on disk by a test.
+#[cfg(all(unix, test))]
+impl PermissionViolation {
+    pub(crate) fn for_test(path: &Path, kind: PermissionViolationKind, mode: Option<u32>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            kind,
+            message: format!("test finding at {}", path.display()),
+            mode,
+        }
+    }
+}
+
+/// An ancestor owner finding built from literal parts, for the same reason.
+#[cfg(all(unix, test))]
+impl AncestorOwnerFinding {
+    pub(crate) fn for_test(path: &Path, owner: u32) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            owner,
+        }
     }
 }
 
@@ -813,16 +863,23 @@ const MAX_LOCAL_STATE_TREE_DEPTH: usize = 6;
 #[cfg(unix)]
 const MAX_LOCAL_STATE_TREE_ENTRIES: usize = 1024;
 
-/// Collect violations across the whole local state tree below `root`.
+/// Collect violations across the whole local state tree below `root`,
+/// leaving the entries at `skipped` and everything below them unread.
 ///
 /// Walking from the opened root keeps every entry kapsaro owns in scope, the
 /// configuration and the trust store included, without naming them one by one.
+/// A skipped entry is another tree that happens to lie below the root, such
+/// as a global workspace, so the walk neither judges it nor spends its entry
+/// budget on it.
 #[cfg(unix)]
-pub(crate) fn collect_local_state_tree_violations<D>(root: &D) -> Vec<PermissionViolation>
+pub(crate) fn collect_local_state_tree_violations<D>(
+    root: &D,
+    skipped: &[&Path],
+) -> Vec<PermissionViolation>
 where
     D: DirectoryFd,
 {
-    let mut walk = LocalStateTreeWalk::new();
+    let mut walk = LocalStateTreeWalk::new(skipped);
     walk.inspect_root(root);
     walk.finish(root.path())
 }
@@ -841,17 +898,20 @@ struct LocalStateTreeWalk {
     reached_limit: Option<ScanLimit>,
     effective_uid: u32,
     base: DisplayBase,
+    /// Entries the walk leaves unread, with everything below them.
+    skipped: Vec<PathBuf>,
 }
 
 #[cfg(unix)]
 impl LocalStateTreeWalk {
-    fn new() -> Self {
+    fn new(skipped: &[&Path]) -> Self {
         Self {
             violations: Vec::new(),
             remaining_entries: MAX_LOCAL_STATE_TREE_ENTRIES,
             reached_limit: None,
             effective_uid: effective_uid(),
             base: DisplayBase::resolve(),
+            skipped: skipped.iter().map(|path| path.to_path_buf()).collect(),
         }
     }
 
@@ -935,6 +995,9 @@ impl LocalStateTreeWalk {
         }
         let mut descendable = Vec::new();
         for child in scanned.entries {
+            if self.skipped.contains(&child.name().path_under(dir)) {
+                continue;
+            }
             self.spend_entry();
             descendable.extend(self.inspect_child(dir, child));
         }
@@ -1139,7 +1202,7 @@ pub(crate) fn judge_scanned_children<D>(
 where
     D: DirectoryFd,
 {
-    let mut walk = LocalStateTreeWalk::new();
+    let mut walk = LocalStateTreeWalk::new(&[]);
     let mut descendable = Vec::new();
     for child in children {
         descendable.extend(walk.inspect_child(dir, child).map(|pending| pending.name));

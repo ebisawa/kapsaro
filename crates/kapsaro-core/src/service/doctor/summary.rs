@@ -6,15 +6,11 @@
 
 use std::path::PathBuf;
 
-use time::OffsetDateTime;
-
-use super::ci::DoctorCiReadiness;
-use super::finding::DoctorMemberKey;
-use super::local_state::permissions::CHECK_ID as PERMISSIONS_CHECK_ID;
-use super::local_state::LocalStateDiagnostics;
+use super::catalog::CheckId;
+use super::finding::{DoctorFinding, DoctorMemberKey};
+use super::local::LocalReading;
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, WorkspaceView};
 use super::types::{CheckOutcome, DoctorCheck};
-use crate::feature::context::expiry::compute_days_remaining;
 
 /// The key the reader reads with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +21,8 @@ pub struct DoctorKeySummary {
     /// Absent when no key is active or the key could not be read.
     pub kid: Option<String>,
     pub expiry: Option<DoctorKeyExpiry>,
+    /// Whether the active key is known but its files keep it from loading.
+    pub unloadable: bool,
 }
 
 /// When the reader's key expires.
@@ -62,9 +60,9 @@ pub struct DoctorSecretsSummary {
     pub stores: usize,
     /// Stores that leave out some active members, with the members left out.
     pub unreadable: Vec<DoctorStoreReaders>,
-    /// How many stores the reader can read: with the key from the environment
-    /// in that mode, with their own key otherwise. A reader waiting to join
-    /// reads none yet.
+    /// How many stores the reader can read, with the key from the
+    /// environment in that mode and with their own key otherwise, whether
+    /// or not they are a member.
     pub readable: usize,
 }
 
@@ -77,41 +75,17 @@ pub struct DoctorStoreReaders {
 
 /// Name the key the reader reads with: the one in KAPSARO_PRIVATE_KEY when
 /// that is set, the owner's active key otherwise.
-pub(super) fn build_key_summary(
-    local: Option<&LocalStateDiagnostics>,
-    ci: &DoctorCiReadiness,
-) -> DoctorKeySummary {
-    if let DoctorCiReadiness::Active { env_key, .. } = ci {
-        let identity = env_key.as_ref().ok();
-        return DoctorKeySummary {
-            source: ci.key_source(),
-            member_handle: identity.map(|identity| identity.member_handle.clone()),
-            kid: identity.map(|identity| identity.kid.clone()),
-            expiry: identity.and_then(|identity| build_key_expiry(&identity.expires_at)),
-        };
-    }
-    let active = local.and_then(|local| local.active_key.as_ref());
-    let owner = local.and_then(|local| local.owner.as_ref());
+pub(super) fn build_key_summary(local: &LocalReading) -> DoctorKeySummary {
     DoctorKeySummary {
-        source: ci.key_source(),
-        member_handle: owner.map(|owner| owner.as_str().to_string()),
-        kid: active.map(|active| active.kid.clone()),
-        expiry: (active.and_then(|active| active.expires_at.as_deref())).and_then(build_key_expiry),
+        source: local.source,
+        member_handle: local.owner.clone(),
+        kid: local.reader_kid.as_ref().ok().cloned(),
+        expiry: local.expiry.clone(),
+        unloadable: local.reader_kid.is_ok() && local.key_pair.is_err(),
     }
 }
 
-fn build_key_expiry(expires_at: &str) -> Option<DoctorKeyExpiry> {
-    let days_remaining = compute_days_remaining(expires_at, OffsetDateTime::now_utc()).ok()?;
-    Some(DoctorKeyExpiry {
-        expires_at: expires_at.to_string(),
-        days_remaining,
-    })
-}
-
-pub(super) fn summarize_workspace(
-    view: &WorkspaceView,
-    reader: &DoctorKeySummary,
-) -> DoctorWorkspaceSummary {
+pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummary {
     let unreadable = (view.stores.iter())
         .filter(|store| !store.left_out.is_empty())
         .map(|store| DoctorStoreReaders {
@@ -126,30 +100,31 @@ pub(super) fn summarize_workspace(
         secrets: DoctorSecretsSummary {
             stores: view.discovered,
             unreadable,
-            readable: view.count_readable_stores(reader.kid.as_deref()),
+            readable: view.count_readable_stores(),
         },
     }
 }
 
-/// Read the device summary off the local state permission checks.
+/// Read the device summary off device.files: owner-only when every entry it
+/// reached is, unknown when it did not reach them all.
 pub(super) fn summarize_device(
     home: Option<PathBuf>,
     checks: &[DoctorCheck],
 ) -> DoctorDeviceSummary {
-    let permissions = checks
+    let files = checks
         .iter()
-        .filter(|check| check.id == PERMISSIONS_CHECK_ID);
+        .filter(|check| check.id == CheckId::DeviceFiles);
     let mut owner_only = Some(true);
-    for check in permissions {
+    for check in files {
         match check.outcome {
-            CheckOutcome::Finding(_) => {
+            CheckOutcome::Finding(DoctorFinding::Issue(_)) => {
                 return DoctorDeviceSummary {
                     home,
                     owner_only: Some(false),
                 }
             }
-            CheckOutcome::NotChecked => owner_only = None,
-            CheckOutcome::Ok | CheckOutcome::NotApplicable => {}
+            CheckOutcome::NotChecked | CheckOutcome::NotApplicable => owner_only = None,
+            CheckOutcome::Ok | CheckOutcome::Finding(DoctorFinding::Note(_)) => {}
         }
     }
     DoctorDeviceSummary { home, owner_only }

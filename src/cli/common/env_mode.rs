@@ -5,7 +5,7 @@
 
 use crate::cli::common::context::CliContext;
 use crate::cli::CommandCapability;
-use kapsaro_core::api::doctor::DoctorCiReadiness;
+use kapsaro_core::api::doctor::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use kapsaro_core::api::key::{load_environment_key, EnvironmentKeyIdentity};
 use kapsaro_core::api::secret::SecretString;
 use kapsaro_core::api::trust::StrictKeyChecking;
@@ -36,22 +36,26 @@ pub(crate) fn is_environment_key_mode() -> bool {
     std::env::var_os("KAPSARO_PRIVATE_KEY").is_some()
 }
 
-pub(crate) fn capture_doctor_ci_readiness(context: &CliContext) -> DoctorCiReadiness {
+/// Where the key doctor diagnoses comes from: the environment key, loaded and
+/// wiped from the environment again, when that mode is active.
+pub(crate) fn capture_doctor_ci_readiness() -> DoctorCiReadiness {
     if !is_environment_key_mode() {
         return DoctorCiReadiness::Inactive;
     }
     let _cleanup = EnvironmentKeyCleanup;
-    let strict_key_checking = context.strict_key_checking();
     let env_key =
         validate_environment_from_cli().map_err(|error| error.format_user_message().to_string());
-    match strict_key_checking {
-        Ok(resolution) => {
-            DoctorCiReadiness::active(matches!(resolution.mode, StrictKeyChecking::Yes), env_key)
+    DoctorCiReadiness::active(env_key)
+}
+
+/// KAPSARO_STRICT_KEY_CHECKING as doctor judges it, in either key mode.
+pub(crate) fn capture_doctor_strict_key_checking(context: &CliContext) -> DoctorStrictKeyChecking {
+    match context.strict_key_checking() {
+        Ok(resolution) if matches!(resolution.mode, StrictKeyChecking::No) => {
+            DoctorStrictKeyChecking::Disabled
         }
-        Err(error) => DoctorCiReadiness::active_with_invalid_strict_key_checking(
-            error.format_user_message().to_string(),
-            env_key,
-        ),
+        Ok(_) => DoctorStrictKeyChecking::Enabled,
+        Err(error) => DoctorStrictKeyChecking::Invalid(error.format_user_message().to_string()),
     }
 }
 
@@ -85,3 +89,7 @@ impl Drop for EnvironmentKeyCleanup {
         std::env::remove_var("KAPSARO_KEY_PASSWORD");
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/cli_common_env_mode_test.rs"]
+mod cli_common_env_mode_test;

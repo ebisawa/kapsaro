@@ -8,14 +8,13 @@ use kapsaro_core::api::doctor::types::{CheckOutcome, DoctorNote, DoctorNoteKind}
 
 use super::context::TextContext;
 use super::style::Mark;
-use super::wording::{build_bare_wording, format_name_list};
+use super::wording::format_name_list;
 use crate::cli::common::output::text::layout::escape_field;
 
 const LABEL_WIDTH: usize = 6;
 /// Where a note's text continues on its next line.
 const TEXT_INDENT: &str = "            ";
-const STRICT_OFF: &str = "KAPSARO_STRICT_KEY_CHECKING=no lets this key read stores\n\
-                          that name keys this runner hasn't approved.";
+const STRICT_OFF: &str = "KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.";
 const TRUST_UNPROVEN: &str = "doctor can't tell whether this runner is trusted.\n\
                               Expose the key only to protected branches.";
 
@@ -25,12 +24,14 @@ struct NoteText {
     workspace: Option<usize>,
 }
 
-/// The report's notes, then every check that could not run: a result nobody
-/// confirmed is worth knowing, and is never shown as a pass.
+/// The report's notes, then every check that could not run for a reason of
+/// its own: a result nobody confirmed is worth knowing, and is never shown as
+/// a pass. A check a prerequisite kept out is left to the issue its row
+/// points at.
 pub(super) fn format_note_block(context: &TextContext<'_>) -> Option<Vec<String>> {
     let reported = context
-        .view
-        .notes
+        .report
+        .notes()
         .iter()
         .map(|note| build_note_text(context, note));
     let mut notes: Vec<NoteText> = Vec::new();
@@ -70,8 +71,9 @@ fn collect_unchecked_notes<'a>(
     context: &'a TextContext<'a>,
 ) -> impl Iterator<Item = NoteText> + 'a {
     let local = context.local_target();
-    let checks = context.view.checks.iter();
-    let unchecked = checks.filter(|check| check.outcome == CheckOutcome::NotChecked);
+    let checks = context.checks().iter();
+    let unchecked =
+        checks.filter(|check| check.outcome == CheckOutcome::NotChecked && !check.is_blocked());
     unchecked.map(move |check| {
         let mut text = escape_field(&check.message);
         if let Some(reason) = check.reason_line() {
@@ -107,13 +109,6 @@ fn build_note_text(context: &TextContext<'_>, note: &DoctorNote) -> NoteText {
         ),
         DoctorNoteKind::StrictKeyCheckingOff => ("Strict", STRICT_OFF.to_string()),
         DoctorNoteKind::CiTrustUnproven => ("Trust", TRUST_UNPROVEN.to_string()),
-        DoctorNoteKind::ForOtherMembers { issue } => {
-            let title = build_bare_wording(context, issue, note.workspace).title;
-            (
-                "Others",
-                format!("{title}.\nA member has to fix this; this key can't."),
-            )
-        }
     };
     NoteText {
         label,

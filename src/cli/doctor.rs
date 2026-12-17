@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 
-use crate::cli::common::output::json::doctor::print_doctor_report;
-use crate::cli::common::output::text::doctor::{
-    format_doctor_report, DoctorReportView, DoctorTextOptions,
+use crate::cli::common::context::CliContext;
+use crate::cli::common::env_mode::{
+    capture_doctor_ci_readiness, capture_doctor_strict_key_checking,
 };
-use crate::cli::common::{context::CliContext, env_mode::capture_doctor_ci_readiness};
+use crate::cli::common::output::json::doctor::print_doctor_report;
+use crate::cli::common::output::text::doctor::{format_doctor_report, DoctorTextOptions};
 use crate::cli::options::{DoctorOutputOptions, MemberHandleOption};
 use kapsaro_core::api::doctor::{
     execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorSelection,
@@ -31,7 +32,8 @@ pub(crate) struct DoctorArgs {
 pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
     let context = CliContext::resolve_doctor(&args.common);
     let text_options = build_text_options(&args, &context);
-    let ci = capture_doctor_ci_readiness(&context);
+    let ci = capture_doctor_ci_readiness();
+    let strict_key_checking = capture_doctor_strict_key_checking(&context);
     let workspaces = context.doctor_workspace_resolutions();
     let selection = text_options.selection.clone();
     // Asked the way `kapsaro init` asks it, so `init` is offered only where it
@@ -53,6 +55,7 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
         workspaces,
         member_handle,
         ci,
+        strict_key_checking,
         selection,
         workspace_creatable,
         current_dir: text_options.current_dir.clone(),
@@ -60,8 +63,7 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
     if args.common.json.json {
         print_doctor_report(&report)?;
     } else {
-        let view = DoctorReportView::from(&report);
-        print!("{}", format_doctor_report(&view, &text_options));
+        print!("{}", format_doctor_report(&report, &text_options));
     }
     Ok(report.exit_code())
 }

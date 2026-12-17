@@ -5,14 +5,14 @@
 //! Each issue is a numbered title, an explanation, and labelled lines for what to run, ask, verify, share or find.
 
 use kapsaro_core::api::doctor::types::{
-    ActionWithheld, DoctorAction, DoctorFingerprint, DoctorIssue, DoctorIssueKind, SecretIssue,
-    Severity,
+    ActionWithheld, DoctorAction, DoctorFingerprint, DoctorIssue, DoctorIssueKind, MemberIssue,
+    SecretIssue, Severity,
 };
 
 use super::context::TextContext;
 use super::shell::format_shell_command;
 use super::style::Mark;
-use super::wording::{build_issue_wording, find_asked_member, IssueWording};
+use super::wording::{build_issue_wording, find_asked_member, format_store_stem, IssueWording};
 use crate::cli::common::output::text::layout::escape_field;
 
 const BODY_INDENT: &str = "     ";
@@ -30,7 +30,7 @@ pub(super) fn format_issue_blocks(context: &TextContext<'_>) -> Vec<Vec<String>>
     GROUPS
         .iter()
         .filter_map(|(severity, heading)| {
-            let issues = context.view.issues.iter();
+            let issues = context.issues().iter();
             let group: Vec<&DoctorIssue> = issues
                 .filter(|issue| issue.severity() == *severity)
                 .collect();
@@ -62,8 +62,7 @@ fn format_issue(context: &TextContext<'_>, issue: &DoctorIssue) -> Vec<String> {
     for line in wording.explanation.iter().flat_map(|text| text.lines()) {
         lines.push(format!("{BODY_INDENT}{line}"));
     }
-    if let Some(detail) = &issue.detail {
-        let detail = escape_field(&detail.as_line());
+    if let Some(detail) = format_detail(issue) {
         lines.push(format_labelled(context, "Detail", &detail));
     }
     let mut withheld = issue.withheld;
@@ -90,6 +89,19 @@ fn format_title(context: &TextContext<'_>, issue: &DoctorIssue, wording: &IssueW
         }
         None => format!("  {title}"),
     }
+}
+
+/// The issue's cause on one line. The stores keys still to approve hold up
+/// are named the way the area rows name them.
+fn format_detail(issue: &DoctorIssue) -> Option<String> {
+    if let DoctorIssueKind::Members(MemberIssue::ApprovalRequired { stores, .. }) = &issue.kind {
+        let stems: Vec<String> = stores
+            .iter()
+            .map(|store| format_store_stem(store))
+            .collect();
+        return Some(format!("stores that need it: {}", stems.join(", ")));
+    }
+    Some(escape_field(&issue.detail.as_ref()?.as_line()))
 }
 
 /// Why a command is not shown, in place of the command.

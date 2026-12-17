@@ -4,7 +4,7 @@
 //! Wording of the issues with the workspace members.
 //! Members waiting to join are worded for whoever can accept them, and for the one waiting.
 
-use kapsaro_core::api::doctor::types::{DoctorMemberKey, MemberIssue};
+use kapsaro_core::api::doctor::types::{DoctorMemberFile, DoctorMemberKey, MemberIssue};
 
 use super::{
     format_count, format_date, format_days, format_member_group, FixedWording, IssueWording,
@@ -15,10 +15,6 @@ use crate::cli::common::output::text::layout::{format_kid_display_text, KidDispl
 const MEMBERS_UNREADABLE: FixedWording = FixedWording::new("The member list can't be read")
     .explain("kapsaro can't tell who belongs to this workspace.")
     .phrase("member list can't be read");
-const APPROVALS_UNCHECKED: FixedWording =
-    FixedWording::new("Your approvals of members can't be checked")
-        .explain("The active members could not be listed.")
-        .phrase("approvals can't be checked");
 const NO_ACTIVE_MEMBER: FixedWording = FixedWording::new("The workspace has no active member")
     .explain("Nobody can read or write its secrets.")
     .phrase("no active member");
@@ -33,7 +29,6 @@ pub(super) fn build_member_wording(
 ) -> IssueWording {
     match issue {
         MemberIssue::MembersUninspectable => MEMBERS_UNREADABLE.build(),
-        MemberIssue::ApprovalsUninspectable => APPROVALS_UNCHECKED.build(),
         MemberIssue::NoActiveMembers { .. } => NO_ACTIVE_MEMBER.build(),
         MemberIssue::ActiveMemberFileInvalid { member, path } => {
             build_invalid_file_wording(context, member, path, "member file")
@@ -55,11 +50,16 @@ pub(super) fn build_member_wording(
         MemberIssue::KeyExpired { member, expires_at } => {
             build_expired_wording(context, member, expires_at)
         }
-        MemberIssue::KeyExpiryUnknown { member, .. } => {
-            build_expiry_unknown_wording(context, member)
-        }
+        MemberIssue::KeyExpiryUnknown { member } => build_expiry_unknown_wording(context, member),
         MemberIssue::GithubVerificationFailed { member } => build_github_wording(context, member),
         MemberIssue::NotApproved { members } => build_not_approved_wording(context, members),
+        MemberIssue::ApprovalRequired { members, .. } => {
+            build_approval_required_wording(context, members)
+        }
+        MemberIssue::ApprovalConflict { member, recorded } => {
+            build_approval_conflict_wording(context, member, recorded)
+        }
+        MemberIssue::ReaderKeyUnreadable { key } => build_unreadable_key_wording(context, key),
     }
 }
 
@@ -100,15 +100,24 @@ fn build_awaiting_wording(context: &WordingContext<'_>, member: &str) -> IssueWo
     ))
 }
 
+/// Two member files carrying one key ID, named by the handles of the members
+/// they hold; the paths tell apart two files of one member.
 fn build_duplicate_kid_wording(
     context: &WordingContext<'_>,
     kid: &str,
-    members: [&String; 2],
+    files: [&DoctorMemberFile; 2],
 ) -> IssueWording {
-    let [first, second] = members.map(|member| context.name(member));
+    let [first, second] = files.map(|file| context.name(&file.member_handle));
+    let title = match first == second {
+        true => format!("{first}'s two member files share one key ID"),
+        false => format!("{first} and {second} share one key ID"),
+    };
+    let [first_path, second_path] = files.map(|file| context.path(&file.path));
     let kid = format_kid_display_text(kid, KidDisplayFallback::Sanitized);
-    IssueWording::new(format!("{first} and {second} share one key ID"))
-        .explain(format!("kapsaro can't tell their keys apart:\n{kid}"))
+    IssueWording::new(title)
+        .explain(format!(
+            "kapsaro can't tell their keys apart:\n{first_path}\n{second_path}\n{kid}"
+        ))
         .phrase("two members share a key ID")
 }
 
@@ -171,4 +180,63 @@ fn build_not_approved_wording(
             "{} to approve",
             format_count(names.len(), "key", "keys")
         ))
+}
+
+/// A key the reader's approvals hold under another member's handle; reads
+/// of every store that uses it stop until the two agree.
+fn build_approval_conflict_wording(
+    context: &WordingContext<'_>,
+    member: &DoctorMemberKey,
+    recorded: &str,
+) -> IssueWording {
+    let (member, recorded) = (context.name(&member.member_handle), context.name(recorded));
+    IssueWording::new(format!("You approved {member}'s key as {recorded}'s"))
+        .explain("kapsaro won't read stores that use this key until you confirm whose it is.")
+        .phrase(format!("{member}'s key approved as {recorded}'s"))
+}
+
+/// A key of the reader's own that their keystore can't read; reads of every
+/// store that names it fail until its files are repaired.
+fn build_unreadable_key_wording(
+    context: &WordingContext<'_>,
+    key: &DoctorMemberKey,
+) -> IssueWording {
+    let member = context.name(&key.member_handle);
+    let kid = format_kid_display_text(&key.kid, KidDisplayFallback::Sanitized);
+    IssueWording::new("A key in your keystore can't be read")
+        .explain(format!(
+            "kapsaro can't read {member}'s key below, so reads of the stores\n\
+             that use it fail until its files are repaired:\n{kid}"
+        ))
+        .phrase(format!("{member}'s key in the keystore unreadable"))
+}
+
+/// Keys a runner reading with strict key checking stops at; it has no prompt
+/// to approve them at, so the detail names the stores it can't read.
+fn build_approval_required_wording(
+    context: &WordingContext<'_>,
+    members: &[DoctorMemberKey],
+) -> IssueWording {
+    let names: Vec<String> = (members.iter())
+        .map(|member| context.name(&member.member_handle))
+        .collect();
+    let (title, phrase) = match names.as_slice() {
+        [only] => (
+            format!("This runner hasn't approved {only}'s key"),
+            format!("{only} not approved on this runner"),
+        ),
+        _ => (
+            format!(
+                "This runner hasn't approved the keys of {}",
+                format_member_group(&names)
+            ),
+            format!(
+                "{} not approved on this runner",
+                format_count(names.len(), "key", "keys")
+            ),
+        ),
+    };
+    IssueWording::new(title)
+        .explain("With strict key checking, reads stop at keys the runner hasn't approved.")
+        .phrase(phrase)
 }

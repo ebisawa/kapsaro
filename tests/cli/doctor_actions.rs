@@ -323,12 +323,7 @@ fn test_doctor_action_rewraps_a_store_for_a_member_left_out() {
 fn test_doctor_action_asks_the_signer_to_rewrap_a_store_the_reader_cannot_read() {
     let world = World::with_member_left_out();
     let answers = [APPROVE_KEY, TRUST_MEMBER_SET];
-    assert_action_resolves(
-        &world,
-        &world.reader(BOB),
-        "store_missing_recipients",
-        &answers,
-    );
+    assert_action_resolves(&world, &world.reader(BOB), "reader_not_recipient", &answers);
 }
 
 #[test]
@@ -411,7 +406,12 @@ fn test_doctor_action_restricts_an_exposed_private_key() {
     let world = World::with_secret();
     let private_key = world.member(ALICE).private_key_path();
     fs::set_permissions(private_key, fs::Permissions::from_mode(0o644)).unwrap();
-    assert_action_resolves(&world, &world.reader(ALICE), "private_key_exposed", &[]);
+    assert_action_resolves(
+        &world,
+        &world.reader(ALICE),
+        "local_state_private_key_exposed",
+        &[],
+    );
 }
 
 /// A file an interrupted atomic write staged beside config.toml.

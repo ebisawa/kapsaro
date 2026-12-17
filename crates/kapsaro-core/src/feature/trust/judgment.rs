@@ -15,7 +15,7 @@ pub use active_member::{
     KidSetMatch,
 };
 pub use identity::TrustIdentity;
-pub use known_key::KnownKeyCache;
+pub use known_key::{KnownKeyCache, KnownKeyMatch};
 
 pub(crate) use identity::{IntoKid, IntoMemberHandle};
 pub use recipient::judge_recipients_trust;

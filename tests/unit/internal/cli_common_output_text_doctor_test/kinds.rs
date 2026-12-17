@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use kapsaro_core::api::doctor::types::{
-    DeviceIssue, DoctorIssueKind, DoctorMemberKey, EnvKeyRefusedStore, KeyIssue, MemberIssue,
-    OverallState, SecretIssue, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    DeviceIssue, DoctorIssueKind, DoctorMemberKey, KeyIssue, MemberIssue, OverallState,
+    SecretIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
-use super::{issue, Parts, LOCAL_STATE, PROJECT, WORKSPACE};
+use super::{issue, member_file, Parts, LOCAL_STATE, PROJECT, WORKSPACE};
 
 fn alice() -> DoctorMemberKey {
     DoctorMemberKey {
@@ -20,13 +20,13 @@ fn key_kinds() -> Vec<KeyIssue> {
     let private = format!("{keys}/alice/ALICEKID/private.json");
     vec![
         KeyIssue::NoKeystore { path: keys.clone() },
-        KeyIssue::KeystoreRootUnsafe { path: keys.clone() },
+        KeyIssue::KeystoreUnusable { path: keys.clone() },
         KeyIssue::UnexpectedKeystoreEntries {
             path: keys.clone(),
             entries: vec!["notes.txt".into()],
         },
         KeyIssue::KeystoreMemberUninspectable {
-            member: Some("alice".into()),
+            member: "alice".into(),
         },
         KeyIssue::OwnerUnresolvable,
         KeyIssue::EmptyKeystore { path: keys },
@@ -39,12 +39,7 @@ fn key_kinds() -> Vec<KeyIssue> {
         KeyIssue::ActiveKeySettingUnreadable {
             member: "alice".into(),
         },
-        KeyIssue::PrivateKeyExposed {
-            path: private.clone().into(),
-        },
-        KeyIssue::PrivateKeyUnloadable {
-            path: private.clone(),
-        },
+        KeyIssue::KeyPairUnloadable { path: private },
         KeyIssue::ActiveKeyExpiring {
             expires_at: "2027-01-10T09:00:00Z".into(),
             days_remaining: 12,
@@ -52,7 +47,7 @@ fn key_kinds() -> Vec<KeyIssue> {
         KeyIssue::ActiveKeyExpired {
             expires_at: "2026-01-10T09:00:00Z".into(),
         },
-        KeyIssue::ActiveKeyExpiryUnknown { path: private },
+        KeyIssue::ActiveKeyExpiryUnknown,
         KeyIssue::EnvKeyUnloadable,
     ]
 }
@@ -61,7 +56,6 @@ fn member_kinds() -> Vec<MemberIssue> {
     let file = ".kapsaro/members/active/alice.json".to_string();
     vec![
         MemberIssue::MembersUninspectable,
-        MemberIssue::ApprovalsUninspectable,
         MemberIssue::NoActiveMembers {
             path: format!("{WORKSPACE}/members/active"),
         },
@@ -71,7 +65,7 @@ fn member_kinds() -> Vec<MemberIssue> {
         },
         MemberIssue::IncomingMemberFileInvalid {
             member: "bob".into(),
-            path: file.clone(),
+            path: file,
         },
         MemberIssue::IncomingMembersPending {
             members: vec!["bob".into(), "carol".into(), "dave".into()],
@@ -82,8 +76,13 @@ fn member_kinds() -> Vec<MemberIssue> {
         MemberIssue::NotAMember,
         MemberIssue::DuplicateKid {
             kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
-            first: "alice".into(),
-            second: "bob".into(),
+            first: member_file("alice", ".kapsaro/members/active/alice.json"),
+            second: member_file("bob", ".kapsaro/members/incoming/bob.json"),
+        },
+        MemberIssue::DuplicateKid {
+            kid: "VPWS4KFZ316D13NTA4J440G96BZBD34W".into(),
+            first: member_file("alice", ".kapsaro/members/active/alice.json"),
+            second: member_file("alice", ".kapsaro/members/incoming/alice.json"),
         },
         MemberIssue::KeyExpiring {
             member: "bob".into(),
@@ -96,7 +95,6 @@ fn member_kinds() -> Vec<MemberIssue> {
         },
         MemberIssue::KeyExpiryUnknown {
             member: "bob".into(),
-            path: file,
         },
         MemberIssue::GithubVerificationFailed {
             member: "bob".into(),
@@ -104,6 +102,15 @@ fn member_kinds() -> Vec<MemberIssue> {
         MemberIssue::NotApproved {
             members: vec![alice(), alice(), alice()],
         },
+        MemberIssue::ApprovalRequired {
+            members: vec![alice(), alice(), alice()],
+            stores: vec!["default.kvenc".into(), "prod.kvenc".into()],
+        },
+        MemberIssue::ApprovalConflict {
+            member: alice(),
+            recorded: "mallory".into(),
+        },
+        MemberIssue::ReaderKeyUnreadable { key: alice() },
     ]
 }
 
@@ -111,9 +118,6 @@ fn secret_kinds() -> Vec<SecretIssue> {
     let store = || "default.kvenc".to_string();
     vec![
         SecretIssue::ArtifactsUninspectable,
-        SecretIssue::ActiveMembersUnreadable {
-            path: format!("{WORKSPACE}/members/active"),
-        },
         SecretIssue::EntryUninspectable,
         SecretIssue::StoreDamaged {
             store: store(),
@@ -128,7 +132,6 @@ fn secret_kinds() -> Vec<SecretIssue> {
             signer: "alice".into(),
             active_member: "bob".into(),
         },
-        SecretIssue::RecipientsUninspectable { store: store() },
         SecretIssue::MissingRecipients {
             store: store(),
             members: vec![alice(), alice(), alice()],
@@ -147,21 +150,18 @@ fn secret_kinds() -> Vec<SecretIssue> {
             store: store(),
             removed: 2,
         },
-        SecretIssue::DisclosureHistoryUninspectable { store: store() },
+        SecretIssue::ReaderNotRecipient {
+            stores: vec![store()],
+        },
+        SecretIssue::ReaderNotRecipient {
+            stores: vec![store(), "prod.kvenc".into()],
+        },
         SecretIssue::EnvKeyNotRecipient {
             stores: vec![store(), "prod.kvenc".into(), "ci.kvenc".into()],
         },
-        SecretIssue::EnvKeyRefused {
-            stores: vec![EnvKeyRefusedStore {
-                store: store(),
-                members: vec![alice()],
-            }],
-        },
-        SecretIssue::EnvKeyRejected {
-            stores: vec![store()],
-        },
-        SecretIssue::EnvKeyRejected {
-            stores: vec![store(), "prod.kvenc".into()],
+        SecretIssue::WrapSuiteMismatch {
+            store: store(),
+            path: format!("{WORKSPACE}/secrets/default.kvenc").into(),
         },
     ]
 }
@@ -170,14 +170,15 @@ fn device_kinds() -> Vec<DeviceIssue> {
     let config = format!("{LOCAL_STATE}/config.toml");
     vec![
         DeviceIssue::LocalStateUnresolvable,
-        DeviceIssue::LocalStateUninspectable,
-        DeviceIssue::OwnerSettingUnreadable,
         DeviceIssue::ConfigInvalid {
             path: config.clone(),
         },
         DeviceIssue::TrustStoreUnverifiable {
             path: format!("{LOCAL_STATE}/trust/alice.json"),
             fault: TrustStoreFault::SignerKeyMissing,
+        },
+        DeviceIssue::LocalStateWritable {
+            path: format!("{LOCAL_STATE}/trust").into(),
         },
         DeviceIssue::LocalStateExposed {
             path: config.clone().into(),
@@ -189,11 +190,23 @@ fn device_kinds() -> Vec<DeviceIssue> {
             path: "/home/alice/.config".into(),
         },
         DeviceIssue::ForeignOwner {
-            path: config.clone(),
+            path: config.clone().into(),
         },
         DeviceIssue::UnsafeEntry {
-            path: config,
+            path: format!("{LOCAL_STATE}/keys").into(),
             reason: UnsafeEntryReason::UnexpectedType,
+        },
+        DeviceIssue::UnsafeEntry {
+            path: config.clone().into(),
+            reason: UnsafeEntryReason::Replaced,
+        },
+        DeviceIssue::UnsafeEntry {
+            path: config.clone().into(),
+            reason: UnsafeEntryReason::UndecodableName,
+        },
+        DeviceIssue::UnsafeEntry {
+            path: config.into(),
+            reason: UnsafeEntryReason::Unreadable,
         },
         DeviceIssue::WriteResidue {
             path: format!("{LOCAL_STATE}/keys/.tmp-1").into(),
@@ -203,7 +216,7 @@ fn device_kinds() -> Vec<DeviceIssue> {
 }
 
 fn workspace_kinds() -> Vec<WorkspaceIssue> {
-    let global = "/home/alice/.kapsaro/secrets".to_string();
+    let global = std::path::PathBuf::from("/home/alice/.kapsaro/secrets");
     vec![
         WorkspaceIssue::IdentityUnknown,
         WorkspaceIssue::SelectedWorkspaceMissing {
@@ -213,11 +226,11 @@ fn workspace_kinds() -> Vec<WorkspaceIssue> {
         WorkspaceIssue::Incomplete {
             path: WORKSPACE.into(),
         },
-        WorkspaceIssue::GlobalPermissionsExposed {
-            path: global.clone().into(),
+        WorkspaceIssue::GlobalWritable {
+            path: global.clone(),
         },
-        WorkspaceIssue::GlobalAncestorWritable {
-            path: "/home/alice".into(),
+        WorkspaceIssue::GlobalPermissionsExposed {
+            path: global.clone(),
         },
         WorkspaceIssue::GlobalForeignOwner {
             path: global.clone(),
@@ -225,6 +238,16 @@ fn workspace_kinds() -> Vec<WorkspaceIssue> {
         WorkspaceIssue::GlobalEntryUnsafe {
             path: global,
             reason: UnsafeEntryReason::Replaced,
+        },
+        WorkspaceIssue::GlobalNested {
+            path: "/home/alice/.kapsaro".into(),
+            local_state: "/home/alice/.kapsaro/state".into(),
+            nesting: TreeNesting::LocalStateInGlobal,
+        },
+        WorkspaceIssue::GlobalNested {
+            path: "/home/alice/.kapsaro".into(),
+            local_state: "/home/alice".into(),
+            nesting: TreeNesting::GlobalInLocalState,
         },
     ]
 }

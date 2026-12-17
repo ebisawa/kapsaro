@@ -520,7 +520,7 @@ fn test_local_state_tree_violations_reach_every_level_below_the_root() {
     let root =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&root);
+    let violations = collect_local_state_tree_violations(&root, &[]);
 
     let paths = violations
         .iter()
@@ -540,7 +540,7 @@ fn test_local_state_tree_violations_report_an_unreadable_directory() {
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
     let closed = restricted_dir(temp.path(), "closed", 0o000);
 
-    let violations = collect_local_state_tree_violations(&root);
+    let violations = collect_local_state_tree_violations(&root, &[]);
 
     assert_eq!(violations.len(), 1, "{violations:?}");
     assert_eq!(violations[0].path(), closed);
@@ -558,7 +558,7 @@ fn test_local_state_tree_violations_report_a_walk_stopped_by_the_entry_budget() 
     let root =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&root);
+    let violations = collect_local_state_tree_violations(&root, &[]);
 
     assert_eq!(violations.len(), 1, "{violations:?}");
     assert_eq!(
@@ -584,7 +584,7 @@ fn test_local_state_tree_violations_report_a_walk_stopped_by_the_depth_bound() {
     let root =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&root);
+    let violations = collect_local_state_tree_violations(&root, &[]);
 
     assert_eq!(violations.len(), 1, "{violations:?}");
     assert_eq!(
@@ -684,7 +684,7 @@ fn test_insecure_mode_finding_quotes_a_name_holding_a_single_quote() {
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
     write_file(&temp.path().join("evil'; touch pwned; x"), 0o644);
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
     let message = single_violation_message(&violations);
     let argument = repair_argument(message);
 
@@ -742,7 +742,7 @@ fn test_insecure_mode_finding_names_an_absolute_path_in_the_repair_command() {
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
     write_file(&temp.path().join("loose"), 0o644);
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
     let message = single_violation_message(&violations);
     let repair = message
         .split("run: ")
@@ -832,7 +832,7 @@ fn test_local_state_tree_violations_report_a_file_the_owner_cannot_open() {
     let anchored =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     assert_eq!(
         violation_kinds(&violations),
@@ -862,7 +862,7 @@ fn test_local_state_tree_violations_accept_a_file_with_no_permission_bits() {
     let anchored =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     assert!(violations.is_empty(), "{violations:?}");
 }
@@ -1070,7 +1070,7 @@ fn test_unreadable_finding_escapes_the_entry_name() {
     let anchored =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     let message = single_violation_message(&violations);
     assert!(!message.contains('\n'), "{message}");
@@ -1090,7 +1090,7 @@ fn test_local_state_tree_violations_report_an_entry_type_kapsaro_never_writes() 
     let anchored =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     assert_eq!(
         violation_kinds(&violations),
@@ -1112,7 +1112,7 @@ fn test_local_state_tree_violations_report_a_special_file() {
     let anchored =
         AnchoredDir::open(temp.path(), DirectoryScope::LocalState, "local state root").unwrap();
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     assert_eq!(
         violation_kinds(&violations),
@@ -1161,7 +1161,7 @@ fn test_local_state_tree_violations_report_a_directory_replaced_during_the_walk(
     };
     run_before_next_child_dir_open(replacement);
 
-    let violations = collect_local_state_tree_violations(&anchored);
+    let violations = collect_local_state_tree_violations(&anchored, &[]);
 
     assert!(
         violation_kinds(&violations).contains(&PermissionViolationKind::ReplacedEntry),

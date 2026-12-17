@@ -628,8 +628,7 @@ fn test_env_key_doctor_warns_when_strict_key_checking_is_disabled_in_upper_case(
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "  \u{b7} Strict  KAPSARO_STRICT_KEY_CHECKING=no lets this key read stores\n\
-             \u{20}           that name keys this runner hasn't approved.\n",
+            "  \u{b7} Strict  KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.\n",
         ));
 }
 

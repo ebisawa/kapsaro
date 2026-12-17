@@ -6,13 +6,13 @@
 
 use super::{assemble_issues, derive_overall_state, AssemblyInput, DoctorIssue};
 use crate::service::doctor::action::{CommandOptions, DoctorAction, DoctorFingerprint};
-use crate::service::doctor::artifacts::StoreFacts;
+use crate::service::doctor::catalog::CheckId;
 use crate::service::doctor::finding::{
     DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue,
     MemberIssue, SecretIssue, Severity,
 };
 use crate::service::doctor::reader::{
-    DoctorKeySource, MemberRoster, ReaderRole, RosterMember, WorkspaceView,
+    DoctorKeySource, MemberRoster, ReaderRole, RosterMember, StoreFacts, StoreReach, WorkspaceView,
 };
 use crate::service::doctor::summary::DoctorKeySummary;
 use crate::service::doctor::types::{DoctorCheck, DoctorReport, DoctorSubject, OverallState};
@@ -32,6 +32,7 @@ fn reader() -> DoctorKeySummary {
         member_handle: Some("alice".to_string()),
         kid: Some(READER_KID.to_string()),
         expiry: None,
+        unloadable: false,
     }
 }
 
@@ -46,13 +47,19 @@ fn view(role: ReaderRole, stores: Vec<StoreFacts>) -> WorkspaceView {
     }
 }
 
+/// A store encrypted for `recipient_kids`, which the reader reads when it
+/// lists them.
 fn store(recipient_kids: &[&str]) -> StoreFacts {
     StoreFacts {
         name: "default.kvenc".to_string(),
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
         left_out: Vec::new(),
-        env_key_readable: false,
+        opened_by_reader: recipient_kids.contains(&READER_KID),
+        reach: match recipient_kids.contains(&READER_KID) {
+            true => StoreReach::Readable,
+            false => StoreReach::Unreadable,
+        },
     }
 }
 
@@ -68,7 +75,7 @@ fn on(target: usize, mut check: DoctorCheck) -> DoctorCheck {
     check
 }
 
-fn issue(id: &'static str, kind: impl Into<DoctorIssueKind>) -> DoctorCheck {
+fn issue(id: CheckId, kind: impl Into<DoctorIssueKind>) -> DoctorCheck {
     DoctorCheck::issue(id, kind, subject(), "issue")
 }
 
@@ -76,7 +83,7 @@ fn not_approved(handle: &str) -> DoctorCheck {
     let kind = MemberIssue::NotApproved {
         members: vec![member(handle)],
     };
-    on(WORKSPACE, issue("trust_store.active_approval", kind))
+    on(WORKSPACE, issue(CheckId::MembersApproval, kind))
 }
 
 fn must_fix() -> DoctorCheck {
@@ -84,7 +91,7 @@ fn must_fix() -> DoctorCheck {
         store: "default.kvenc".to_string(),
         path: "secrets/default.kvenc".into(),
     };
-    on(WORKSPACE, issue("artifact.signature", kind))
+    on(WORKSPACE, issue(CheckId::StoreIntegrity, kind))
 }
 
 fn quiet_checks() -> Vec<DoctorCheck> {
@@ -92,21 +99,31 @@ fn quiet_checks() -> Vec<DoctorCheck> {
         members: vec!["alice".to_string()],
     };
     vec![
-        DoctorCheck::ok("config.paths", DoctorArea::Device, subject(), "ok"),
+        DoctorCheck::ok(CheckId::DeviceConfig, subject(), "ok"),
         on(
             WORKSPACE,
-            DoctorCheck::note("github.verify", unbound, subject(), "unbound"),
+            DoctorCheck::note(CheckId::MembersGithub, unbound, subject(), "unbound"),
         ),
-        DoctorCheck::not_applicable("ci.env_key.present", DoctorArea::Key, subject(), "off"),
-        DoctorCheck::not_checked("key.expiry", DoctorArea::Members, subject(), "unknown"),
+        DoctorCheck::not_applicable(CheckId::KeyEnv, subject(), "off"),
+        DoctorCheck::not_checked(CheckId::KeyExpiry, subject(), "unknown"),
     ]
 }
 
-/// Assemble `checks` for the reader and answer the state they leave.
+/// Assemble `checks` for a reader whose key loaded, and answer the state
+/// they leave.
 fn assemble(
     checks: Vec<DoctorCheck>,
     opened: usize,
     views: Vec<WorkspaceView>,
+) -> (Vec<DoctorIssue>, OverallState) {
+    assemble_with_key(checks, opened, views, true)
+}
+
+fn assemble_with_key(
+    checks: Vec<DoctorCheck>,
+    opened: usize,
+    views: Vec<WorkspaceView>,
+    key_usable: bool,
 ) -> (Vec<DoctorIssue>, OverallState) {
     let reader = reader();
     let options = CommandOptions::derive(&DoctorSelection::default(), None);
@@ -117,6 +134,7 @@ fn assemble(
         views: &views,
         options: &options,
         workspace_creatable: false,
+        key_usable,
     };
     let (issues, _notes) = assemble_issues(&input);
     let state = derive_overall_state(&issues, opened, &views, &reader);
@@ -162,7 +180,7 @@ fn test_doctor_report_without_a_workspace_says_so() {
         path: "keys/.tmp-1".into(),
     };
     let (_, state) = assemble(
-        vec![on(LOCAL, issue("local_state.write_residue", residue))],
+        vec![on(LOCAL, issue(CheckId::DeviceResidue, residue))],
         0,
         Vec::new(),
     );
@@ -208,7 +226,10 @@ fn test_doctor_report_is_partly_ready_when_an_active_reader_cannot_read_a_store(
 #[test]
 fn test_doctor_issues_are_numbered_in_the_order_they_are_taken() {
     let incoming = MemberIssue::IncomingMembersPending {
-        members: vec!["alice".to_string()],
+        members: vec!["carol".to_string()],
+    };
+    let awaiting = MemberIssue::AwaitingApproval {
+        member: "alice".to_string(),
     };
     let missing = SecretIssue::MissingRecipients {
         store: "default.kvenc".to_string(),
@@ -218,15 +239,15 @@ fn test_doctor_issues_are_numbered_in_the_order_they_are_taken() {
         path: "keys/.tmp-1".into(),
     };
     let checks = vec![
-        on(LOCAL, issue("local_state.write_residue", residue)),
-        on(WORKSPACE, issue("artifact.recipients_active", missing)),
-        on(WORKSPACE, issue("members.incoming.pending", incoming)),
-        not_approved("bob"),
+        on(LOCAL, issue(CheckId::DeviceResidue, residue)),
+        on(WORKSPACE, issue(CheckId::StoreRecipients, missing)),
+        on(WORKSPACE, issue(CheckId::MembersIncoming, incoming)),
+        on(WORKSPACE, issue(CheckId::MembersReader, awaiting)),
         must_fix(),
         on(
             LOCAL,
             issue(
-                "keystore.expiry",
+                CheckId::KeyExpiry,
                 KeyIssue::ActiveKeyExpiring {
                     expires_at: "2027-01-01T00:00:00Z".to_string(),
                     days_remaining: 10,
@@ -294,7 +315,7 @@ fn incoming_actions(roster: MemberRoster, handles: &[&str]) -> Vec<DoctorAction>
     };
     let mut workspace = view(ReaderRole::Active, Vec::new());
     workspace.roster = roster;
-    let checks = vec![on(WORKSPACE, issue("members.incoming.pending", pending))];
+    let checks = vec![on(WORKSPACE, issue(CheckId::MembersIncoming, pending))];
     let (issues, _) = assemble(checks, 1, vec![workspace]);
     issues[0].actions.clone()
 }
@@ -349,13 +370,116 @@ fn test_incoming_member_without_a_verified_key_has_no_fingerprint_to_verify() {
 /// joining is the one thing to do.
 #[test]
 fn test_reader_outside_a_workspace_without_stores_has_joining_to_do() {
-    let (issues, state) = assemble(
-        quiet_checks(),
-        1,
-        vec![view(ReaderRole::NonMember, Vec::new())],
-    );
+    let mut checks = quiet_checks();
+    checks.push(on(
+        WORKSPACE,
+        issue(CheckId::MembersReader, MemberIssue::NotAMember),
+    ));
 
-    let kinds: Vec<_> = issues.iter().map(|issue| &issue.kind).collect();
-    assert_eq!(kinds, vec![&DoctorIssueKind::from(MemberIssue::NotAMember)]);
+    let (issues, state) = assemble(checks, 1, vec![view(ReaderRole::NonMember, Vec::new())]);
+
+    let [issue] = issues.as_slice() else {
+        panic!("{issues:#?}");
+    };
+    assert_eq!(issue.kind, DoctorIssueKind::from(MemberIssue::NotAMember));
+    let join = DoctorAction::Run {
+        argv: vec!["kapsaro".to_string(), "join".to_string()],
+    };
+    assert_eq!(issue.actions, vec![join]);
     assert_eq!(state, OverallState::ReadyWithActions(1));
+}
+
+/// A key that cannot be used blocks every command that signs, so approving
+/// members is not offered until the key issue ahead of it is fixed.
+#[test]
+fn test_signing_commands_wait_for_an_unusable_key() {
+    let unloadable = KeyIssue::KeyPairUnloadable {
+        path: "keys/alice/K/private.json".to_string(),
+    };
+    let views = || vec![view(ReaderRole::Active, Vec::new())];
+    let with_key_issue = vec![
+        on(LOCAL, issue(CheckId::KeyPair, unloadable)),
+        not_approved("bob"),
+    ];
+
+    let (blocked_by_issue, _) = assemble(with_key_issue, 1, views());
+    let (blocked_by_reading, _) = assemble_with_key(vec![not_approved("bob")], 1, views(), false);
+    let (offered, _) = assemble(vec![not_approved("bob")], 1, views());
+
+    let approval = |issues: &[DoctorIssue]| {
+        let found = issues
+            .iter()
+            .find(|issue| issue.area() == DoctorArea::Members);
+        found.unwrap().actions.clone()
+    };
+    assert!(approval(&blocked_by_issue).is_empty());
+    assert!(approval(&blocked_by_reading).is_empty());
+    let approve = ["kapsaro", "member", "verify", "--approve"];
+    let approve = DoctorAction::Run {
+        argv: approve.iter().map(ToString::to_string).collect(),
+    };
+    assert_eq!(approval(&offered), vec![approve]);
+}
+
+/// A store a read refuses for its signer or recipients is not re-encrypted by
+/// anybody, so its stale recipient offers no rewrap, where a store the reader
+/// reads offers one.
+#[test]
+fn test_stale_recipient_of_a_store_a_read_refuses_offers_no_rewrap() {
+    let stale = || {
+        let kind = SecretIssue::StaleRecipients {
+            store: "default.kvenc".to_string(),
+            recipients: vec![member("carol")],
+        };
+        on(WORKSPACE, issue(CheckId::StoreRecipients, kind))
+    };
+    let facts = |reach| StoreFacts {
+        reach,
+        ..store(&[READER_KID])
+    };
+    let actions = |reach| {
+        let mut workspace = view(ReaderRole::Active, vec![facts(reach)]);
+        workspace.roster.active.push(RosterMember {
+            key: member("bob"),
+            fingerprint: None,
+        });
+        let (issues, _) = assemble(vec![stale()], 1, vec![workspace]);
+        issues[0].actions.clone()
+    };
+
+    let rewrap = DoctorAction::Run {
+        argv: ["kapsaro", "rewrap"].map(ToString::to_string).to_vec(),
+    };
+    assert_eq!(actions(StoreReach::Readable), vec![rewrap]);
+    assert_eq!(actions(StoreReach::Refused), Vec::new());
+}
+
+/// A store a read refuses whoever reads it cannot be re-encrypted, so members
+/// waiting to join are accepted only while every store reads.
+#[test]
+fn test_incoming_members_of_a_store_a_read_refuses_offer_no_acceptance() {
+    let actions = |reach| {
+        let facts = StoreFacts {
+            reach,
+            ..store(&[READER_KID])
+        };
+        let pending = MemberIssue::IncomingMembersPending {
+            members: vec!["bob".to_string()],
+        };
+        let checks = vec![on(WORKSPACE, issue(CheckId::MembersIncoming, pending))];
+        let mut workspace = view(ReaderRole::Active, vec![facts]);
+        // Another active member a refused store could otherwise be asked of.
+        workspace.roster.active.push(RosterMember {
+            key: member("carol"),
+            fingerprint: None,
+        });
+        let (issues, _) = assemble(checks, 1, vec![workspace]);
+        issues[0].actions.clone()
+    };
+
+    let rewrap = DoctorAction::Run {
+        argv: ["kapsaro", "rewrap"].map(ToString::to_string).to_vec(),
+    };
+    assert_eq!(actions(StoreReach::Readable), vec![rewrap]);
+    assert_eq!(actions(StoreReach::Refused), Vec::new());
 }

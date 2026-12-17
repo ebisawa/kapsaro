@@ -6,7 +6,7 @@
 
 use kapsaro_core::api::doctor::types::{
     DeviceIssue, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue, MemberIssue,
-    SecretIssue, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
+    SecretIssue, TreeNesting, TrustStoreFault, UnsafeEntryReason, WorkspaceIssue,
 };
 
 /// The headline of an issue and the sentence that explains it.
@@ -22,18 +22,17 @@ fn build_issue_text(title: impl Into<String>, explanation: impl Into<String>) ->
     }
 }
 
-/// Word an issue for `reader`, the member the report was made for, when known.
-pub(super) fn format_issue_text(kind: &DoctorIssueKind, reader: Option<&str>) -> IssueText {
+pub(super) fn format_issue_text(kind: &DoctorIssueKind) -> IssueText {
     match kind {
         DoctorIssueKind::Key(issue) => format_key_text(issue),
         DoctorIssueKind::Members(issue) => format_member_text(issue),
-        DoctorIssueKind::Secrets(issue) => format_secret_text(issue, reader),
+        DoctorIssueKind::Secrets(issue) => format_secret_text(issue),
         DoctorIssueKind::Device(issue) => format_device_text(issue),
         DoctorIssueKind::Workspace(issue) => format_workspace_text(issue),
     }
 }
 
-pub(super) fn format_note_message(kind: &DoctorNoteKind, reader: Option<&str>) -> String {
+pub(super) fn format_note_message(kind: &DoctorNoteKind) -> String {
     match kind {
         DoctorNoteKind::GithubUnbound { .. } => "Keys are not bound to GitHub accounts. Compare \
             SSH fingerprints in person before you approve a new member."
@@ -44,16 +43,12 @@ pub(super) fn format_note_message(kind: &DoctorNoteKind, reader: Option<&str>) -
         DoctorNoteKind::AncestorOwner { path, owner } => format!(
             "{path} belongs to another account (uid {owner}), which can replace what lies below it."
         ),
-        DoctorNoteKind::StrictKeyCheckingOff => "KAPSARO_STRICT_KEY_CHECKING=no lets this key \
-            read stores that name keys this runner has not approved."
-            .to_string(),
+        DoctorNoteKind::StrictKeyCheckingOff => {
+            "KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.".to_string()
+        }
         DoctorNoteKind::CiTrustUnproven => "doctor cannot prove that this runner, ref and \
             workflow are trusted. Check them before the job reads secrets."
             .to_string(),
-        DoctorNoteKind::ForOtherMembers { issue } => {
-            let title = format_issue_text(issue, reader).title;
-            format!("{title}. Another member has to act on it.")
-        }
     }
 }
 
@@ -63,9 +58,9 @@ fn format_key_text(issue: &KeyIssue) -> IssueText {
             "You have no key on this device",
             format!("{path} holds no member key, so no secret can be read or written."),
         ),
-        KeyIssue::KeystoreRootUnsafe { path } => build_issue_text(
-            "Your keystore can't be opened safely",
-            format!("{path} is not a directory kapsaro can trust."),
+        KeyIssue::KeystoreUnusable { path } => build_issue_text(
+            "Your keystore can't be opened",
+            format!("{path} can't be read, so no secret can be read or written."),
         ),
         KeyIssue::UnexpectedKeystoreEntries { path, .. } => build_issue_text(
             "Your keystore holds entries kapsaro does not use",
@@ -91,12 +86,8 @@ fn format_key_text(issue: &KeyIssue) -> IssueText {
             format!("The active key setting of {member} can't be read"),
             "kapsaro can't tell which key to use until it is repaired.",
         ),
-        KeyIssue::PrivateKeyExposed { .. } => build_issue_text(
-            "Your private key can be read by other users",
-            "kapsaro refuses to use it until only you can read it.",
-        ),
-        KeyIssue::PrivateKeyUnloadable { path } => build_issue_text(
-            "Your private key can't be loaded",
+        KeyIssue::KeyPairUnloadable { path } => build_issue_text(
+            "Your key can't be loaded",
             format!("Restore {path} from a backup, or create a new key and join again."),
         ),
         KeyIssue::ActiveKeyExpiring {
@@ -108,11 +99,14 @@ fn format_key_text(issue: &KeyIssue) -> IssueText {
         ),
         KeyIssue::ActiveKeyExpired { expires_at } => build_issue_text(
             "Your key has expired",
-            format!("It expired {expires_at}. Commands that sign fail until you use a new key."),
+            format!(
+                "It expired {expires_at}. kapsaro refuses to use an expired key unless you \
+                 allow it explicitly."
+            ),
         ),
-        KeyIssue::ActiveKeyExpiryUnknown { .. } => build_issue_text(
-            "Your key's expiry can't be read",
-            "kapsaro treats a key whose expiry it can't read as unusable.",
+        KeyIssue::ActiveKeyExpiryUnknown => build_issue_text(
+            "Your key's expiry date can't be read",
+            "kapsaro refuses to use a key whose expiry it can't read.",
         ),
         KeyIssue::EnvKeyUnloadable => build_issue_text(
             "The key in KAPSARO_PRIVATE_KEY can't be loaded",
@@ -126,10 +120,6 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
         MemberIssue::MembersUninspectable => build_issue_text(
             "The member lists can't be read",
             "Members and stores of this workspace were not checked.",
-        ),
-        MemberIssue::ApprovalsUninspectable => build_issue_text(
-            "Your approvals of the active members can't be checked",
-            "The active members could not be listed.",
         ),
         MemberIssue::NoActiveMembers { .. } => build_issue_text(
             "The workspace has no active member",
@@ -158,7 +148,8 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
         MemberIssue::DuplicateKid { kid, first, second } => build_issue_text(
             "Two member files carry the same key ID",
             format!(
-                "{first} and {second} both carry {kid}. Remove the one that should not be there."
+                "{} and {} both carry {kid}. Remove the one that should not be there.",
+                first.path, second.path
             ),
         ),
         MemberIssue::GithubVerificationFailed { member } => build_issue_text(
@@ -168,6 +159,27 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
         MemberIssue::NotApproved { members } => build_issue_text(
             format!("You haven't approved {}", format_member_keys(members)),
             "Your local trust store does not hold their keys yet.",
+        ),
+        MemberIssue::ApprovalConflict { member, recorded } => build_issue_text(
+            format!(
+                "Your local trust store records the key of {} as {recorded}",
+                format_member_keys(std::slice::from_ref(member))
+            ),
+            "Reads refuse the stores that use this key until the record and members/active agree.",
+        ),
+        MemberIssue::ReaderKeyUnreadable { key } => build_issue_text(
+            "A key in your keystore can't be read",
+            format!(
+                "Your keystore holds the key {} of {} but can't read it, so reads of the stores naming it fail until the key files are repaired.",
+                key.kid, key.member_handle
+            ),
+        ),
+        MemberIssue::ApprovalRequired { members, .. } => build_issue_text(
+            format!(
+                "This runner hasn't approved {}",
+                format_member_keys(members)
+            ),
+            "With strict key checking, reads stop at keys the runner hasn't approved.",
         ),
         MemberIssue::KeyExpiring {
             member,
@@ -181,22 +193,18 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
             format!("The key of {member} has expired"),
             format!("It expired {expires_at}. {member} needs a new key."),
         ),
-        MemberIssue::KeyExpiryUnknown { member, .. } => build_issue_text(
+        MemberIssue::KeyExpiryUnknown { member } => build_issue_text(
             format!("The key expiry of {member} can't be read"),
             "kapsaro treats a key whose expiry it can't read as unusable.",
         ),
     }
 }
 
-fn format_secret_text(issue: &SecretIssue, reader: Option<&str>) -> IssueText {
+fn format_secret_text(issue: &SecretIssue) -> IssueText {
     match issue {
         SecretIssue::ArtifactsUninspectable => build_issue_text(
             "secrets/ can't be read",
             "The stores of this workspace were not checked.",
-        ),
-        SecretIssue::ActiveMembersUnreadable { .. } => build_issue_text(
-            "The active members can't be read",
-            "Signers and recipients of the stores were not checked.",
         ),
         SecretIssue::EntryUninspectable => build_issue_text(
             "An entry in secrets/ can't be inspected",
@@ -221,19 +229,16 @@ fn format_secret_text(issue: &SecretIssue, reader: Option<&str>) -> IssueText {
             format!("secrets/{store} names its signer {signer}, but the key is {active_member}'s"),
             "The signer label does not match the active member files.",
         ),
-        SecretIssue::MissingRecipients { store, members } => {
-            format_missing_recipients_text(store, members, reader)
-        }
+        SecretIssue::MissingRecipients { store, members } => build_issue_text(
+            format!("{} can't read secrets/{store}", format_member_keys(members)),
+            "It was encrypted before they became members.",
+        ),
         SecretIssue::StaleRecipients { store, recipients } => build_issue_text(
             format!("Removed members can still read secrets/{store}"),
             format!(
                 "{} no longer active, but the store is still encrypted for them.",
                 format_subject_list(&collect_handles(recipients))
             ),
-        ),
-        SecretIssue::RecipientsUninspectable { store } => build_issue_text(
-            format!("The recipients of secrets/{store} can't be read"),
-            "Who can decrypt it is unknown.",
         ),
         SecretIssue::RecipientHandleConflict {
             store,
@@ -251,45 +256,17 @@ fn format_secret_text(issue: &SecretIssue, reader: Option<&str>) -> IssueText {
                  then clear the history."
             ),
         ),
-        SecretIssue::DisclosureHistoryUninspectable { store } => build_issue_text(
-            format!("The disclosure history of secrets/{store} can't be read"),
-            "Who may know its values is unknown.",
+        SecretIssue::ReaderNotRecipient { stores } => build_issue_text(
+            format!("You can't read {} yet", format_stores(stores)),
+            "The stores were encrypted before you became a member.",
         ),
         SecretIssue::EnvKeyNotRecipient { stores } => build_issue_text(
             format!("This key can't read {}", format_stores(stores)),
             "The stores were not encrypted for this key.",
         ),
-        SecretIssue::EnvKeyRejected { stores } => build_issue_text(
-            format!("This key can't read {}", format_stores(stores)),
-            "kapsaro refuses to read the stores: their signer or recipients break a trust rule.",
-        ),
-        SecretIssue::EnvKeyRefused { stores } => {
-            let names: Vec<String> = stores.iter().map(|entry| entry.store.clone()).collect();
-            build_issue_text(
-                format!(
-                    "Strict key checking keeps this key out of {}",
-                    format_stores(&names)
-                ),
-                "The stores name keys this runner has not approved.",
-            )
-        }
-    }
-}
-
-fn format_missing_recipients_text(
-    store: &str,
-    members: &[DoctorMemberKey],
-    reader: Option<&str>,
-) -> IssueText {
-    let left_out = |handle: &str| members.iter().any(|member| member.member_handle == handle);
-    match reader.filter(|reader| left_out(reader)) {
-        Some(_) => build_issue_text(
-            format!("You can't read secrets/{store} yet"),
-            "It was encrypted before you became a member.",
-        ),
-        None => build_issue_text(
-            format!("{} can't read secrets/{store}", format_member_keys(members)),
-            "It was encrypted before they became members.",
+        SecretIssue::WrapSuiteMismatch { store, .. } => build_issue_text(
+            format!("secrets/{store} wraps a recipient's key with a suite the key does not use"),
+            "Reads refuse the store until a trusted version is restored.",
         ),
     }
 }
@@ -300,40 +277,36 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
             "The local state directory can't be resolved",
             "Keys and approvals on this device were not checked.",
         ),
-        DeviceIssue::LocalStateUninspectable => build_issue_text(
-            "The local state can't be inspected",
-            "Keys and approvals on this device were not checked.",
-        ),
-        DeviceIssue::OwnerSettingUnreadable => build_issue_text(
-            "The member handle setting can't be read",
-            "kapsaro can't tell from the configuration which member you are.",
-        ),
         DeviceIssue::ConfigInvalid { path } => build_issue_text(
-            "config.toml can't be loaded",
-            format!("Fix or remove {path}."),
+            "config.toml can't be read",
+            format!("kapsaro reads its settings from {path} before anything else."),
         ),
         DeviceIssue::TrustStoreUnverifiable { fault, .. } => build_issue_text(
             "Your local trust store can't be verified",
             format_trust_store_fault(*fault),
+        ),
+        DeviceIssue::LocalStateWritable { path } => build_issue_text(
+            format!("{} can be changed by other users", path.display()),
+            "Others could forge approvals or settings through it.",
         ),
         DeviceIssue::LocalStateExposed { path } => build_issue_text(
             format!("{} can be read by other users", path.display()),
             "Local state should be reachable by you alone.",
         ),
         DeviceIssue::PrivateKeyFileExposed { path } => build_issue_text(
-            format!("{} can be read by other users", path.display()),
-            "Whoever can read a private key holds it, whether or not it is the active key.",
+            format!("{} is open to other users", path.display()),
+            "kapsaro refuses to use a private key others can read or write.",
         ),
         DeviceIssue::AncestorWritable { path } => build_issue_text(
-            format!("{path} can be written by other users"),
+            format!("{} can be written by other users", path.display()),
             "Another user could replace your local state below it.",
         ),
         DeviceIssue::ForeignOwner { path } => build_issue_text(
-            format!("{path} belongs to another user"),
+            format!("{} belongs to another user", path.display()),
             "Its owner can change its permissions at any time.",
         ),
         DeviceIssue::UnsafeEntry { path, reason } => build_issue_text(
-            format!("kapsaro can't vouch for {path}"),
+            format!("kapsaro can't vouch for {}", path.display()),
             format_unsafe_entry_reason(*reason),
         ),
         DeviceIssue::WriteResidue { path } => build_issue_text(
@@ -369,21 +342,46 @@ fn format_workspace_text(issue: &WorkspaceIssue) -> IssueText {
             "The workspace is incomplete",
             format!("{path} lacks members/active, members/incoming or secrets/."),
         ),
+        WorkspaceIssue::GlobalWritable { path } => build_issue_text(
+            format!("{} can be changed by other users", path.display()),
+            "Others could replace members or secrets through it.",
+        ),
         WorkspaceIssue::GlobalPermissionsExposed { path } => build_issue_text(
             format!("{} can be read by other users", path.display()),
             "The global workspace should be reachable by you alone.",
         ),
-        WorkspaceIssue::GlobalAncestorWritable { path } => build_issue_text(
-            format!("{path} can be written by other users"),
-            "Another user could replace the global workspace below it.",
-        ),
         WorkspaceIssue::GlobalForeignOwner { path } => build_issue_text(
-            format!("{path} belongs to another user"),
+            format!("{} belongs to another user", path.display()),
             "Its owner can change its permissions at any time.",
         ),
         WorkspaceIssue::GlobalEntryUnsafe { path, reason } => build_issue_text(
-            format!("kapsaro can't vouch for {path}"),
+            format!("kapsaro can't vouch for {}", path.display()),
             format_unsafe_entry_reason(*reason),
+        ),
+        WorkspaceIssue::GlobalNested {
+            path,
+            local_state,
+            nesting: TreeNesting::LocalStateInGlobal,
+        } => build_issue_text(
+            "The local state lies inside the global workspace",
+            format!(
+                "{} lies inside {}. Sharing or backing up the global workspace would carry \
+                 the private keys and approvals in the local state.",
+                local_state.display(),
+                path.display()
+            ),
+        ),
+        WorkspaceIssue::GlobalNested {
+            path,
+            local_state,
+            nesting: TreeNesting::GlobalInLocalState,
+        } => build_issue_text(
+            "The global workspace lies inside the local state",
+            format!(
+                "{} lies inside {}. Keep the global workspace outside the local state.",
+                path.display(),
+                local_state.display()
+            ),
         ),
     }
 }

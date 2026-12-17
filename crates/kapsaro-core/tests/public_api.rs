@@ -8,8 +8,9 @@ use kapsaro_core::api::diagnostics::{
 };
 use kapsaro_core::api::display::is_undisplayable;
 use kapsaro_core::api::doctor::{
-    execute_doctor_command, format_command_path, DoctorCiReadiness, DoctorRequest, DoctorSelection,
-    DoctorStrictKeyChecking, DoctorWorkspaceResolution, DoctorWorkspaceSource,
+    execute_doctor_command, format_command_path, DoctorCiReadiness, DoctorEnvironmentKey,
+    DoctorRequest, DoctorSelection, DoctorStrictKeyChecking, DoctorWorkspaceResolution,
+    DoctorWorkspaceSource,
 };
 use kapsaro_core::api::error_codes::{
     ACTIVE_MEMBER_NOT_RECIPIENT_RULE, ARTIFACT_RECIPIENT_KEY_MISMATCH_RULE,
@@ -167,6 +168,7 @@ fn test_doctor_request_exposes_caller_resolved_workspace() {
         workspaces: vec![workspace],
         member_handle: Ok(None),
         ci: DoctorCiReadiness::Inactive,
+        strict_key_checking: DoctorStrictKeyChecking::Enabled,
         selection: DoctorSelection {
             home: Some(root.path().join("local")),
             member_handle: Some("alice".to_string()),
@@ -248,14 +250,27 @@ fn test_doctor_strict_key_checking_states_are_public() {
         DoctorStrictKeyChecking::Disabled,
         DoctorStrictKeyChecking::Invalid("value cannot be read".to_string()),
     ];
-    let _readiness = DoctorCiReadiness::Active {
-        strict_key_checking: DoctorStrictKeyChecking::Enabled,
-        env_key: Ok(kapsaro_core::api::key::EnvironmentKeyIdentity {
-            member_handle: "alice".to_string(),
-            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
-            expires_at: "2027-01-01T00:00:00Z".to_string(),
-        }),
-    };
+    let env_key: DoctorEnvironmentKey = Err("KAPSARO_KEY_PASSWORD is not set".to_string());
+    let _readiness = [
+        DoctorCiReadiness::active(env_key),
+        DoctorCiReadiness::Active {
+            env_key: Err("KAPSARO_PRIVATE_KEY could not be decoded".to_string()),
+        },
+    ];
+}
+
+/// A caller names a check by its catalog id, and reads its area and the
+/// checks it rests on from the id alone.
+#[test]
+fn test_doctor_check_catalog_is_public() {
+    use kapsaro_core::api::doctor::types::{CheckId, DoctorArea};
+
+    assert_eq!(CheckId::KeyPair.as_str(), "key.pair");
+    assert_eq!(CheckId::KeyPair.area(), DoctorArea::Key);
+    assert!(CheckId::KeyPair
+        .prerequisites()
+        .contains(&CheckId::KeyMember));
+    assert_eq!(CheckId::ALL.len(), 32);
 }
 
 #[test]
@@ -1056,20 +1071,21 @@ mod every_public_name {
     };
     use kapsaro_core::api::display::is_undisplayable as _;
     use kapsaro_core::api::doctor::types::{
-        ActionWithheld as _, CheckOutcome as _, DeviceIssue as _, DoctorAction as _,
+        ActionWithheld as _, CheckId as _, CheckOutcome as _, DeviceIssue as _, DoctorAction as _,
         DoctorArea as _, DoctorCheck as _, DoctorDeviceSummary as _, DoctorFinding as _,
         DoctorFingerprint as _, DoctorIssue as _, DoctorIssueKind as _, DoctorKeyExpiry as _,
         DoctorKeySource as _, DoctorKeySummary as _, DoctorMemberKey as _, DoctorNote as _,
         DoctorNoteKind as _, DoctorReason as _, DoctorReport as _, DoctorSecretsSummary as _,
-        DoctorStoreReaders as _, DoctorSubject as _, DoctorWorkspaceSummary as _,
-        EnvKeyRefusedStore as _, IssueStage as _, KeyIssue as _, MemberIssue as _,
+        DoctorStoreReaders as _, DoctorSubject as _, DoctorTarget as _, DoctorTargetKind as _,
+        DoctorWorkspaceSummary as _, IssueStage as _, KeyIssue as _, MemberIssue as _,
         MemberRoster as _, OverallState as _, ReaderRole as _, RosterMember as _, SecretIssue as _,
-        Severity as _, TrustStoreFault as _, UnsafeEntryReason as _, WorkspaceIssue as _,
+        Severity as _, TreeNesting as _, TrustStoreFault as _, UnsafeEntryReason as _,
+        WorkspaceIssue as _,
     };
     use kapsaro_core::api::doctor::{
         execute_doctor_command as _, format_command_path as _, DoctorCiReadiness as _,
-        DoctorRequest as _, DoctorSelection as _, DoctorStrictKeyChecking as _,
-        DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
+        DoctorEnvironmentKey as _, DoctorRequest as _, DoctorSelection as _,
+        DoctorStrictKeyChecking as _, DoctorWorkspaceResolution as _, DoctorWorkspaceSource as _,
     };
     use kapsaro_core::api::file::encrypt::{
         execute_encrypt_file_command_with_recipient_set_confirmation as _,

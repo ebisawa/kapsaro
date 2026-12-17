@@ -5,261 +5,40 @@
 //! checks the reader's role, the overall state, and the numbered issues with
 //! the actions each one offers.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::api::key::KeyContext;
-use crate::api::trust::{ApprovalConflictHandling, LocalTrustStore, TrustApproval};
-use crate::feature::context::crypto::SigningContext;
-use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
-use crate::format::token::TokenCodec;
+use super::service_doctor_fixtures::{
+    argv, ask, checks_of, execute_doctor, fingerprint_of, kid_of, member_key, relabel_wrap_suite,
+    run, Scene,
+};
 use crate::io::keystore::paths::get_private_key_file_path_from_root;
-use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::model::identity::{Kid, MemberHandle};
+use crate::model::kv_enc::header::KvWrap;
 use crate::service::config::LocalStateSession;
-use crate::service::doctor::action::{ActionWithheld, DoctorAction, DoctorFingerprint};
-use crate::service::doctor::ci::DoctorCiReadiness;
+use crate::service::doctor::action::{ActionWithheld, DoctorAction};
+use crate::service::doctor::catalog::CheckId;
+use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use crate::service::doctor::finding::{
-    DoctorFinding, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, EnvKeyRefusedStore, KeyIssue,
-    MemberIssue, SecretIssue, Severity,
+    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorNoteKind, KeyIssue, MemberIssue, SecretIssue,
+    Severity,
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorReport, OverallState};
+use crate::service::doctor::types::{
+    Blockers, CheckOutcome, DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget,
+    DoctorTargetKind, OverallState,
+};
 use crate::service::doctor::{
-    execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,
-    DoctorWorkspaceSource,
+    DoctorRequest, DoctorSelection, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
-use crate::service::key::EnvironmentKeyIdentity;
-use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
-use crate::test_support::storage::keystore::active::set_active_kid;
-use crate::test_support::storage::keystore::storage::load_public_key;
-use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
-use crate::test_utils::{
-    load_fixture_public_key, restrict_local_state_file, setup_member_key_context_at,
-    setup_test_workspace_from_fixtures, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
-    CAROL_MEMBER_HANDLE,
-};
+use crate::service::workspace::WorkspaceKind;
+use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE};
 use tempfile::TempDir;
 
 const ALICE: &str = ALICE_MEMBER_HANDLE;
 const BOB: &str = BOB_MEMBER_HANDLE;
 const CAROL: &str = CAROL_MEMBER_HANDLE;
-
-/// One home holding every member's key and one workspace listing them.
-///
-/// The fixture builds the workspace inside the home; it is moved out so the
-/// local state holds only what kapsaro writes there.
-struct Scene {
-    home: TempDir,
-    _checkout: TempDir,
-    workspace: PathBuf,
-}
-
-impl Scene {
-    fn new(members: &[&str]) -> Self {
-        let (home, fixture_workspace) = setup_test_workspace_from_fixtures(members);
-        let checkout = TempDir::new().unwrap();
-        let workspace = checkout.path().join("workspace");
-        fs::rename(fixture_workspace, &workspace).unwrap();
-        restrict_local_state_file(&home.path().join(".ssh/test_ed25519.pub"));
-        for member in members {
-            set_active_kid(member, &kid_of(member), &home.path().join("keys")).unwrap();
-        }
-        Self {
-            home,
-            _checkout: checkout,
-            workspace,
-        }
-    }
-
-    fn move_to_incoming(&self, member: &str) {
-        let name = format!("{member}.json");
-        fs::rename(
-            self.workspace.join("members/active").join(&name),
-            self.workspace.join("members/incoming").join(&name),
-        )
-        .unwrap();
-    }
-
-    fn remove_member(&self, member: &str) {
-        fs::remove_file(self.workspace.join(format!("members/active/{member}.json"))).unwrap();
-    }
-
-    /// Record in `owner`'s local trust store that `owner` approved `member`'s key.
-    fn approve(&self, owner: &str, member: &str) {
-        let owner_kid = kid_of(owner);
-        let key_ctx = setup_member_key_context_at(self.home.path(), owner, Some(&owner_kid));
-        let store = LocalTrustStore::open(self.home.path(), MemberHandle::try_from(owner).unwrap());
-        store
-            .unwrap()
-            .apply_approvals_with_conflict_handling(
-                vec![TrustApproval::known_key_for_test(member, kid_of(member))],
-                &KeyContext::from_inner(key_ctx),
-                ApprovalConflictHandling::merge(),
-            )
-            .unwrap();
-    }
-
-    fn write_store(&self, name: &str, signer: &str, recipients: &[&str]) {
-        let content = encrypt_store(self.home.path(), signer, recipients);
-        fs::write(self.store_path(name), content).unwrap();
-    }
-
-    fn store_path(&self, name: &str) -> PathBuf {
-        self.workspace.join("secrets").join(format!("{name}.kvenc"))
-    }
-
-    fn run(&self, reader: &str) -> DoctorReport {
-        self.run_with(Ok(Some(reader.to_string())), DoctorCiReadiness::Inactive)
-    }
-
-    /// Run as `reader` with the scene's workspace selected as the global one.
-    fn run_global(&self, reader: &str) -> DoctorReport {
-        let member_handle = Ok(Some(reader.to_string()));
-        let ci = DoctorCiReadiness::Inactive;
-        let mut request = self.build_request(DoctorWorkspaceSource::Global, member_handle, ci);
-        request.workspaces = vec![DoctorWorkspaceResolution::Selection {
-            access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Global).unwrap(),
-            source: DoctorWorkspaceSource::Global,
-        }];
-        execute_doctor_command(request).unwrap()
-    }
-
-    fn run_with_env_key(&self, member: &str, strict: bool) -> DoctorReport {
-        let ci = DoctorCiReadiness::active(strict, Ok(env_identity(member)));
-        self.run_with(Ok(None), ci)
-    }
-
-    fn run_with(
-        &self,
-        member_handle: crate::Result<Option<String>>,
-        ci: DoctorCiReadiness,
-    ) -> DoctorReport {
-        let request = self.build_request(DoctorWorkspaceSource::AutoDetect, member_handle, ci);
-        execute_doctor_command(request).unwrap()
-    }
-
-    /// Run as `reader` with `selection` named on the command line.
-    fn run_selected(&self, reader: &str, selection: DoctorSelection) -> DoctorReport {
-        let member_handle = Ok(Some(reader.to_string()));
-        let mut request = self.build_request(
-            DoctorWorkspaceSource::Cli,
-            member_handle,
-            DoctorCiReadiness::Inactive,
-        );
-        request.selection = selection;
-        execute_doctor_command(request).unwrap()
-    }
-
-    /// This scene's home, `reader` and its workspace, all named on the command line.
-    fn selection(&self, reader: &str) -> DoctorSelection {
-        DoctorSelection {
-            home: Some(self.home.path().to_path_buf()),
-            member_handle: Some(reader.to_string()),
-            workspace: Some(self.workspace.clone()),
-        }
-    }
-
-    /// The options a command repeats from [`Self::selection`].
-    fn selected_options(&self, reader: &str) -> Vec<String> {
-        let home = self.home.path().to_str().unwrap();
-        let workspace = self.workspace.to_str().unwrap();
-        argv(&["--home", home, "-m", reader, "-w", workspace])
-    }
-
-    fn build_request(
-        &self,
-        source: DoctorWorkspaceSource,
-        member_handle: crate::Result<Option<String>>,
-        ci: DoctorCiReadiness,
-    ) -> DoctorRequest {
-        DoctorRequest {
-            workspaces: vec![DoctorWorkspaceResolution::Selection {
-                access: WorkspaceAccess::open(&self.workspace, WorkspaceKind::Regular).unwrap(),
-                source,
-            }],
-            local_state: LocalStateSession::open(self.home.path().to_path_buf()),
-            member_handle,
-            ci,
-            selection: DoctorSelection::default(),
-            workspace_creatable: false,
-            current_dir: None,
-        }
-    }
-}
-
-fn kid_of(member: &str) -> String {
-    load_fixture_public_key(member).protected.kid
-}
-
-fn member_key(member: &str) -> DoctorMemberKey {
-    DoctorMemberKey {
-        member_handle: member.to_string(),
-        kid: kid_of(member),
-    }
-}
-
-fn fingerprint_of(member: &str) -> DoctorFingerprint {
-    let document = load_fixture_public_key(member);
-    DoctorFingerprint {
-        member_handle: member.to_string(),
-        fingerprint: build_sha256_fingerprint(&document.protected.attestation.pub_).unwrap(),
-    }
-}
-
-fn env_identity(member: &str) -> EnvironmentKeyIdentity {
-    let document = load_fixture_public_key(member);
-    EnvironmentKeyIdentity {
-        member_handle: member.to_string(),
-        kid: document.protected.kid,
-        expires_at: document.protected.expires_at,
-    }
-}
-
-fn encrypt_store(home: &Path, signer: &str, recipients: &[&str]) -> String {
-    let keystore_root = home.join("keys");
-    let signer_kid = kid_of(signer);
-    let key_ctx = setup_member_key_context_at(home, signer, Some(&signer_kid));
-    let recipients = recipients
-        .iter()
-        .map(|member| load_public_key(&keystore_root, member, &kid_of(member)).unwrap())
-        .collect::<Vec<_>>();
-    let mut values = HashMap::new();
-    values.insert("API_TOKEN".to_string(), "secret".to_string());
-    let signing = SigningContext {
-        signing_key: key_ctx.signing_key(),
-        signer_kid: &signer_kid,
-        signer_pub: load_public_key(&keystore_root, signer, &signer_kid).unwrap(),
-    };
-    encrypt_kv_map_with_wrap_mutation(
-        &values,
-        &build_verified_recipient_keys(&recipients),
-        &signing,
-        TokenCodec::JsonJcs,
-        false,
-        |_| Ok(()),
-    )
-    .unwrap()
-}
-
-fn run(argv: &[&str]) -> DoctorAction {
-    DoctorAction::Run {
-        argv: argv.iter().map(ToString::to_string).collect(),
-    }
-}
-
-fn ask(member: &str, argv: &[&str]) -> DoctorAction {
-    DoctorAction::Ask {
-        member: member.to_string(),
-        argv: argv.iter().map(ToString::to_string).collect(),
-    }
-}
-
-fn argv(words: &[&str]) -> Vec<String> {
-    words.iter().map(ToString::to_string).collect()
-}
 
 /// Every kapsaro command the reader is offered to run.
 fn kapsaro_commands(report: &DoctorReport) -> Vec<&Vec<String>> {
@@ -366,8 +145,7 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     let issue = &report.issues()[0];
     assert_eq!(issue.number, 1);
     assert_eq!(issue.severity(), Severity::Waiting);
-    let approvals: Vec<&CheckOutcome> = (report.checks().iter())
-        .filter(|check| check.id == "trust_store.active_approval")
+    let approvals: Vec<&CheckOutcome> = (checks_of(&report, CheckId::MembersApproval).into_iter())
         .map(|check| &check.outcome)
         .collect();
     assert_eq!(approvals, vec![&CheckOutcome::NotApplicable]);
@@ -384,8 +162,128 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     assert_eq!(report.exit_code(), 0);
 }
 
+/// The numbers of the issues the secrets area of the first workspace points at.
+fn secrets_issue_numbers(report: &DoctorReport) -> Vec<usize> {
+    let workspace = Some(report.workspaces()[0].workspace);
+    (report
+        .area_issues(DoctorArea::Secrets, workspace)
+        .into_iter())
+    .map(|issue| issue.number)
+    .collect()
+}
+
+fn secrets_severity(report: &DoctorReport) -> Option<Severity> {
+    let workspace = Some(report.workspaces()[0].workspace);
+    report.area_severity(DoctorArea::Secrets, workspace)
+}
+
+/// A store not shared with the member waiting to join is shared once they
+/// are accepted, so the secrets area waits on their approval.
+#[test]
+fn test_store_not_shared_with_an_incoming_reader_waits_on_their_approval() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.move_to_incoming(BOB);
+    scene.write_store("default", ALICE, &[ALICE]);
+
+    let report = scene.run(BOB);
+
+    let awaiting = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::AwaitingApproval { .. })
+        )
+    });
+    assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
+    assert_eq!(secrets_issue_numbers(&report), vec![awaiting.number]);
+}
+
+/// A reader outside the members reads the stores still listing their key and
+/// waits on their standing for the others, though joining is their own to do.
+#[test]
+fn test_store_not_shared_with_a_non_member_waits_on_their_standing() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.write_store("later", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::NonMember);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    let standing = find_issue(&report, |kind| *kind == MemberIssue::NotAMember.into());
+    assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
+    assert_eq!(secrets_issue_numbers(&report), vec![standing.number]);
+}
+
+/// A secrets area that waits on the reader's standing points at the issue
+/// that kept members.reader from judging it, when one did.
+#[test]
+fn test_secrets_area_waiting_on_an_unjudged_standing_points_at_its_cause() {
+    let workspace = DoctorTarget {
+        kind: DoctorTargetKind::Workspace,
+        sources: Vec::new(),
+        path: None,
+    };
+    let invalid = MemberIssue::IncomingMemberFileInvalid {
+        member: CAROL.to_string(),
+        path: "members/incoming/carol.json".to_string(),
+    };
+    let subject = |name: &str| DoctorSubject::General(name.to_string());
+    let mut checks = vec![
+        DoctorCheck::issue(
+            CheckId::MembersFiles,
+            invalid.clone(),
+            subject("carol"),
+            "invalid",
+        ),
+        DoctorCheck::blocked(CheckId::MembersReader, subject("reader"), Blockers::by(0)),
+        DoctorCheck::not_applicable(CheckId::StoreReader, subject("default"), "not shared"),
+    ];
+    for check in &mut checks {
+        check.target = Some(0);
+    }
+    let issue = DoctorIssue {
+        number: 1,
+        kind: invalid.into(),
+        workspace: Some(0),
+        actions: Vec::new(),
+        withheld: None,
+        detail: None,
+        checks: vec![0],
+    };
+    let report =
+        DoctorReport::for_test(vec![workspace], checks, vec![issue], OverallState::NotReady);
+
+    let numbers: Vec<usize> = (report.area_issues(DoctorArea::Secrets, Some(0)).into_iter())
+        .map(|issue| issue.number)
+        .collect();
+    assert_eq!(numbers, vec![1]);
+    assert_eq!(
+        report.area_severity(DoctorArea::Secrets, Some(0)),
+        Some(Severity::Waiting)
+    );
+}
+
+/// A member waiting to join whom every store still lists reads them all, so
+/// the secrets area has nothing to wait on.
+#[test]
+fn test_incoming_reader_listed_in_every_store_finds_the_secrets_ok() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.move_to_incoming(BOB);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::Incoming);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(secrets_severity(&report), None);
+    assert_eq!(secrets_issue_numbers(&report), Vec::<usize>::new());
+}
+
 /// A member accepted by hand but never re-encrypted for cannot read the store
-/// yet, so the reader asks the member who last signed it.
+/// yet, which is the reader's own issue with the store; the reader asks the
+/// member who last signed it.
 #[test]
 fn test_active_member_missing_from_a_store_is_partly_ready_and_asks_the_last_signer() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -400,15 +298,19 @@ fn test_active_member_missing_from_a_store_is_partly_ready_and_asks_the_last_sig
             DoctorIssueKind::Members(MemberIssue::NotApproved { .. })
         )
     });
-    let missing = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { .. })
-        )
+    let not_recipient = find_issue(&report, |kind| {
+        *kind
+            == SecretIssue::ReaderNotRecipient {
+                stores: vec!["default.kvenc".to_string()],
+            }
+            .into()
     });
-    assert!(approval.number < missing.number);
-    assert_eq!(missing.severity(), Severity::ToDo);
-    assert_eq!(missing.actions, vec![ask(ALICE, &["kapsaro", "rewrap"])]);
+    assert!(approval.number < not_recipient.number);
+    assert_eq!(not_recipient.severity(), Severity::ToDo);
+    assert_eq!(
+        not_recipient.actions,
+        vec![ask(ALICE, &["kapsaro", "rewrap"])]
+    );
     assert_eq!(report.overall_state(), OverallState::PartlyReady);
     assert_eq!(report.exit_code(), 0);
     assert_eq!(
@@ -488,7 +390,7 @@ fn test_offered_commands_spell_paths_against_the_callers_working_directory() {
     request.selection = scene.selection(ALICE);
     request.current_dir = scene.home.path().parent().map(Path::to_path_buf);
 
-    let report = execute_doctor_command(request).unwrap();
+    let report = execute_doctor(request);
 
     let home = scene.home.path().file_name().unwrap().to_str().unwrap();
     assert_eq!(
@@ -508,7 +410,7 @@ fn test_reader_without_a_key_or_workspace_is_offered_init_where_it_can_create_on
         [(true, vec![run(&["kapsaro", "init"])]), (false, vec![])]
     {
         let home = TempDir::new().unwrap();
-        let report = execute_doctor_command(DoctorRequest {
+        let report = execute_doctor(DoctorRequest {
             local_state: LocalStateSession::open(home.path().to_path_buf()),
             workspaces: vec![DoctorWorkspaceResolution::Missing {
                 path: None,
@@ -517,11 +419,11 @@ fn test_reader_without_a_key_or_workspace_is_offered_init_where_it_can_create_on
             }],
             member_handle: Ok(Some(ALICE.to_string())),
             ci: DoctorCiReadiness::Inactive,
+            strict_key_checking: DoctorStrictKeyChecking::Enabled,
             selection: DoctorSelection::default(),
             workspace_creatable,
             current_dir: None,
-        })
-        .unwrap();
+        });
 
         let issue = find_issue(&report, |kind| {
             matches!(kind, DoctorIssueKind::Key(KeyIssue::NoKeystore { .. }))
@@ -644,9 +546,31 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
     assert_eq!(report.exit_code(), 1);
 }
 
+/// A wrap suite a read refuses stops a rewrap of the store too, whoever runs
+/// it, so the removed recipient it lists is not an issue to rewrap away.
+#[test]
+fn test_store_a_read_refuses_offers_no_rewrap_for_its_stale_recipient() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    let alice = kid_of(ALICE);
+    let mutate = |wrap: &mut KvWrap| relabel_wrap_suite(wrap, &alice);
+    scene.write_store_with("default", (ALICE, &[ALICE, BOB, CAROL]), mutate);
+    scene.remove_member(CAROL);
+
+    let report = scene.run(ALICE);
+
+    let stale = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::StaleRecipients { .. })
+        )
+    });
+    assert_eq!(stale.actions, Vec::new());
+}
+
 /// A store a removed member signed is rewrapped only with --allow-non-member,
-/// so that command is the one offered, on the signer issue. A plain rewrap
-/// would fail until it has run, so the stale recipient offers none.
+/// so that command is the one offered, on the signer issue. Its recipients
+/// are judged once the signer is settled, so the removed member's place among
+/// them is not a second issue.
 #[test]
 fn test_store_signed_by_a_removed_member_offers_only_the_rewrap_that_accepts_the_signer() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -663,60 +587,125 @@ fn test_store_signed_by_a_removed_member_offers_only_the_rewrap_that_accepts_the
     });
     let rewrap = run(&["kapsaro", "rewrap", "--allow-non-member"]);
     assert_eq!(signer.actions, vec![rewrap]);
-    let stale = find_issue(&report, |kind| {
-        matches!(
-            kind,
-            DoctorIssueKind::Secrets(SecretIssue::StaleRecipients { .. })
-        )
-    });
-    assert_eq!(stale.actions, vec![]);
+    let recipients = checks_of(&report, CheckId::StoreRecipients);
+    let [recipients] = recipients.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
+    let blockers = recipients.blocked_by.as_deref().unwrap_or_default();
+    let blocked_by: Vec<CheckId> = (blockers.iter())
+        .map(|index| report.checks()[*index].id)
+        .collect();
+    assert_eq!(blocked_by, vec![CheckId::StoreSigner]);
 }
 
-/// An environment key must read every store; a store it is not a recipient of
-/// is named once, as a must fix, while what only other members can do is a
-/// note.
+/// A read takes a key the reader's keystore still holds for their own, so a
+/// store signed by the key they replaced is read; it is still signed by no
+/// member, which the other members' reads refuse.
 #[test]
-fn test_env_key_names_the_store_it_cannot_read_and_notes_other_members_work() {
+fn test_store_signed_by_the_readers_former_key_is_read_and_still_must_be_fixed() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let former = scene.rotate_key(BOB);
+    scene.write_store_signed_with("default", (BOB, &former), &[ALICE, BOB]);
+
+    let report = scene.run(BOB);
+
+    let signer = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+        )
+    });
+    assert_eq!(signer.severity(), Severity::MustFix);
+    let reader = checks_of(&report, CheckId::StoreReader);
+    let [reader] = reader.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.outcome, CheckOutcome::Ok);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(report.exit_code(), 1);
+}
+
+/// Re-encrypting a store reads it first, so a store the reader's approval
+/// record keeps them from reading is re-encrypted by a member who can read
+/// it, even though the reader is one of its recipients.
+#[test]
+fn test_store_the_reader_cannot_read_is_rewrapped_by_a_member_who_can() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    scene.write_store("default", ALICE, &[ALICE, CAROL]);
+    scene.record_known_key(ALICE, "dave", &kid_of(CAROL));
+
+    let report = scene.run(ALICE);
+
+    let missing = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { .. })
+        )
+    });
+    assert_eq!(missing.actions, vec![ask(CAROL, &["kapsaro", "rewrap"])]);
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
+}
+
+/// Accepting a newcomer re-encrypts every store, so an active reader whose
+/// approval record keeps them from reading one asks a member who can.
+#[test]
+fn test_newcomer_is_accepted_by_a_member_who_reads_every_store() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    scene.write_store("default", ALICE, &[ALICE, CAROL]);
+    scene.record_known_key(ALICE, "dave", &kid_of(CAROL));
+    scene.move_to_incoming(BOB);
+
+    let report = scene.run(ALICE);
+
+    let pending = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::IncomingMembersPending { .. })
+        )
+    });
+    assert_eq!(pending.actions, vec![ask(CAROL, &["kapsaro", "rewrap"])]);
+}
+
+/// The issue's checks, by catalog id.
+fn check_ids(report: &DoctorReport, issue: &DoctorIssue) -> Vec<CheckId> {
+    (issue.checks.iter())
+        .map(|index| report.checks()[*index].id)
+        .collect()
+}
+
+/// An environment key must read every store, so a store it is not a recipient
+/// of is store.reader's must fix, asking the member who signed it; a member
+/// the other store leaves out stays that store's own issue.
+#[test]
+fn test_env_key_names_the_store_it_cannot_read_and_keeps_other_members_missing_apart() {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("deploy", BOB, &[BOB]);
     scene.write_store("default", ALICE, &[ALICE]);
 
-    let report = scene.run_with_env_key(BOB, true);
+    let report = scene.run_with_env_key(BOB, false);
 
     assert_eq!(role(&report), ReaderRole::Ci);
     let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
     let not_recipient = DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
         stores: vec!["default.kvenc".to_string()],
     });
-    assert_eq!(kinds, vec![&not_recipient]);
+    let alice_missing = DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
+        store: "deploy.kvenc".to_string(),
+        members: vec![member_key(ALICE)],
+    });
+    assert_eq!(kinds, vec![&not_recipient, &alice_missing]);
     let issue = &report.issues()[0];
     assert_eq!(issue.severity(), Severity::MustFix);
     assert_eq!(issue.actions, vec![ask(ALICE, &["kapsaro", "rewrap"])]);
-    let mut ids: Vec<&str> = (issue.checks.iter())
-        .map(|index| report.checks()[*index].id)
-        .collect();
-    ids.sort_unstable();
-    assert_eq!(
-        ids,
-        ["artifact.env_key_readable", "artifact.recipients_active"]
-    );
-    let for_others: Vec<&DoctorNoteKind> = (report.notes().iter())
-        .map(|note| &note.kind)
-        .filter(|kind| matches!(kind, DoctorNoteKind::ForOtherMembers { .. }))
-        .collect();
-    let alice_missing = DoctorNoteKind::ForOtherMembers {
-        issue: Box::new(DoctorIssueKind::Secrets(SecretIssue::MissingRecipients {
-            store: "deploy.kvenc".to_string(),
-            members: vec![member_key(ALICE)],
-        })),
-    };
-    assert_eq!(for_others, vec![&alice_missing]);
+    assert_eq!(check_ids(&report, issue), vec![CheckId::StoreReader]);
     assert_eq!(report.overall_state(), OverallState::NotReady);
     assert_eq!(report.exit_code(), 1);
 }
 
-/// Under strict key checking a runner with no approvals reads only stores its
-/// own key signed for itself, as the read path does.
+/// Under strict key checking a runner with no approvals cannot answer the
+/// prompt a read shows, so the member it has not approved is a must fix with
+/// nothing the runner can run; with strict key checking off it is never asked.
 #[test]
 fn test_env_key_under_strict_checking_cannot_read_a_store_another_member_signed() {
     let scene = Scene::new(&[ALICE, BOB]);
@@ -728,21 +717,42 @@ fn test_env_key_under_strict_checking_cannot_read_a_store_another_member_signed(
     let issue = find_issue(&strict, |kind| {
         matches!(
             kind,
-            DoctorIssueKind::Secrets(SecretIssue::EnvKeyRefused { .. })
+            DoctorIssueKind::Members(MemberIssue::ApprovalRequired { .. })
         )
     });
     assert_eq!(
         issue.kind,
-        DoctorIssueKind::Secrets(SecretIssue::EnvKeyRefused {
-            stores: vec![EnvKeyRefusedStore {
-                store: "shared.kvenc".to_string(),
-                members: vec![member_key(ALICE)],
-            }]
+        DoctorIssueKind::Members(MemberIssue::ApprovalRequired {
+            members: vec![member_key(ALICE)],
+            stores: vec!["shared.kvenc".to_string()],
         })
     );
     assert!(issue.actions.is_empty());
+    assert_eq!(strict.workspaces()[0].secrets.readable, 0);
     assert_eq!(strict.exit_code(), 1);
-    assert_eq!(relaxed.exit_code(), 0, "{:#?}", relaxed.issues());
+    assert!(relaxed.issues().is_empty(), "{:#?}", relaxed.issues());
+    assert_eq!(relaxed.workspaces()[0].secrets.readable, 1);
+    assert_eq!(relaxed.exit_code(), 0);
+}
+
+/// With strict key checking off a read takes the active members' keys as
+/// members/active lists them, so for a reader with their own key the
+/// approval check does not apply and a store another member signed reads.
+#[test]
+fn test_keystore_reader_with_strict_checking_off_reads_a_store_an_unapproved_member_signed() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+
+    let report = execute_doctor(scene.build_keystore_request(BOB, false));
+
+    assert!(report.issues().is_empty(), "{:#?}", report.issues());
+    let approval = checks_of(&report, CheckId::MembersApproval);
+    let [approval] = approval.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(approval.outcome, CheckOutcome::NotApplicable);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(report.exit_code(), 0);
 }
 
 /// A runner whose home holds the trust store of the environment key's member
@@ -760,11 +770,13 @@ fn test_env_key_reads_a_store_whose_signer_its_members_trust_store_approves() {
     assert_eq!(report.exit_code(), 0);
 }
 
-/// A store the key is not a recipient of and a store strict checking refuses
-/// are fixed differently, so each is its own issue and only the first asks
-/// for a re-encryption.
+/// A store the key is not a recipient of and a signer the runner has not
+/// approved are fixed differently, so each is its own issue and only the
+/// first asks for a re-encryption. The approval comes first, as the stores
+/// cannot be read until it is settled, and it names only the store the key
+/// would read once it is.
 #[test]
-fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
+fn test_env_key_keeps_missing_recipients_and_unapproved_signers_apart() {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", ALICE, &[ALICE]);
     scene.write_store("shared", ALICE, &[ALICE, BOB]);
@@ -776,36 +788,42 @@ fn test_env_key_keeps_missing_recipients_and_refused_stores_apart() {
         .iter()
         .map(|issue| (&issue.kind, issue.actions.as_slice()))
         .collect();
+    let unapproved = DoctorIssueKind::Members(MemberIssue::ApprovalRequired {
+        members: vec![member_key(ALICE)],
+        stores: vec!["shared.kvenc".to_string()],
+    });
     let not_recipient = DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient {
         stores: vec!["default.kvenc".to_string()],
-    });
-    let refused = DoctorIssueKind::Secrets(SecretIssue::EnvKeyRefused {
-        stores: vec![EnvKeyRefusedStore {
-            store: "shared.kvenc".to_string(),
-            members: vec![member_key(ALICE)],
-        }],
     });
     let rewrap = [ask(ALICE, &["kapsaro", "rewrap"])];
     assert_eq!(
         kinds,
-        vec![(&refused, &[][..]), (&not_recipient, &rewrap[..])]
+        vec![(&unapproved, &[][..]), (&not_recipient, &rewrap[..])]
     );
 }
 
-/// The one environment-key check over the store the scene holds.
-fn env_key_check(report: &DoctorReport) -> &DoctorCheck {
-    let mut checks =
-        (report.checks().iter()).filter(|check| check.id == "artifact.env_key_readable");
-    let check = checks.next().expect("an environment key check");
-    assert!(checks.next().is_none(), "{:#?}", report.checks());
+/// The one store.reader check over the store the scene holds.
+fn reader_check(report: &DoctorReport) -> &DoctorCheck {
+    let checks = checks_of(report, CheckId::StoreReader);
+    let [check] = checks.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
     check
 }
 
-/// A store whose signer the read path refuses outright is one the environment
-/// key cannot read, whether or not strict key checking is on: reading refuses
-/// a signer who is no longer a member before any approval is consulted.
+/// The catalog ids of the checks that kept `check` from running.
+fn blocker_ids(report: &DoctorReport, check: &DoctorCheck) -> Vec<CheckId> {
+    let blockers = check.blocked_by.as_deref().unwrap_or_default();
+    (blockers.iter())
+        .map(|index| report.checks()[*index].id)
+        .collect()
+}
+
+/// A store whose signer has left is one the environment key cannot read,
+/// whether or not strict key checking is on: the signer issue says why, and
+/// the reader check rests on it.
 #[test]
-fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict_checking() {
+fn test_env_key_cannot_read_a_store_whose_signer_left_with_or_without_strict_checking() {
     for strict in [true, false] {
         let scene = Scene::new(&[ALICE, BOB]);
         scene.write_store("shared", ALICE, &[ALICE, BOB]);
@@ -813,20 +831,16 @@ fn test_env_key_cannot_read_a_store_the_read_path_refuses_with_or_without_strict
 
         let report = scene.run_with_env_key(BOB, strict);
 
-        let rejected = SecretIssue::EnvKeyRejected {
-            stores: vec!["shared.kvenc".to_string()],
-        };
-        let expected = CheckOutcome::Finding(DoctorFinding::Issue(rejected.into()));
-        assert_eq!(env_key_check(&report).outcome, expected, "strict: {strict}");
-        let reason = env_key_check(&report).reason_line().unwrap_or_default();
-        assert_eq!(
-            reason,
-            format!(
-                "Signer is not in active members; signer: {ALICE}; kid: {}",
-                kid_of(ALICE)
-            ),
-            "strict: {strict}"
-        );
+        let signer = find_issue(&report, |kind| {
+            matches!(
+                kind,
+                DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+            )
+        });
+        assert_eq!(signer.severity(), Severity::MustFix, "strict: {strict}");
+        let reader = reader_check(&report);
+        assert_eq!(reader.outcome, CheckOutcome::NotChecked, "strict: {strict}");
+        assert_eq!(blocker_ids(&report, reader), vec![CheckId::StoreSigner]);
         assert_eq!(report.workspaces()[0].secrets.readable, 0);
         assert_eq!(report.exit_code(), 1);
     }
@@ -847,7 +861,7 @@ fn test_env_key_access_goes_unjudged_while_the_active_members_cannot_be_read() {
 
     let report = scene.run_with_env_key(BOB, true);
 
-    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
+    assert_eq!(reader_check(&report).outcome, CheckOutcome::NotChecked);
     assert_eq!(report.workspaces()[0].secrets.readable, 0);
 }
 
@@ -859,18 +873,18 @@ fn test_env_key_access_goes_unjudged_while_the_trust_store_cannot_be_verified() 
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("shared", ALICE, &[ALICE, BOB]);
     scene.approve(BOB, ALICE);
-    let store = scene.home.path().join("trust").join(format!("{BOB}.json"));
-    fs::write(store, "not a trust store").unwrap();
+    fs::write(scene.trust_path(BOB), "not a trust store").unwrap();
 
     let report = scene.run_with_env_key(BOB, true);
 
-    let integrity = (report.checks().iter()).find(|check| check.id == "trust_store.integrity");
-    assert!(
-        integrity.is_some_and(|check| matches!(check.outcome, CheckOutcome::Finding(_))),
-        "{:#?}",
-        report.checks()
-    );
-    assert_eq!(env_key_check(&report).outcome, CheckOutcome::NotChecked);
+    find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Device(DeviceIssue::TrustStoreUnverifiable { .. })
+        )
+    });
+    assert_eq!(reader_check(&report).outcome, CheckOutcome::NotChecked);
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
 }
 
 /// A store whose name holds a control character, or a format character that

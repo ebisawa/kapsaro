@@ -678,7 +678,7 @@ impl<'a> RewrapSession<'a> {
             .collect::<Result<Vec<_>>>()?;
         Ok(RewrapTargetListing {
             targets,
-            warnings: listing.warnings,
+            warnings: listing.warnings(),
         })
     }
 

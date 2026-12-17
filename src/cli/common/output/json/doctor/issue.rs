@@ -62,12 +62,11 @@ struct FingerprintOutput<'a> {
 const READER: &str = "self";
 
 pub(super) fn build_issues(report: &DoctorReport) -> Vec<IssueOutput<'_>> {
-    let reader = report.key().member_handle.as_deref();
     report
         .issues()
         .iter()
         .map(|issue| {
-            let text = format_issue_text(&issue.kind, reader);
+            let text = format_issue_text(&issue.kind);
             let context = SubjectContext::new(report, issue.workspace);
             IssueOutput {
                 number: issue.number,
@@ -88,7 +87,6 @@ pub(super) fn build_issues(report: &DoctorReport) -> Vec<IssueOutput<'_>> {
 }
 
 pub(super) fn build_notes(report: &DoctorReport) -> Vec<NoteOutput<'_>> {
-    let reader = report.key().member_handle.as_deref();
     report
         .notes()
         .iter()
@@ -96,7 +94,7 @@ pub(super) fn build_notes(report: &DoctorReport) -> Vec<NoteOutput<'_>> {
             code: derive_note_code(&note.kind),
             area: area_name(note.area()),
             workspace: note.workspace,
-            message: format_note_message(&note.kind, reader),
+            message: format_note_message(&note.kind),
             subjects: build_note_subjects(&note.kind, &SubjectContext::new(report, note.workspace)),
         })
         .collect()
@@ -143,8 +141,9 @@ fn collect_check_ids(report: &DoctorReport, indexes: &[usize]) -> Vec<&'static s
         .iter()
         .filter_map(|index| report.checks().get(*index))
     {
-        if !ids.contains(&check.id) {
-            ids.push(check.id);
+        let id = check.id.as_str();
+        if !ids.contains(&id) {
+            ids.push(id);
         }
     }
     ids

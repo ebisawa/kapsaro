@@ -5,7 +5,6 @@
 //! The standing decides which issues the reader can act on and which they wait on.
 
 use super::action::DoctorFingerprint;
-use super::artifacts::StoreFacts;
 use super::finding::DoctorMemberKey;
 
 /// Where the reader's key comes from.
@@ -72,6 +71,56 @@ impl MemberRoster {
     }
 }
 
+/// What store.reader found about whether the reader reads one store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoreReach {
+    /// The reader reads the store, approving keys at the read's prompt if
+    /// they have to.
+    Readable,
+    /// A read refuses the reader: the store is not encrypted for them, or
+    /// their approval record stops the read.
+    Unreadable,
+    /// An issue store.reader rests on kept it from judging the store.
+    Unjudged,
+    /// A read refuses the store whoever reads it: for a label or a wrap its
+    /// recipients hold, for a signer kid that belongs to another active
+    /// member's handle, or for a signer key of the reader's own that the
+    /// keystore cannot vouch for. Only a new encryption of the store fixes
+    /// that, and re-encrypting reads the store first.
+    Refused,
+}
+
+/// What one store whose signature verified says about who can read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoreFacts {
+    pub(crate) name: String,
+    /// The member who signed the store last.
+    pub(crate) signer: DoctorMemberKey,
+    pub(crate) recipient_kids: Vec<String>,
+    /// The active members the store is not encrypted for, the reader
+    /// included; empty when the recipients were not judged.
+    pub(crate) left_out: Vec<DoctorMemberKey>,
+    /// Whether a read finds a key of the reader's for the wrap the store
+    /// addresses to them.
+    pub(crate) opened_by_reader: bool,
+    /// Whether store.reader found the reader can read it.
+    pub(crate) reach: StoreReach,
+}
+
+impl StoreFacts {
+    /// Whether the store is encrypted for the key `kid` names. Whether a
+    /// member holding it can read the store also depends on their own
+    /// approvals, which only the reader's are known for.
+    pub(crate) fn lists_recipient(&self, kid: &str) -> bool {
+        recipient_kids_include(&self.recipient_kids, kid)
+    }
+}
+
+/// Whether `recipient_kids` names the key `kid` names.
+pub(super) fn recipient_kids_include(recipient_kids: &[String], kid: &str) -> bool {
+    recipient_kids.iter().any(|recipient| recipient == kid)
+}
+
 /// One opened workspace as the reader's issues see it.
 #[derive(Debug, Clone)]
 pub(crate) struct WorkspaceView {
@@ -90,16 +139,12 @@ impl WorkspaceView {
         self.stores.iter().find(|store| store.name == name)
     }
 
-    /// How many of the stores whose signature verified the reader can read:
-    /// with the key from the environment in that mode, with the reader's own
-    /// key otherwise. A reader waiting to join reads none yet.
-    pub(crate) fn count_readable_stores(&self, reader_kid: Option<&str>) -> usize {
-        let stores = self.stores.iter();
-        match (self.role, reader_kid) {
-            (ReaderRole::Ci, _) => stores.filter(|store| store.env_key_readable).count(),
-            (ReaderRole::Incoming, _) | (_, None) => 0,
-            (_, Some(kid)) => stores.filter(|store| store.is_readable_by(kid)).count(),
-        }
+    /// How many of the stores whose signature verified store.reader found
+    /// the reader can read, whatever their standing among the members.
+    pub(crate) fn count_readable_stores(&self) -> usize {
+        (self.stores.iter())
+            .filter(|store| store.reach == StoreReach::Readable)
+            .count()
     }
 
     /// The active member to ask for a re-encryption the reader cannot run.
@@ -125,29 +170,13 @@ impl WorkspaceView {
             .filter(|member| is_other(&member.key.member_handle))
             .collect();
         let reads_all = |member: &RosterMember| {
-            (self.stores.iter()).all(|store| store.is_readable_by(&member.key.kid))
+            (self.stores.iter()).all(|store| store.lists_recipient(&member.key.kid))
         };
         let chosen = others
             .iter()
             .find(|member| reads_all(member))
             .or(others.first());
         chosen.map(|member| member.key.member_handle.clone())
-    }
-}
-
-/// Judge the reader's standing from the kid they read with.
-pub(crate) fn derive_reader_role(
-    source: DoctorKeySource,
-    reader_kid: Option<&str>,
-    roster: &MemberRoster,
-) -> ReaderRole {
-    if source == DoctorKeySource::Environment {
-        return ReaderRole::Ci;
-    }
-    match reader_kid {
-        Some(kid) if roster.find_active(kid).is_some() => ReaderRole::Active,
-        Some(kid) if roster.find_incoming(kid).is_some() => ReaderRole::Incoming,
-        _ => ReaderRole::NonMember,
     }
 }
 

@@ -19,7 +19,7 @@ pub(super) fn format_status_line(context: &TextContext<'_>) -> String {
 /// A runner reading with KAPSARO_PRIVATE_KEY is told whether CI can go on.
 fn format_state_word(context: &TextContext<'_>) -> (Mark, String) {
     let ci = if context.is_ci() { "CI ready" } else { "Ready" };
-    match context.view.state {
+    match context.report.overall_state() {
         OverallState::Ready => (Mark::Ok, ci.to_string()),
         OverallState::ReadyWithActions(count) => (Mark::ToDo, format!("{ci} \u{b7} {count} to do")),
         OverallState::PartlyReady => (Mark::ToDo, "Partly ready".to_string()),
@@ -35,14 +35,14 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
     let place = location
         .as_deref()
         .map_or(String::new(), |place| format!(" in {place}"));
-    match context.view.state {
+    match context.report.overall_state() {
         OverallState::NoWorkspace => "There is no kapsaro workspace here".to_string(),
         OverallState::NotReady => {
             let must_fix = context.count_issues(Severity::MustFix);
             let problems = format_count(must_fix, "problem", "problems");
             format!("{problems} must be fixed{place}")
         }
-        OverallState::Waiting => format!("You can't read secrets{place} yet"),
+        OverallState::Waiting => format_waiting_sentence(context, &place),
         OverallState::PartlyReady => format_partly_sentence(context, &place),
         OverallState::Ready | OverallState::ReadyWithActions(_) if context.is_ci() => {
             match count_readable_stores(context) {
@@ -53,9 +53,27 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
                 }
             }
         }
+        // Writing takes a member's key; a reader outside the members reads
+        // what older stores still share with them.
+        OverallState::Ready | OverallState::ReadyWithActions(_) if context.is_outside_members() => {
+            format!("You can read secrets{place}")
+        }
         OverallState::Ready | OverallState::ReadyWithActions(_) => {
             format!("You can read and write secrets{place}")
         }
+    }
+}
+
+/// A reader waiting to join reads nothing yet, unless older stores still
+/// list their key.
+fn format_waiting_sentence(context: &TextContext<'_>, place: &str) -> String {
+    match count_readable_stores(context) {
+        (0, _) => format!("You can't read secrets{place} yet"),
+        (readable, stores) if readable < stores => {
+            let stores = format_count(stores, "store", "stores");
+            format!("You can read {readable} of {stores}{place} while you wait")
+        }
+        _ => format!("You can read secrets{place} while you wait"),
     }
 }
 

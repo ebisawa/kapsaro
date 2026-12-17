@@ -9,7 +9,6 @@ use kapsaro_core::api::doctor::types::KeyIssue;
 use super::{format_date, format_days, FixedWording, IssueWording, WordingContext};
 
 const KEY_NEEDED: &str = "kapsaro needs your key to read or write secrets.";
-const UNSAFE_KEYS: &str = "kapsaro won't load a key from it until it is repaired.";
 
 const NO_KEY: FixedWording = FixedWording::new("You have no key on this device")
     .explain(KEY_NEEDED)
@@ -17,27 +16,23 @@ const NO_KEY: FixedWording = FixedWording::new("You have no key on this device")
 const OWNER_UNKNOWN: FixedWording = FixedWording::new("kapsaro can't tell which member you are")
     .explain("Run doctor again with -m and your member handle.")
     .phrase("member unknown");
-const KEYSTORE_UNSAFE: FixedWording = FixedWording::new("Your keystore can't be opened safely")
-    .explain(UNSAFE_KEYS)
-    .phrase("keystore can't be opened safely");
+const KEYSTORE_UNUSABLE: FixedWording = FixedWording::new("Your keystore can't be opened")
+    .explain(KEY_NEEDED)
+    .phrase("keystore can't be opened");
 const KEY_DIRECTORY_UNSAFE: FixedWording =
     FixedWording::new("Your key directory can't be inspected safely")
-        .explain(UNSAFE_KEYS)
+        .explain("kapsaro won't load a key from it until it is repaired.")
         .phrase("key directory can't be inspected");
 const UNKNOWN_ENTRIES: FixedWording =
     FixedWording::new("Your keystore holds entries kapsaro doesn't use")
         .explain("Check what they are and remove the ones you don't need.")
         .phrase("unknown entries in the keystore");
-const PRIVATE_KEY_EXPOSED: FixedWording =
-    FixedWording::new("Your private key can be read by other users")
-        .explain("kapsaro refuses to use it until only you can read it.")
-        .phrase("private key can be read by others");
-const PRIVATE_KEY_UNLOADABLE: FixedWording = FixedWording::new("Your private key can't be loaded")
+const KEY_PAIR_UNLOADABLE: FixedWording = FixedWording::new("Your key can't be loaded")
     .explain("Restore it from your backup, or create a new key.")
-    .phrase("private key can't be loaded");
-const EXPIRY_UNKNOWN: FixedWording = FixedWording::new("Your key's expiry can't be determined")
-    .explain("Commands that sign fail until this is fixed.")
-    .phrase("expiry unknown");
+    .phrase("key can't be loaded");
+const KEY_EXPIRY_UNKNOWN: FixedWording = FixedWording::new("Your key's expiry date can't be read")
+    .explain("kapsaro refuses to use a key whose expiry it can't read.")
+    .phrase("key expiry unknown");
 const ENV_KEY_UNLOADABLE: FixedWording =
     FixedWording::new("The key in KAPSARO_PRIVATE_KEY can't be loaded")
         .explain("Check the key and KAPSARO_KEY_PASSWORD.")
@@ -51,20 +46,19 @@ pub(super) fn build_key_wording(issue: &KeyIssue, context: &WordingContext<'_>) 
         KeyIssue::NoMemberKey { member } => build_member_key_wording(context, member),
         KeyIssue::NoActiveKey { member } => build_active_key_wording(context, member),
         KeyIssue::OwnerUnresolvable => OWNER_UNKNOWN.build(),
-        KeyIssue::KeystoreRootUnsafe { .. } => KEYSTORE_UNSAFE.build(),
+        KeyIssue::KeystoreUnusable { .. } => KEYSTORE_UNUSABLE.build(),
         KeyIssue::KeystoreMemberUninspectable { .. } => KEY_DIRECTORY_UNSAFE.build(),
         KeyIssue::UnexpectedKeystoreEntries { .. } => UNKNOWN_ENTRIES.build(),
         KeyIssue::ActiveKeySettingUnreadable { member } => {
             build_active_setting_wording(context, member)
         }
-        KeyIssue::PrivateKeyExposed { .. } => PRIVATE_KEY_EXPOSED.build(),
-        KeyIssue::PrivateKeyUnloadable { .. } => PRIVATE_KEY_UNLOADABLE.build(),
+        KeyIssue::KeyPairUnloadable { .. } => KEY_PAIR_UNLOADABLE.build(),
         KeyIssue::ActiveKeyExpiring {
             expires_at,
             days_remaining,
         } => build_expiring_wording(expires_at, *days_remaining),
         KeyIssue::ActiveKeyExpired { expires_at } => build_expired_wording(expires_at),
-        KeyIssue::ActiveKeyExpiryUnknown { .. } => EXPIRY_UNKNOWN.build(),
+        KeyIssue::ActiveKeyExpiryUnknown => KEY_EXPIRY_UNKNOWN.build(),
         KeyIssue::EnvKeyUnloadable => ENV_KEY_UNLOADABLE.build(),
     }
 }
@@ -107,7 +101,8 @@ fn build_expiring_wording(expires_at: &str, days_remaining: i64) -> IssueWording
     ))
 }
 
+/// The key row already shows the expiry, so the issue adds no phrase to it.
 fn build_expired_wording(expires_at: &str) -> IssueWording {
     IssueWording::new(format!("Your key expired on {}", format_date(expires_at)))
-        .explain("Commands that sign fail until you create a new key.")
+        .explain("kapsaro refuses to use an expired key unless you allow it explicitly.")
 }

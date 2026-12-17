@@ -5,8 +5,9 @@
 //! Every report is parsed and checked for the numbering that ties checks, areas and issues together.
 
 use crate::cli::common::{
-    add_bob_to_incoming, cmd, setup_secret_home, setup_workspace, tamper_kv_signature, Fixture,
-    BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    add_bob_to_incoming, cmd, setup_secret_home, setup_workspace,
+    setup_workspace_with_x25519_member, tamper_kv_signature, Fixture, BOB_MEMBER_HANDLE,
+    TEST_MEMBER_HANDLE,
 };
 use kapsaro_core::test_support::storage::keystore::active::load_active_kid;
 use serde_json::{json, Value};
@@ -19,7 +20,7 @@ const ENV_KEY_PASSWORD: &str = "doctor-json-env-key-password-42";
 
 /// Runs the command, parses its report and checks what holds for every report:
 /// the format, the exit code the process returned, and that every number a
-/// check or an area names is an issue, filed under exactly one area.
+/// check or an area names is an issue, which its own area points at.
 fn run_doctor_json(command: &mut assert_cmd::Command) -> Value {
     let output = command.output().unwrap();
     let report: Value = serde_json::from_slice(&output.stdout)
@@ -40,12 +41,18 @@ fn assert_report_links(report: &Value) {
         assert!(issue.is_null() || numbers.contains(&issue), "{check:#}");
         assert_eq!(check["result"] == "issue", !issue.is_null(), "{check:#}");
     }
-    for number in &numbers {
-        let areas = array(&report["areas"])
-            .iter()
-            .filter(|area| array(&area["issues"]).contains(number))
-            .count();
-        assert_eq!(areas, 1, "issue {number} in {report:#}");
+    for area in array(&report["areas"]) {
+        for number in array(&area["issues"]) {
+            assert!(numbers.contains(&number), "{area:#}");
+        }
+    }
+    for issue in array(&report["issues"]) {
+        let own = array(&report["areas"]).iter().any(|area| {
+            area["area"] == issue["area"]
+                && area["workspace"] == issue["workspace"]
+                && array(&area["issues"]).contains(&issue["number"])
+        });
+        assert!(own, "issue {} in {report:#}", issue["number"]);
     }
     let ids: Vec<&Value> = array(&report["workspaces"])
         .iter()
@@ -253,14 +260,47 @@ fn test_doctor_json_checks_name_their_member_and_store_subjects() {
     let kid = load_active_kid(TEST_MEMBER_HANDLE, &fixture.home.path().join("keys"))
         .unwrap()
         .unwrap();
-    let expiry = find_checks(&report, "key.expiry")[0];
+    let member_file = find_checks(&report, "members.files")[0];
     assert_eq!(
-        expiry["subject"],
+        member_file["subject"],
         json!({ "member_handle": TEST_MEMBER_HANDLE, "kid": kid })
     );
-    let signature = find_checks(&report, "artifact.signature")[0];
+    let signature = find_checks(&report, "store.integrity")[0];
     assert_eq!(signature["subject"], json!({ "store": "default.kvenc" }));
     assert_eq!(signature["code"], Value::Null);
+}
+
+/// Two member files carrying one kid are named by their paths, which tell
+/// them apart even when both are under one handle.
+#[test]
+fn test_doctor_json_names_the_two_files_sharing_a_kid_by_path() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let members = fixture.workspace.path().join("members");
+    let file = format!("{TEST_MEMBER_HANDLE}.json");
+    fs::copy(
+        members.join("active").join(&file),
+        members.join("incoming").join(&file),
+    )
+    .unwrap();
+
+    let report = doctor_fixture(&fixture, TEST_MEMBER_HANDLE);
+
+    let duplicate = find_issue(&report, "duplicate_kid");
+    let paths: Vec<&str> = array(&duplicate["subjects"])
+        .iter()
+        .map(|subject| subject["path"].as_str().unwrap())
+        .collect();
+    let [first, second] = paths[..] else {
+        panic!("{duplicate:#}");
+    };
+    assert!(
+        first.ends_with(&format!("members/active/{file}")),
+        "{first}"
+    );
+    assert!(
+        second.ends_with(&format!("members/incoming/{file}")),
+        "{second}"
+    );
 }
 
 /// The active member who can re-encrypt every store compares the newcomer's
@@ -298,7 +338,7 @@ fn test_doctor_json_shows_an_active_member_how_to_accept_an_incoming_one() {
             &path_word(fixture.workspace.path()),
         ]
     );
-    let check = find_checks(&report, "members.incoming.pending")[0];
+    let check = find_checks(&report, "members.incoming")[0];
     assert_eq!(check["result"], "issue");
     assert_eq!(check["issue"], issue["number"]);
 }
@@ -320,7 +360,7 @@ fn test_doctor_json_shows_an_incoming_member_whom_to_ask() {
         .map(|issue| &issue["code"])
         .collect();
     assert_eq!(codes, [&json!("awaiting_approval")]);
-    let approvals: Vec<&Value> = find_checks(&report, "trust_store.active_approval")
+    let approvals: Vec<&Value> = find_checks(&report, "members.approval")
         .into_iter()
         .map(|check| &check["result"])
         .collect();
@@ -339,7 +379,8 @@ fn test_doctor_json_shows_an_incoming_member_whom_to_ask() {
 }
 
 /// A member promoted without the rewrap cannot read the stores written before,
-/// and asks whoever signed the store last to re-encrypt it.
+/// and asks whoever signed the store last to re-encrypt it. The reader's own
+/// absence is the reader's issue, apart from members others leave out.
 #[test]
 fn test_doctor_json_shows_a_member_left_out_of_a_store_whom_to_ask() {
     let fixture = setup_incoming_fixture();
@@ -355,14 +396,10 @@ fn test_doctor_json_shows_a_member_left_out_of_a_store_whom_to_ask() {
     assert_eq!(report["status"], "partly_ready", "{report:#}");
     assert_eq!(report["exit_code"], 0);
     assert_eq!(find_workspace(&report, "project")["role"], "active");
-    let issue = find_issue(&report, "store_missing_recipients");
+    let issue = find_issue(&report, "reader_not_recipient");
     assert_eq!(issue["severity"], "to_do");
     assert_eq!(issue["area"], "secrets");
-    let subjects = array(&issue["subjects"]);
-    assert!(subjects.contains(&json!({ "store": "default.kvenc" })));
-    assert!(subjects
-        .iter()
-        .any(|subject| subject["member_handle"] == BOB_MEMBER_HANDLE));
+    assert_eq!(issue["subjects"], json!([{ "store": "default.kvenc" }]));
     let ask = find_action(issue, "ask");
     assert_eq!(ask["by"], TEST_MEMBER_HANDLE);
     assert_eq!(strings(&ask["argv"]), ["kapsaro", "rewrap"]);
@@ -390,7 +427,7 @@ fn test_doctor_json_reports_a_damaged_store_and_an_exposed_keystore() {
     let argv = strings(&find["argv"]);
     assert_eq!(argv[..4], ["git", "log", "--oneline", "--"]);
     assert!(argv[4].ends_with("secrets/default.kvenc"), "{argv:?}");
-    let check = find_checks(&report, "artifact.signature")[0];
+    let check = find_checks(&report, "store.integrity")[0];
     assert_eq!(check["issue"], damaged["number"]);
     let exposed = find_issue(&report, "local_state_exposed");
     assert_eq!(exposed["severity"], "to_do");
@@ -430,6 +467,31 @@ fn test_doctor_json_reports_a_runner_with_an_environment_key() {
     assert_eq!(find_note(&report, "ci_trust_unproven")["area"], "device");
 }
 
+/// A runner reading with strict key checking has no prompt to approve a key
+/// at, so a member key it hasn't approved is a must-fix naming the store it
+/// holds up, and the secrets area, whose read check it kept out, points at it.
+#[test]
+fn test_doctor_json_fails_a_runner_on_a_member_key_it_has_not_approved() {
+    let (fixture, _) = setup_workspace_with_x25519_member();
+    let key = export_private_key(fixture.home.path(), &fixture.ssh_priv);
+    let runner_home = setup_secret_home();
+    let mut command = env_key_command(fixture.workspace.path(), runner_home.path(), &key);
+    let report = run_doctor_json(&mut command);
+
+    assert_eq!(report["status"], "not_ready", "{report:#}");
+    let issue = find_issue(&report, "approval_required");
+    assert_eq!(issue["severity"], "must_fix");
+    assert_eq!(issue["area"], "members");
+    let subjects = array(&issue["subjects"]);
+    assert_eq!(subjects[0]["member_handle"], BOB_MEMBER_HANDLE);
+    assert_eq!(subjects[1], json!({ "store": "default.kvenc" }));
+    let workspace = &find_workspace(&report, "project")["id"];
+    let secrets = find_area(&report, "secrets", workspace);
+    assert_eq!(secrets["issues"], json!([issue["number"]]), "{report:#}");
+    let reads = find_checks(&report, "store.reader");
+    assert!(!reads.is_empty() && reads.iter().all(|check| check["result"] == "not_checked"));
+}
+
 #[test]
 fn test_doctor_json_fails_a_runner_on_an_unreadable_strict_key_checking_value() {
     let fixture = Fixture::with_hybrid_kv_file();
@@ -445,11 +507,7 @@ fn test_doctor_json_fails_a_runner_on_an_unreadable_strict_key_checking_value() 
         find_issue(&report, "strict_key_checking_invalid")["severity"],
         "must_fix"
     );
-    assert!(has_issue_check(
-        &report,
-        "ci.strict_key_checking",
-        "must_fix"
-    ));
+    assert!(has_issue_check(&report, "device.strict", "must_fix"));
 }
 
 #[test]
@@ -485,7 +543,7 @@ fn test_doctor_json_lists_regular_global_and_local_checks() {
         && check["result"] == "ok"));
     assert!(checks
         .iter()
-        .any(|check| check["workspace"].is_null() && check["id"] == "keystore.root"));
+        .any(|check| check["workspace"].is_null() && check["id"] == "key.keystore"));
 }
 
 #[test]
@@ -506,9 +564,9 @@ fn test_doctor_json_invalid_home_preserves_regular_and_local_results() {
 
         assert_eq!(report["exit_code"], 1);
         assert_eq!(array(&report["workspaces"]).len(), 2);
-        assert!(has_issue_check(&report, "workspace.resolve", "must_fix"));
-        assert!(!find_checks(&report, "members.incoming.empty").is_empty());
-        assert!(!find_checks(&report, "keystore.root").is_empty());
+        assert!(has_issue_check(&report, "workspace.target", "must_fix"));
+        assert!(!find_checks(&report, "members.incoming").is_empty());
+        assert!(!find_checks(&report, "key.keystore").is_empty());
     }
 }
 
@@ -531,7 +589,7 @@ fn test_doctor_json_alias_of_global_is_one_global_workspace() {
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0]["kind"], "global");
     assert_eq!(workspaces[0]["source"], "cli");
-    assert_eq!(find_checks(&report, "workspace.structure").len(), 1);
+    assert_eq!(find_checks(&report, "workspace.layout").len(), 1);
 }
 
 #[test]
@@ -551,10 +609,10 @@ fn test_doctor_json_global_path_failure_preserves_explicit_regular_diagnostics()
     assert_eq!(report["exit_code"], 1);
     let project = &find_workspace(&report, "project")["id"];
     let global = &find_workspace(&report, "global")["id"];
-    assert!(find_checks(&report, "workspace.structure")
+    assert!(find_checks(&report, "workspace.layout")
         .iter()
         .any(|check| check["workspace"] == *project && check["result"] == "ok"));
-    let resolve = find_checks(&report, "workspace.resolve")
+    let resolve = find_checks(&report, "workspace.target")
         .into_iter()
         .find(|check| check["workspace"] == *global)
         .unwrap();
@@ -577,7 +635,7 @@ fn test_doctor_json_missing_explicit_workspace_fails_and_keeps_global_skip() {
     assert_eq!(report["exit_code"], 1);
     let project = &find_workspace(&report, "project")["id"];
     let global = &find_workspace(&report, "global")["id"];
-    let resolve = find_checks(&report, "workspace.resolve");
+    let resolve = find_checks(&report, "workspace.target");
     let missing = resolve
         .iter()
         .find(|check| check["workspace"] == *project)
@@ -613,7 +671,7 @@ fn test_doctor_json_auto_detected_incomplete_workspace_is_a_failure() {
         find_issue(&report, "workspace_incomplete")["severity"],
         "must_fix"
     );
-    assert!(has_issue_check(&report, "workspace.structure", "must_fix"));
+    assert!(has_issue_check(&report, "workspace.layout", "must_fix"));
 }
 
 #[test]
@@ -627,17 +685,20 @@ fn test_doctor_json_explicit_inputs_report_invalid_common_configuration() {
     ));
 
     assert_eq!(report["exit_code"], 1);
-    assert_eq!(find_checks(&report, "config.validation").len(), 1);
+    assert_eq!(find_checks(&report, "device.config").len(), 1);
     assert_eq!(
         find_issue(&report, "config_invalid")["severity"],
         "must_fix"
     );
-    assert!(has_issue_check(&report, "config.validation", "must_fix"));
-    assert!(!find_checks(&report, "members.incoming.empty").is_empty());
+    assert!(has_issue_check(&report, "device.config", "must_fix"));
+    assert!(!find_checks(&report, "members.incoming").is_empty());
 }
 
+/// A workspace config.toml names cannot be resolved while the file can't be
+/// read: that is the file's one issue, which the workspace points at, and the
+/// diagnosis goes on.
 #[test]
-fn test_doctor_json_reports_workspace_resolution_failure_and_continues() {
+fn test_doctor_json_reports_a_workspace_config_cannot_name_and_continues() {
     let (_workspace, home, _ssh, _key) = setup_workspace();
     fs::write(home.path().join("config.toml"), "workspace = [\n").unwrap();
     let report = run_doctor_json(
@@ -649,16 +710,22 @@ fn test_doctor_json_reports_workspace_resolution_failure_and_continues() {
     );
 
     assert_eq!(report["exit_code"], 1);
-    assert_eq!(find_workspace(&report, "project")["source"], "config");
-    let resolve = find_checks(&report, "workspace.resolve")
-        .into_iter()
-        .find(|check| check["result"] == "issue")
-        .unwrap();
-    assert_eq!(issue_of(&report, resolve)["severity"], "must_fix");
-    assert!(resolve["reason"]
+    let project = &find_workspace(&report, "project");
+    assert_eq!(project["source"], "config");
+    let config = find_checks(&report, "device.config")[0];
+    let issue = issue_of(&report, config);
+    assert_eq!(issue["code"], "config_invalid");
+    assert!(config["reason"]
         .as_str()
         .is_some_and(|reason| reason.contains("Invalid TOML")));
-    assert!(!find_checks(&report, "keystore.root").is_empty());
+    let target = find_checks(&report, "workspace.target")
+        .into_iter()
+        .find(|check| check["workspace"] == project["id"])
+        .unwrap();
+    assert_eq!(target["result"], "not_checked", "{target:#}");
+    let area = find_area(&report, "workspace", &project["id"]);
+    assert_eq!(area["issues"], json!([issue["number"]]));
+    assert!(!find_checks(&report, "key.keystore").is_empty());
 }
 
 #[test]
@@ -674,11 +741,12 @@ fn test_doctor_json_incomplete_workspace_fails() {
 
     assert_eq!(report["status"], "not_ready");
     assert_eq!(report["exit_code"], 1);
-    assert!(has_issue_check(&report, "workspace.structure", "must_fix"));
+    assert!(has_issue_check(&report, "workspace.layout", "must_fix"));
 }
 
-/// Configuration and owner failures remain local diagnostics while the selected
-/// workspace's independent member inspection completes.
+/// An owner config.toml can't name is the file's one issue: the keystore
+/// checks that need the owner point at it, and the selected workspace's
+/// member inspection still completes.
 #[test]
 fn test_doctor_json_reports_an_unreadable_owner_configuration() {
     let (workspace, home, _ssh, _key) = setup_workspace();
@@ -694,17 +762,20 @@ fn test_doctor_json_reports_an_unreadable_owner_configuration() {
 
     assert_eq!(report["status"], "not_ready");
     assert_eq!(report["exit_code"], 1);
-    for id in ["config.validation", "local_state.owner.resolve"] {
-        let check = find_checks(&report, id)[0];
-        assert!(check["workspace"].is_null(), "{check:#}");
-        assert_eq!(issue_of(&report, check)["severity"], "must_fix");
-        assert!(check["reason"]
-            .as_str()
-            .unwrap()
-            .contains("Invalid TOML in config file"));
-    }
+    let config = find_checks(&report, "device.config")[0];
+    assert!(config["workspace"].is_null(), "{config:#}");
+    let issue = issue_of(&report, config);
+    assert_eq!(issue["severity"], "must_fix");
+    assert!(config["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Invalid TOML in config file"));
+    let keystore = find_checks(&report, "key.keystore")[0];
+    assert_eq!(keystore["result"], "not_checked", "{keystore:#}");
+    let key = find_area(&report, "key", &Value::Null);
+    assert_eq!(key["issues"], json!([issue["number"]]));
     let project = &find_workspace(&report, "project")["id"];
-    assert!(find_checks(&report, "members.incoming.empty")
+    assert!(find_checks(&report, "members.incoming")
         .iter()
         .any(|check| check["workspace"] == *project && check["result"] == "ok"));
 }
@@ -722,17 +793,18 @@ fn test_doctor_json_env_key_reads_as_the_keys_member() {
 
     assert_eq!(report["exit_code"], 0, "{report:#}");
     assert_eq!(report["reader"]["member_handle"], TEST_MEMBER_HANDLE);
-    assert!(find_checks(&report, "keystore.member").iter().any(|check| {
+    assert!(find_checks(&report, "key.member").iter().any(|check| {
         check["result"] == "not_applicable"
             && check["message"]
                 == "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
     }));
-    assert!(find_checks(&report, "trust_store.present")
-        .iter()
-        .any(|check| {
-            check["result"] == "not_applicable"
-                && check["message"] == "Local trust store does not exist yet"
-        }));
+    let trust_store = find_checks(&report, "device.trust_store")[0];
+    assert_eq!(trust_store["result"], "ok", "{trust_store:#}");
+    let path = trust_store["subject"]["path"].as_str().unwrap();
+    assert!(
+        path.ends_with(&format!("{TEST_MEMBER_HANDLE}.json")),
+        "{trust_store:#}"
+    );
 }
 
 /// Local state entries other users can reach are reported one issue per path,
@@ -758,14 +830,14 @@ fn test_doctor_json_reports_each_exposed_local_state_entry() {
 
     assert_eq!(report["status"], "ready_with_actions");
     assert_eq!(report["exit_code"], 0);
-    let checks = find_checks(&report, "local_state.permissions");
+    let checks: Vec<&Value> = find_checks(&report, "device.files")
+        .into_iter()
+        .filter(|check| check["result"] == "issue")
+        .collect();
     assert_eq!(checks.len(), 2, "{checks:#?}");
     let mut paths = Vec::new();
     for check in checks {
-        assert_eq!(
-            check["message"],
-            "Local state entry is reachable by other users"
-        );
+        assert_eq!(check["message"], "Entry is reachable by other users");
         assert_eq!(check["code"], "W_LOCAL_STATE_PERMISSIONS");
         let issue = issue_of(&report, check);
         assert_eq!(check["subject"], issue["subjects"][0]);
@@ -781,7 +853,8 @@ fn test_doctor_json_reports_each_exposed_local_state_entry() {
 }
 
 /// A private key others can reach is refused rather than handed out, so the
-/// diagnosis fails, and the repair named is the one `chmod` that fixes it.
+/// diagnosis fails with one issue, which the key area points at since the key
+/// was not loaded, and the repair named is the one `chmod` that fixes it.
 #[test]
 fn test_doctor_json_fails_on_an_exposed_private_key_and_names_the_chmod() {
     let (workspace, home, _ssh, _key) = setup_workspace();
@@ -802,24 +875,29 @@ fn test_doctor_json_fails_on_an_exposed_private_key_and_names_the_chmod() {
 
     assert_eq!(report["status"], "not_ready");
     assert_eq!(report["exit_code"], 1);
-    let check = find_checks(&report, "keystore.private_key")[0];
-    assert_eq!(
-        check["message"],
-        "Active private key is reachable by other users and was not read"
-    );
+    let check = find_checks(&report, "device.files")
+        .into_iter()
+        .find(|check| check["result"] == "issue")
+        .unwrap_or_else(|| panic!("{report:#}"));
+    assert_eq!(check["message"], "Entry is reachable by other users");
     let issue = issue_of(&report, check);
-    assert_eq!(issue["code"], "private_key_exposed");
+    assert_eq!(issue["code"], "local_state_private_key_exposed");
     assert_eq!(issue["severity"], "must_fix");
     assert_eq!(
         strings(&find_action(issue, "run")["argv"]),
         ["chmod", "--", "go-rwx", &path_word(&private_path)]
     );
+    assert_eq!(array(&report["issues"]).len(), 1, "{report:#}");
+    assert_eq!(find_checks(&report, "key.pair")[0]["result"], "not_checked");
+    let key = find_area(&report, "key", &Value::Null);
+    assert_eq!(key["issues"], json!([issue["number"]]));
 }
 
 /// A link standing where the key document belongs is not a permission slip:
-/// the key cannot be loaded, and no chmod is offered for it.
+/// kapsaro refuses to follow it, so the key is not loaded, and no chmod is
+/// offered for it.
 #[test]
-fn test_doctor_json_reports_a_linked_private_key_as_unloadable() {
+fn test_doctor_json_reports_a_linked_private_key_as_an_unsafe_entry() {
     let (workspace, home, _ssh, _key) = setup_workspace();
     let keystore_root = home.path().join("keys");
     let active_kid = load_active_kid(TEST_MEMBER_HANDLE, &keystore_root)
@@ -840,11 +918,15 @@ fn test_doctor_json_reports_a_linked_private_key_as_unloadable() {
     ));
 
     assert_eq!(report["exit_code"], 1);
-    let check = find_checks(&report, "keystore.private_key")[0];
+    let check = find_checks(&report, "device.files")
+        .into_iter()
+        .find(|check| check["result"] == "issue")
+        .unwrap_or_else(|| panic!("{report:#}"));
     let issue = issue_of(&report, check);
-    assert_eq!(issue["code"], "private_key_unloadable");
+    assert_eq!(issue["code"], "local_state_unsafe_entry");
     assert_eq!(issue["severity"], "must_fix");
     assert_eq!(issue["actions"], json!([]));
+    assert_eq!(find_checks(&report, "key.pair")[0]["result"], "not_checked");
 }
 
 /// A local state root under a directory another user can write is an issue of
@@ -866,11 +948,9 @@ fn test_doctor_json_reports_a_group_writable_home_ancestor() {
 
     // The nested home holds no keystore, which must be fixed.
     assert_eq!(report["status"], "not_ready");
-    let check = find_checks(&report, "local_state.permissions")
+    let check = find_checks(&report, "device.files")
         .into_iter()
-        .find(|check| {
-            check["message"] == "Local state ancestor directory is writable by other users"
-        })
+        .find(|check| check["message"] == "Ancestor directory is writable by other users")
         .unwrap_or_else(|| panic!("{report:#}"));
     assert!(check["reason"]
         .as_str()

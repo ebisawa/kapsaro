@@ -4,8 +4,7 @@
 //! Tests whom the doctor report names when the reader has to ask another
 //! member to re-encrypt.
 
-use super::{MemberRoster, ReaderRole, RosterMember, WorkspaceView};
-use crate::service::doctor::artifacts::StoreFacts;
+use super::{MemberRoster, ReaderRole, RosterMember, StoreFacts, StoreReach, WorkspaceView};
 use crate::service::doctor::finding::DoctorMemberKey;
 
 const READER: &str = "alice";
@@ -35,7 +34,8 @@ fn store(signer: DoctorMemberKey, recipients: &[&str]) -> StoreFacts {
         signer,
         recipient_kids: recipients.iter().map(|handle| kid_of(handle)).collect(),
         left_out: Vec::new(),
-        env_key_readable: false,
+        opened_by_reader: false,
+        reach: StoreReach::Unreadable,
     }
 }
 

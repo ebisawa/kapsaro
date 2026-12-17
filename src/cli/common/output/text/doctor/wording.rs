@@ -9,9 +9,7 @@ mod local;
 mod member;
 mod secret;
 
-use kapsaro_core::api::doctor::types::{
-    DoctorAction, DoctorIssue, DoctorIssueKind, DoctorMemberKey, ReaderRole,
-};
+use kapsaro_core::api::doctor::types::{DoctorAction, DoctorIssue, DoctorIssueKind};
 
 use super::context::TextContext;
 use crate::cli::common::output::text::layout::escape_field;
@@ -107,10 +105,8 @@ impl WordingContext<'_> {
         format!("secrets/{}", self.name(store))
     }
 
-    /// A store as an area row names it, without the extension kv stores share.
     fn store_stem(&self, store: &str) -> String {
-        let stem = store.strip_suffix(".kvenc").filter(|stem| !stem.is_empty());
-        self.name(stem.unwrap_or(store))
+        format_store_stem(store)
     }
 
     /// A path the report holds as text, shortened for the place it lies in.
@@ -119,20 +115,6 @@ impl WordingContext<'_> {
             .workspace
             .is_some_and(|workspace| !self.text.is_global(workspace));
         self.text.paths.format_text(path, in_workspace)
-    }
-
-    fn role(&self) -> Option<ReaderRole> {
-        self.text.role(self.workspace)
-    }
-
-    /// Whether a member key is the one the reader reads with.
-    fn is_reader(&self, member: &DoctorMemberKey) -> bool {
-        self.text.reader_kid() == Some(member.kid.as_str())
-    }
-
-    /// Whether the reader is a CI runner, for whom "you" is the key itself.
-    fn reads_with_env_key(&self) -> bool {
-        self.role() == Some(ReaderRole::Ci)
     }
 
     fn asked_member(&self) -> Option<String> {
@@ -155,21 +137,6 @@ pub(super) fn build_issue_wording(context: &TextContext<'_>, issue: &DoctorIssue
     build_kind_wording(&issue.kind, &words)
 }
 
-/// What the output says about an issue kind no action comes with, such as one
-/// only other members can act on.
-pub(super) fn build_bare_wording(
-    context: &TextContext<'_>,
-    kind: &DoctorIssueKind,
-    workspace: Option<usize>,
-) -> IssueWording {
-    let words = WordingContext {
-        text: context,
-        workspace,
-        actions: &[],
-    };
-    build_kind_wording(kind, &words)
-}
-
 fn build_kind_wording(kind: &DoctorIssueKind, context: &WordingContext<'_>) -> IssueWording {
     match kind {
         DoctorIssueKind::Key(issue) => key::build_key_wording(issue, context),
@@ -186,6 +153,12 @@ pub(super) fn find_asked_member(actions: &[DoctorAction]) -> Option<String> {
         DoctorAction::Ask { member, .. } => Some(escape_field(member)),
         _ => None,
     })
+}
+
+/// A store as an area row names it, without the extension kv stores share.
+pub(super) fn format_store_stem(store: &str) -> String {
+    let stem = store.strip_suffix(".kvenc").filter(|stem| !stem.is_empty());
+    escape_field(stem.unwrap_or(store))
 }
 
 /// Names joined for a sentence: "a", "a and b", "a, b and c".

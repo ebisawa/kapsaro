@@ -1,58 +1,59 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Grades every doctor check id in every situation the diagnosis can report,
-//! one row per situation: the result, the severity of an issue, and the area.
+//! Grades every check of the catalog in every situation it reports, one row
+//! per situation: the check id, the result a reader sees, and the area the
+//! finding belongs to. Every check id appears at least once.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::artifacts::{
-    build_damaged_artifact_check, build_disclosure_history_check, build_discovered_check,
-    build_hpke_suite_check, build_recipient_handle_mismatch_check, build_recipient_set_checks,
-    build_signature_alg_check, build_signer_active_check, build_skipped_entry_check,
-    build_uninspectable_recipients_check, build_unjudged_member_checks,
-    build_unreadable_active_members_check, build_unreadable_artifact_check, check_artifact_format,
-    check_valid_artifact_signature, StoreUnderCheck,
+use super::approval::{check_members_approval, ApprovalInput, ApprovalReading};
+use super::catalog::CheckId;
+use super::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
+use super::device::residue::{build_no_residue_check, build_residue_check, build_unsearched_check};
+use super::device::{
+    build_ancestry_checks, build_configuration_check, build_missing_trust_store_check,
+    build_trust_store_failure_check, build_verified_trust_store_check, check_device_files,
+    check_device_home, check_device_runner, check_device_strict,
 };
-use super::build_inspection_failure;
-use super::ci::{check_ci_readiness, DoctorCiReadiness, DoctorStrictKeyChecking};
-use super::finding::{
-    DeviceIssue, DoctorArea, DoctorMemberKey, MemberIssue, SecretIssue, WorkspaceIssue,
-};
-use super::local_state::permissions::{
-    build_ancestor_owner_check, build_native_ancestors_check, build_owner_only_check,
-    build_permission_check, build_unscanned_ancestor_owner_check, build_unscanned_check,
-};
-use super::local_state::staging::{
-    build_no_residue_check, build_residue_check, build_unsearched_check,
-};
-use super::local_state::{
-    build_configuration_check, build_empty_keystore_check, build_ignored_entries_check,
-    build_loadable_private_key_check, build_missing_keystore_root_check, build_owner_failure_check,
-    build_paths_resolved_check, build_present_keystore_root_check, build_public_key_expiry_check,
-    build_trust_store_failure_check, build_unchecked_member_approval,
-    build_uninspectable_keystore_member_check, build_unloadable_private_key_check,
-    build_unnamed_owner_check, build_unsafe_keystore_root_check, build_unused_keystore_check,
-    check_active_member_approval, check_configured_active_kid, check_existing_member_keystore,
-    check_missing_active_kid, check_missing_member_keystore, check_missing_trust_store,
-    check_unreadable_active_kid, check_unresolved_trust_store_owner, check_verified_trust_store,
+use super::files::{build_ancestor_owner_check, build_global_file_check, build_local_file_check};
+use super::finding::DoctorArea;
+use super::key::{
+    build_empty_keystore_check, build_ignored_entries_check, build_key_expiry_check,
+    build_loadable_key_pair_check, build_missing_active_key_check, build_missing_keystore_check,
+    build_missing_member_check, build_owner_unresolvable_check, build_uninspectable_member_check,
+    build_unloadable_env_key_check, build_unloadable_key_pair_check,
+    build_unreadable_active_key_check, build_unusable_keystore_check, build_unused_keystore_checks,
+    check_key_env,
 };
 use super::members::{
-    build_github_check, build_invalid_member_file_check, build_member_expiry_check,
-    build_member_key_kind_check, build_valid_member_file_check, check_duplicate_kid,
-    check_empty_incoming_members, check_members, check_missing_active_members,
-    check_missing_github_binding, check_pending_incoming_members, check_present_active_members,
-    KeyKindCensus, MEMBER_KEM_REPORT, MEMBER_SIG_REPORT,
+    build_duplicate_kid_check, build_github_check, build_invalid_member_file_check,
+    build_member_expiry_check, build_member_key_kind_check, build_missing_github_binding_check,
+    check_members_files, check_members_incoming, check_members_present, check_members_reader,
+    KeyKindCensus, MemberFile, MemberFiles, ReaderKey, MEMBER_KEM_REPORT, MEMBER_SIG_REPORT,
 };
-use super::reader::DoctorKeySource;
-use super::types::{CheckOutcome, DoctorCheck, DoctorSubject};
-use super::workspace::{build_global_permission_check, check_workspace};
+use super::reader::{DoctorKeySource, ReaderRole};
+use super::secrets::{
+    build_damaged_store_check, build_disclosure_check, build_recipient_checks,
+    build_signature_alg_check, build_signer_check, build_skipped_entry_check,
+    build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
+    RecipientReading, SignerReading, StoreReaderInput,
+};
+use super::service_doctor_fixtures::{env_identity, kid_of, member_key, reader_keyring, Scene};
+use super::store::StoreReading;
+use super::types::{Blockers, CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::workspace::{
+    build_identity_unknown_check, build_missing_workspace_check,
+    build_unresolvable_workspace_check, check_workspace_files, check_workspace_gitless,
+    check_workspace_layout, check_workspace_target,
+};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
 use crate::error::codes::{
     LOCAL_KEYSTORE_MISSING_RECOVERY, LOCAL_STATE_PATH_UNSAFE_RECOVERY,
-    LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY, TRUST_SIGNER_KEY_MISSING_RECOVERY,
+    TRUST_SIGNER_KEY_MISSING_RECOVERY,
 };
 use crate::feature::context::expiry::KeyExpiryStatus;
 use crate::feature::envelope::suite::WrapSuiteSet;
@@ -62,66 +63,76 @@ use crate::format::signature::SigAlg;
 use crate::io::verify_online::{VerificationResult, VerifiedGithubIdentity};
 use crate::io::workspace::members::MemberStatus;
 use crate::model::identity::MemberHandle;
-use crate::model::trust_store::{KnownKey, KnownKeyApprovalVia};
-use crate::service::key::EnvironmentKeyIdentity;
+use crate::model::public_key::PublicKey;
+use crate::service::config::LocalStateSession;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
-use crate::support::fs::permission::PermissionViolationKind;
+use crate::support::fs::permission::{
+    LocalStateAncestryScan, PermissionViolation, PermissionViolationKind,
+};
+use crate::support::warning::LocalStateWarningGuard;
 use crate::test_utils::doctor_grade::{grade, Grade};
 use crate::test_utils::{
-    load_fixture_public_key, setup_test_workspace_from_fixtures, ALICE_MEMBER_HANDLE,
-    BOB_MEMBER_HANDLE,
+    load_fixture_public_key, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE, CAROL_MEMBER_HANDLE,
 };
 use crate::Error;
 use tempfile::TempDir;
 
-use Grade::{MustFix, NotApplicable, NotChecked, Note, ToDo};
+use DoctorArea::{
+    Device as DEVICE, Key as KEY, Members as MEMBERS, Secrets as SECRETS, Workspace as WORKSPACE,
+};
+use Grade::{MustFix, NotApplicable, NotChecked, Note, Ok as Clean, ToDo, Waiting};
 
-const KEY: DoctorArea = DoctorArea::Key;
-const MEMBERS: DoctorArea = DoctorArea::Members;
-const SECRETS: DoctorArea = DoctorArea::Secrets;
-const DEVICE: DoctorArea = DoctorArea::Device;
-const WORKSPACE: DoctorArea = DoctorArea::Workspace;
+const ALICE: &str = ALICE_MEMBER_HANDLE;
+const BOB: &str = BOB_MEMBER_HANDLE;
+const CAROL: &str = CAROL_MEMBER_HANDLE;
+const STORE: &str = "default.kvenc";
 
 /// One graded situation, and the check doctor reports for it.
-///
-/// The label is the check id and the situation, separated by ": ".
 struct Row {
+    situation: &'static str,
+    id: CheckId,
     grade: Grade,
     area: DoctorArea,
-    label: &'static str,
     check: DoctorCheck,
 }
 
-fn row(grade: Grade, area: DoctorArea, label: &'static str, check: DoctorCheck) -> Row {
+fn row(
+    situation: &'static str,
+    (id, grade, area): (CheckId, Grade, DoctorArea),
+    check: DoctorCheck,
+) -> Row {
     Row {
+        situation,
+        id,
         grade,
         area,
-        label,
         check,
     }
 }
 
-/// The single check with `id` among `checks`.
-fn only(checks: Vec<DoctorCheck>, id: &str) -> DoctorCheck {
-    let mut matching: Vec<_> = checks.into_iter().filter(|check| check.id == id).collect();
-    assert_eq!(matching.len(), 1, "expected one {id}: {matching:#?}");
-    matching.remove(0)
+/// The single check a run recorded.
+fn only(checks: Vec<DoctorCheck>) -> DoctorCheck {
+    let [check] = <[DoctorCheck; 1]>::try_from(checks).unwrap_or_else(|checks| {
+        panic!("expected one check: {checks:#?}");
+    });
+    check
 }
 
-fn path(value: &str) -> PathBuf {
-    PathBuf::from(value)
+/// The single check of `id` among `checks` with `expected` grade.
+fn pick(checks: &[DoctorCheck], id: CheckId, expected: Grade) -> DoctorCheck {
+    let found: Vec<&DoctorCheck> = (checks.iter())
+        .filter(|check| check.id == id && grade(&check.outcome) == expected)
+        .collect();
+    let [check] = found.as_slice() else {
+        panic!("expected one {id} at {expected:?}: {checks:#?}");
+    };
+    (*check).clone()
 }
 
-fn subject() -> DoctorSubject {
-    DoctorSubject::Artifact("default.kvenc".to_string())
-}
-
-fn store_under_check() -> StoreUnderCheck<'static> {
-    StoreUnderCheck {
-        name: "default.kvenc".to_string(),
-        path: Path::new("secrets/default.kvenc"),
-        subject: subject(),
-    }
+fn record(run: impl FnOnce(&mut DoctorCheckLog)) -> Vec<DoctorCheck> {
+    let mut log = DoctorCheckLog::new();
+    run(&mut log);
+    log.into_checks()
 }
 
 fn io_error(recovery: Option<&'static str>) -> Error {
@@ -132,1186 +143,1206 @@ fn io_error(recovery: Option<&'static str>) -> Error {
     }
 }
 
-fn member_key(handle: &str) -> DoctorMemberKey {
-    DoctorMemberKey {
-        member_handle: handle.to_string(),
-        kid: format!("{}KID", handle.to_uppercase()),
-    }
+fn handle(member: &str) -> MemberHandle {
+    MemberHandle::try_from(member).unwrap()
 }
 
-fn known_key(handle: &str, kid: &str) -> KnownKey {
-    KnownKey {
-        kid: kid.to_string(),
-        subject_handle: handle.to_string(),
-        approved_at: "2026-01-01T00:00:00Z".to_string(),
-        approved_via: KnownKeyApprovalVia::ManualReview,
-        evidence: None,
-        extra: BTreeMap::new(),
-    }
+fn violation(kind: PermissionViolationKind, mode: Option<u32>) -> PermissionViolation {
+    let path = Path::new("/home/alice/.config/kapsaro/keys/alice/K/private.json");
+    PermissionViolation::for_test(path, kind, mode)
 }
 
-/// A workspace directory with the given status directories, outside any git checkout.
-fn workspace_dir(dirs: &[&str]) -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    for name in dirs {
-        fs::create_dir_all(dir.path().join(name)).unwrap();
+fn set_mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A directory with the workspace layout, kept owner-only.
+fn owner_only_workspace() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    set_mode(dir.path(), 0o700);
+    for name in ["members", "members/active", "members/incoming", "secrets"] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        set_mode(&dir.path().join(name), 0o700);
     }
     dir
 }
 
-fn workspace_checks(dir: &Path, kind: WorkspaceKind) -> Vec<DoctorCheck> {
-    check_workspace(&DoctorWorkspaceResolution::Selection {
-        access: WorkspaceAccess::open(dir.to_path_buf(), kind).unwrap(),
-        source: DoctorWorkspaceSource::Cli,
-    })
-    .checks
+fn open_workspace(path: &Path, kind: WorkspaceKind) -> WorkspaceAccess {
+    WorkspaceAccess::open(path, kind).unwrap()
 }
 
-fn missing_workspace(source: DoctorWorkspaceSource, kind: WorkspaceKind) -> DoctorCheck {
-    only(
-        check_workspace(&DoctorWorkspaceResolution::Missing {
-            path: Some(path("/nowhere/.kapsaro")),
-            source,
-            kind,
-        })
-        .checks,
-        "workspace.resolve",
-    )
+/// One report over a workspace where nothing is wrong: ALICE reads a store
+/// she and BOB, whom she approved, can read.
+fn clean_report_checks() -> Vec<DoctorCheck> {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(ALICE, BOB);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.run(ALICE).checks().to_vec()
 }
 
-const FULL_LAYOUT: [&str; 3] = ["members/active", "members/incoming", "secrets"];
+fn clean_rows() -> Vec<Row> {
+    let checks = clean_report_checks();
+    let ok = |id| pick_first(&checks, id, Clean);
+    vec![
+        row(
+            "files: every entry owner-only",
+            (CheckId::DeviceFiles, Clean, DEVICE),
+            ok(CheckId::DeviceFiles),
+        ),
+        row(
+            "keystore: names the reader",
+            (CheckId::KeyKeystore, Clean, KEY),
+            ok(CheckId::KeyKeystore),
+        ),
+        row(
+            "member: active key configured",
+            (CheckId::KeyMember, Clean, KEY),
+            ok(CheckId::KeyMember),
+        ),
+        row(
+            "member files: a file verifies",
+            (CheckId::MembersFiles, Clean, MEMBERS),
+            ok(CheckId::MembersFiles),
+        ),
+        row(
+            "unique: every kid once",
+            (CheckId::MembersUnique, Clean, MEMBERS),
+            ok(CheckId::MembersUnique),
+        ),
+        row(
+            "listing: stores found",
+            (CheckId::SecretsListing, Clean, SECRETS),
+            ok(CheckId::SecretsListing),
+        ),
+        row(
+            "integrity: store verifies",
+            (CheckId::StoreIntegrity, Clean, SECRETS),
+            ok(CheckId::StoreIntegrity),
+        ),
+    ]
+}
+
+/// The first check of `id` at `expected`, for checks a run records per entry.
+fn pick_first(checks: &[DoctorCheck], id: CheckId, expected: Grade) -> DoctorCheck {
+    (checks.iter())
+        .find(|check| check.id == id && grade(&check.outcome) == expected)
+        .unwrap_or_else(|| panic!("{id} at {expected:?} not found: {checks:#?}"))
+        .clone()
+}
+
+fn device_home_rows() -> Vec<Row> {
+    let home = TempDir::new().unwrap();
+    let opened = LocalStateSession::open(home.path().to_path_buf());
+    let missing = LocalStateSession::open(home.path().join("missing"));
+    let failed: crate::Result<LocalStateSession> = Err(io_error(None));
+    let run = |session: &crate::Result<LocalStateSession>| {
+        only(record(|log| drop(check_device_home(log, session))))
+    };
+    vec![
+        row(
+            "home: root open",
+            (CheckId::DeviceHome, Clean, DEVICE),
+            run(&opened),
+        ),
+        row(
+            "home: root not created yet",
+            (CheckId::DeviceHome, Clean, DEVICE),
+            run(&missing),
+        ),
+        row(
+            "home: root cannot be resolved",
+            (CheckId::DeviceHome, MustFix, DEVICE),
+            run(&failed),
+        ),
+    ]
+}
+
+fn device_files_rows() -> Vec<Row> {
+    use PermissionViolationKind::*;
+    let local =
+        |kind, mode, private_key| build_local_file_check(&violation(kind, mode), private_key);
+    let _guard = LocalStateWarningGuard::new();
+    let home = TempDir::new().unwrap();
+    let session = LocalStateSession::open(home.path().join("missing")).unwrap();
+    let missing_root = record(|log| check_device_files(log, &Ok(&session), &[]));
+    let unreadable_ancestry = LocalStateAncestryScan {
+        violations: Vec::new(),
+        owners: Vec::new(),
+        unreadable: Some("cannot read".to_string()),
+    };
+    let id = |grade| (CheckId::DeviceFiles, grade, DEVICE);
+    vec![
+        row(
+            "files: private key readable by group",
+            id(MustFix),
+            local(InsecureMode, Some(0o640), true),
+        ),
+        row(
+            "files: private key writable by group",
+            id(MustFix),
+            local(InsecureMode, Some(0o620), true),
+        ),
+        row(
+            "files: private key owned by another user",
+            id(MustFix),
+            local(ForeignOwner, None, true),
+        ),
+        row(
+            "files: entry writable by others",
+            id(MustFix),
+            local(InsecureMode, Some(0o666), false),
+        ),
+        row(
+            "files: entry readable by others",
+            id(ToDo),
+            local(InsecureMode, Some(0o644), false),
+        ),
+        row(
+            "files: entry owned by another user",
+            id(MustFix),
+            local(ForeignOwner, None, false),
+        ),
+        row(
+            "files: entry of an unexpected type",
+            id(MustFix),
+            local(UnexpectedEntryType, None, false),
+        ),
+        row(
+            "files: entry replaced while checked",
+            id(MustFix),
+            local(ReplacedEntry, None, false),
+        ),
+        row(
+            "files: entry name undecodable",
+            id(MustFix),
+            local(UndecodableName, None, false),
+        ),
+        row(
+            "files: entry unreadable",
+            id(MustFix),
+            local(Unreadable, None, false),
+        ),
+        row(
+            "files: ancestor writable by others",
+            id(ToDo),
+            local(InsecureAncestor, None, false),
+        ),
+        row(
+            "files: ancestor unreadable",
+            id(NotChecked),
+            local(UnreadableAncestor, None, false),
+        ),
+        row(
+            "files: tree walk stopped at its bounds",
+            id(NotChecked),
+            local(IncompleteScan, None, false),
+        ),
+        row(
+            "files: ancestor owned by a third account",
+            id(Note),
+            build_ancestor_owner_check(Path::new("/srv"), 1234),
+        ),
+        row(
+            "files: ancestry unresolvable",
+            id(NotChecked),
+            only(build_ancestry_checks(
+                home.path(),
+                Err("unresolvable".to_string()),
+            )),
+        ),
+        row(
+            "files: ancestor owners unreadable",
+            id(NotChecked),
+            only(build_ancestry_checks(home.path(), Ok(unreadable_ancestry))),
+        ),
+        row(
+            "files: root not created yet",
+            id(NotApplicable),
+            pick(&missing_root, CheckId::DeviceFiles, NotApplicable),
+        ),
+    ]
+}
+
+fn device_rows() -> Vec<Row> {
+    let config = Path::new("config.toml");
+    let trust = Path::new("trust/alice.json");
+    let trust_failure = |recovery| build_trust_store_failure_check(trust, &io_error(recovery));
+    let invalid = DoctorStrictKeyChecking::Invalid("maybe".to_string());
+    let residue = Path::new("keys/alice/.tmp-1");
+    vec![
+        row(
+            "config: readable or absent",
+            (CheckId::DeviceConfig, Clean, DEVICE),
+            build_configuration_check(config, Ok(())),
+        ),
+        row(
+            "config: cannot be loaded",
+            (CheckId::DeviceConfig, MustFix, DEVICE),
+            build_configuration_check(config, Err(io_error(None))),
+        ),
+        row(
+            "residue: none left",
+            (CheckId::DeviceResidue, Clean, DEVICE),
+            build_no_residue_check(Path::new(".")),
+        ),
+        row(
+            "residue: staged entry left",
+            (CheckId::DeviceResidue, ToDo, DEVICE),
+            build_residue_check(residue),
+        ),
+        row(
+            "residue: search stopped at its bounds",
+            (CheckId::DeviceResidue, NotChecked, DEVICE),
+            build_unsearched_check(Path::new("."), "bound".to_string()),
+        ),
+        row(
+            "trust store: verified",
+            (CheckId::DeviceTrustStore, Clean, DEVICE),
+            build_verified_trust_store_check(trust),
+        ),
+        row(
+            "trust store: none yet",
+            (CheckId::DeviceTrustStore, Clean, DEVICE),
+            build_missing_trust_store_check(trust),
+        ),
+        row(
+            "trust store: keystore missing",
+            (CheckId::DeviceTrustStore, MustFix, DEVICE),
+            trust_failure(Some(LOCAL_KEYSTORE_MISSING_RECOVERY)),
+        ),
+        row(
+            "trust store: signer key missing",
+            (CheckId::DeviceTrustStore, MustFix, DEVICE),
+            trust_failure(Some(TRUST_SIGNER_KEY_MISSING_RECOVERY)),
+        ),
+        row(
+            "trust store: unsafe path",
+            (CheckId::DeviceTrustStore, MustFix, DEVICE),
+            trust_failure(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
+        ),
+        row(
+            "trust store: invalid",
+            (CheckId::DeviceTrustStore, MustFix, DEVICE),
+            trust_failure(None),
+        ),
+        row(
+            "strict: on",
+            (CheckId::DeviceStrict, Clean, DEVICE),
+            check_device_strict(&DoctorStrictKeyChecking::Enabled),
+        ),
+        row(
+            "strict: off",
+            (CheckId::DeviceStrict, Note, DEVICE),
+            check_device_strict(&DoctorStrictKeyChecking::Disabled),
+        ),
+        row(
+            "strict: unreadable value",
+            (CheckId::DeviceStrict, MustFix, DEVICE),
+            check_device_strict(&invalid),
+        ),
+        row(
+            "runner: keystore reader",
+            (CheckId::DeviceRunner, NotApplicable, DEVICE),
+            check_device_runner(false),
+        ),
+        row(
+            "runner: environment key",
+            (CheckId::DeviceRunner, Note, DEVICE),
+            check_device_runner(true),
+        ),
+    ]
+}
+
+fn key_rows() -> Vec<Row> {
+    let keys = Path::new("keys");
+    let alice = handle(ALICE);
+    let error = || io_error(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY));
+    let unused = build_unused_keystore_checks();
+    let unused_of = |id| pick(&unused, id, NotApplicable);
+    let env_key = DoctorCiReadiness::active(Ok(env_identity(ALICE)));
+    let env = |ci: &DoctorCiReadiness| only(record(|log| drop(check_key_env(log, ci))));
+    let expiry = |status| build_key_expiry_check(status);
+    let soon = KeyExpiryStatus::ExpiringSoon {
+        expires_at: "2027-01-01T00:00:00Z".to_string(),
+        days_remaining: 10,
+    };
+    let expired = KeyExpiryStatus::Expired {
+        expires_at: "2026-01-01T00:00:00Z".to_string(),
+    };
+    let names = vec!["unexpected".to_string()];
+    vec![
+        row(
+            "keystore: missing",
+            (CheckId::KeyKeystore, MustFix, KEY),
+            build_missing_keystore_check(keys),
+        ),
+        row(
+            "keystore: cannot be opened",
+            (CheckId::KeyKeystore, MustFix, KEY),
+            build_unusable_keystore_check(keys, &error()),
+        ),
+        row(
+            "keystore: reader cannot be named",
+            (CheckId::KeyKeystore, MustFix, KEY),
+            build_owner_unresolvable_check("several members"),
+        ),
+        row(
+            "keystore: no member key",
+            (CheckId::KeyKeystore, MustFix, KEY),
+            build_empty_keystore_check(keys),
+        ),
+        row(
+            "keystore: entries no member is read from",
+            (CheckId::KeyKeystore, ToDo, KEY),
+            build_ignored_entries_check(keys, names),
+        ),
+        row(
+            "keystore: key from the environment",
+            (CheckId::KeyKeystore, NotApplicable, KEY),
+            unused_of(CheckId::KeyKeystore),
+        ),
+        row(
+            "member: no key directory",
+            (CheckId::KeyMember, MustFix, KEY),
+            build_missing_member_check(&alice),
+        ),
+        row(
+            "member: directory cannot be vouched for",
+            (CheckId::KeyMember, MustFix, KEY),
+            build_uninspectable_member_check(&alice, &error()),
+        ),
+        row(
+            "member: no active key",
+            (CheckId::KeyMember, MustFix, KEY),
+            build_missing_active_key_check(&alice),
+        ),
+        row(
+            "member: active setting unreadable",
+            (CheckId::KeyMember, MustFix, KEY),
+            build_unreadable_active_key_check(&alice, &error()),
+        ),
+        row(
+            "member: key from the environment",
+            (CheckId::KeyMember, NotApplicable, KEY),
+            unused_of(CheckId::KeyMember),
+        ),
+        row(
+            "pair: loads",
+            (CheckId::KeyPair, Clean, KEY),
+            build_loadable_key_pair_check(keys),
+        ),
+        row(
+            "pair: cannot be loaded",
+            (CheckId::KeyPair, MustFix, KEY),
+            build_unloadable_key_pair_check(keys, &error()),
+        ),
+        row(
+            "pair: key from the environment",
+            (CheckId::KeyPair, NotApplicable, KEY),
+            unused_of(CheckId::KeyPair),
+        ),
+        row(
+            "env: keystore reader",
+            (CheckId::KeyEnv, NotApplicable, KEY),
+            env(&DoctorCiReadiness::Inactive),
+        ),
+        row(
+            "env: key loads",
+            (CheckId::KeyEnv, Clean, KEY),
+            env(&env_key),
+        ),
+        row(
+            "env: key cannot be loaded",
+            (CheckId::KeyEnv, MustFix, KEY),
+            build_unloadable_env_key_check("invalid"),
+        ),
+        row(
+            "expiry: valid",
+            (CheckId::KeyExpiry, Clean, KEY),
+            expiry(Ok(KeyExpiryStatus::Valid)),
+        ),
+        row(
+            "expiry: soon",
+            (CheckId::KeyExpiry, ToDo, KEY),
+            expiry(Ok(soon)),
+        ),
+        row(
+            "expiry: expired",
+            (CheckId::KeyExpiry, MustFix, KEY),
+            expiry(Ok(expired)),
+        ),
+        row(
+            "expiry: cannot be read",
+            (CheckId::KeyExpiry, MustFix, KEY),
+            expiry(Err(io_error(None))),
+        ),
+    ]
+}
 
 fn workspace_rows() -> Vec<Row> {
-    let complete = workspace_dir(&FULL_LAYOUT);
-    let project = workspace_checks(complete.path(), WorkspaceKind::Regular);
-    let global = workspace_checks(complete.path(), WorkspaceKind::Global);
-    let partial = workspace_dir(&["members/active"]);
-    let incomplete = workspace_checks(partial.path(), WorkspaceKind::Regular);
-    let failure = DoctorWorkspaceResolution::Failure {
-        error: Error::build_config_error("HOME is not set"),
+    use DoctorWorkspaceSource::*;
+    use PermissionViolationKind::*;
+    let missing = |source| build_missing_workspace_check(Some(Path::new("/nowhere")), source);
+    let global = |kind, mode| build_global_file_check(&violation(kind, mode));
+    let workspace = owner_only_workspace();
+    let selection = DoctorWorkspaceResolution::Selection {
+        access: open_workspace(workspace.path(), WorkspaceKind::Regular),
+        source: Cli,
+    };
+    let config_failure = DoctorWorkspaceResolution::Failure {
+        error: io_error(None),
+        source: Config,
+        kind: WorkspaceKind::Regular,
+    };
+    let target = |resolution: &DoctorWorkspaceResolution, config: Gate<()>| {
+        only(record(|log| {
+            let _ = check_workspace_target(log, resolution, None, &config);
+        }))
+    };
+    let global_selection = DoctorWorkspaceResolution::Selection {
+        access: open_workspace(workspace.path(), WorkspaceKind::Global),
         source: DoctorWorkspaceSource::Global,
-        kind: WorkspaceKind::Global,
     };
+    let nested_target = |local_root: &Path| {
+        only(record(|log| {
+            let _ = check_workspace_target(log, &global_selection, Some(local_root), &Ok(()));
+        }))
+    };
+    let global_access = open_workspace(workspace.path(), WorkspaceKind::Global);
+    let files = only(record(|log| {
+        check_workspace_files(log, &Ok(&global_access))
+    }));
+    let regular = open_workspace(workspace.path(), WorkspaceKind::Regular);
+    let layout = only(record(|log| {
+        drop(check_workspace_layout(log, &Ok(&regular)))
+    }));
+    let incomplete_dir = TempDir::new().unwrap();
+    let incomplete = open_workspace(incomplete_dir.path(), WorkspaceKind::Regular);
+    let missing_layout = only(record(|log| {
+        drop(check_workspace_layout(log, &Ok(&incomplete)))
+    }));
+    let gitless =
+        |access: &WorkspaceAccess| only(record(|log| check_workspace_gitless(log, &Ok(access))));
+    let checkout = TempDir::new().unwrap();
+    fs::create_dir(checkout.path().join(".git")).unwrap();
+    fs::create_dir(checkout.path().join("workspace")).unwrap();
+    let in_git = open_workspace(&checkout.path().join("workspace"), WorkspaceKind::Regular);
+    let id = |id, grade| (id, grade, WORKSPACE);
     vec![
         row(
-            Grade::Ok,
-            WORKSPACE,
-            "workspace.resolve: selected workspace opened",
-            only(project.clone(), "workspace.resolve"),
+            "target: selected",
+            id(CheckId::WorkspaceTarget, Clean),
+            target(&selection, Ok(())),
         ),
         row(
-            NotApplicable,
-            WORKSPACE,
-            "workspace.resolve: no auto-detected candidate",
-            missing_workspace(DoctorWorkspaceSource::AutoDetect, WorkspaceKind::Regular),
+            "target: global workspace inside the local state",
+            id(CheckId::WorkspaceTarget, MustFix),
+            nested_target(workspace.path().parent().unwrap()),
         ),
         row(
-            NotApplicable,
-            WORKSPACE,
-            "workspace.resolve: global workspace not created",
-            missing_workspace(DoctorWorkspaceSource::Global, WorkspaceKind::Global),
+            "target: local state inside the global workspace",
+            id(CheckId::WorkspaceTarget, MustFix),
+            nested_target(&workspace.path().join("state")),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "workspace.resolve: explicitly selected workspace missing",
-            missing_workspace(DoctorWorkspaceSource::Cli, WorkspaceKind::Regular),
+            "target: none auto-detected",
+            id(CheckId::WorkspaceTarget, NotApplicable),
+            missing(AutoDetect),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "workspace.resolve: resolution failed",
-            only(check_workspace(&failure).checks, "workspace.resolve"),
+            "target: global not created",
+            id(CheckId::WorkspaceTarget, NotApplicable),
+            missing(Global),
         ),
         row(
-            Grade::Ok,
-            WORKSPACE,
-            "workspace.structure: all directories present",
-            only(project.clone(), "workspace.structure"),
+            "target: named on the command line, missing",
+            id(CheckId::WorkspaceTarget, MustFix),
+            missing(Cli),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "workspace.structure: directories missing",
-            only(incomplete, "workspace.structure"),
+            "target: named by the environment, missing",
+            id(CheckId::WorkspaceTarget, MustFix),
+            missing(Environment),
         ),
         row(
-            Note,
-            WORKSPACE,
-            "workspace.gitless: project workspace outside git",
-            only(project, "workspace.gitless"),
+            "target: named by configuration, missing",
+            id(CheckId::WorkspaceTarget, MustFix),
+            missing(Config),
         ),
         row(
-            Grade::Ok,
-            WORKSPACE,
-            "workspace.gitless: global workspace without git",
-            only(global, "workspace.gitless"),
+            "target: cannot be resolved",
+            id(CheckId::WorkspaceTarget, MustFix),
+            build_unresolvable_workspace_check(&io_error(None)),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "workspace.identity: selections could not be compared",
-            build_inspection_failure(
-                "workspace.identity",
-                WorkspaceIssue::IdentityUnknown,
-                "workspace",
-                &io_error(None),
-            ),
+            "target: selections cannot be compared",
+            id(CheckId::WorkspaceTarget, MustFix),
+            build_identity_unknown_check(&io_error(None)),
         ),
         row(
-            ToDo,
-            WORKSPACE,
-            "global_workspace.permissions: entry reachable by others",
-            global_permission(PermissionViolationKind::InsecureMode),
+            "target: configuration unreadable",
+            id(CheckId::WorkspaceTarget, NotChecked),
+            target(&config_failure, Err(Blockers::none())),
         ),
         row(
-            ToDo,
-            WORKSPACE,
-            "global_workspace.permissions: ancestor writable by others",
-            global_permission(PermissionViolationKind::InsecureAncestor),
+            "files: global tree owner-only",
+            id(CheckId::WorkspaceFiles, Clean),
+            files,
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "global_workspace.permissions: entry owned by another user",
-            global_permission(PermissionViolationKind::ForeignOwner),
+            "files: global entry writable by others",
+            id(CheckId::WorkspaceFiles, MustFix),
+            global(InsecureMode, Some(0o666)),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "global_workspace.permissions: entry could not be read",
-            global_permission(PermissionViolationKind::Unreadable),
+            "files: global entry readable by others",
+            id(CheckId::WorkspaceFiles, ToDo),
+            global(InsecureMode, Some(0o644)),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "global_workspace.permissions: undecodable entry name",
-            global_permission(PermissionViolationKind::UndecodableName),
+            "files: global entry owned by another user",
+            id(CheckId::WorkspaceFiles, MustFix),
+            global(ForeignOwner, None),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "global_workspace.permissions: unexpected entry type",
-            global_permission(PermissionViolationKind::UnexpectedEntryType),
+            "files: global entry of an unexpected type",
+            id(CheckId::WorkspaceFiles, MustFix),
+            global(UnexpectedEntryType, None),
         ),
         row(
-            MustFix,
-            WORKSPACE,
-            "global_workspace.permissions: entry replaced during scan",
-            global_permission(PermissionViolationKind::ReplacedEntry),
+            "files: global walk stopped at its bounds",
+            id(CheckId::WorkspaceFiles, NotChecked),
+            global(IncompleteScan, None),
         ),
         row(
-            NotChecked,
-            WORKSPACE,
-            "global_workspace.permissions: ancestor unreadable",
-            global_permission(PermissionViolationKind::UnreadableAncestor),
+            "layout: complete",
+            id(CheckId::WorkspaceLayout, Clean),
+            layout,
         ),
         row(
-            NotChecked,
-            WORKSPACE,
-            "global_workspace.permissions: ancestry unresolvable",
-            global_permission(PermissionViolationKind::UnresolvableAncestry),
+            "layout: directories missing",
+            id(CheckId::WorkspaceLayout, MustFix),
+            missing_layout,
         ),
         row(
-            NotChecked,
-            WORKSPACE,
-            "global_workspace.permissions: scan stopped at its bounds",
-            global_permission(PermissionViolationKind::IncompleteScan),
+            "gitless: regular workspace outside Git",
+            id(CheckId::WorkspaceGitless, Note),
+            gitless(&regular),
+        ),
+        row(
+            "gitless: regular workspace inside Git",
+            id(CheckId::WorkspaceGitless, Clean),
+            gitless(&in_git),
+        ),
+        row(
+            "gitless: global workspace",
+            id(CheckId::WorkspaceGitless, Clean),
+            gitless(&global_access),
         ),
     ]
 }
 
-fn global_permission(kind: PermissionViolationKind) -> DoctorCheck {
-    build_global_permission_check(kind, &path("/g/secrets"), "reason")
+fn located_file(dir: &str, key: PublicKey) -> MemberFile {
+    MemberFile {
+        path: Path::new(dir).join(format!("{}.json", key.protected.subject_handle)),
+        key,
+    }
 }
 
-fn local_state_rows() -> Vec<Row> {
-    let base = path("/home/alice/.kapsaro");
-    vec![
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.resolve: local state root unresolved",
-            build_inspection_failure(
-                "local_state.resolve",
-                DeviceIssue::LocalStateUnresolvable,
-                "local state",
-                &io_error(None),
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.inspect: local state not inspectable",
-            build_inspection_failure(
-                "local_state.inspect",
-                DeviceIssue::LocalStateUninspectable,
-                "local state",
-                &io_error(None),
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.owner.resolve: owner setting unreadable",
-            build_inspection_failure(
-                "local_state.owner.resolve",
-                DeviceIssue::OwnerSettingUnreadable,
-                "local state",
-                &io_error(None),
-            ),
-        ),
-        row(
-            Grade::Ok,
-            DEVICE,
-            "config.paths: paths resolved",
-            build_paths_resolved_check(&base.join("keys")),
-        ),
-        row(
-            Grade::Ok,
-            DEVICE,
-            "config.validation: config loads",
-            build_configuration_check(&base.join("config.toml"), Ok(())),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "config.validation: config does not load",
-            build_configuration_check(&base.join("config.toml"), Err(io_error(None))),
-        ),
-        row(
-            Grade::Ok,
-            DEVICE,
-            "local_state.permissions: owner-only",
-            build_owner_only_check(&base),
-        ),
-        row(
-            ToDo,
-            DEVICE,
-            "local_state.permissions: entry reachable by others",
-            build_permission_check(
-                PermissionViolationKind::InsecureMode,
-                Path::new("secrets/default.kvenc"),
-                "mode",
-            ),
-        ),
-        row(
-            ToDo,
-            DEVICE,
-            "local_state.permissions: ancestor writable by others",
-            build_permission_check(
-                PermissionViolationKind::InsecureAncestor,
-                Path::new("secrets/default.kvenc"),
-                "ancestor",
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.permissions: entry owned by another user",
-            build_permission_check(
-                PermissionViolationKind::ForeignOwner,
-                Path::new("secrets/default.kvenc"),
-                "owner",
-            ),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.permissions: root not opened",
-            build_unscanned_check(&base),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.permissions: entry unreadable",
-            build_permission_check(
-                PermissionViolationKind::Unreadable,
-                Path::new("secrets/default.kvenc"),
-                "unreadable",
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.permissions: undecodable entry name",
-            build_permission_check(
-                PermissionViolationKind::UndecodableName,
-                Path::new("secrets/default.kvenc"),
-                "name",
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.permissions: unexpected entry type",
-            build_permission_check(
-                PermissionViolationKind::UnexpectedEntryType,
-                Path::new("secrets/default.kvenc"),
-                "type",
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "local_state.permissions: entry replaced during scan",
-            build_permission_check(
-                PermissionViolationKind::ReplacedEntry,
-                Path::new("secrets/default.kvenc"),
-                "replaced",
-            ),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.permissions: ancestor unreadable",
-            build_permission_check(
-                PermissionViolationKind::UnreadableAncestor,
-                Path::new("secrets/default.kvenc"),
-                "ancestor",
-            ),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.permissions: ancestry unresolvable",
-            build_permission_check(
-                PermissionViolationKind::UnresolvableAncestry,
-                Path::new("secrets/default.kvenc"),
-                "ancestry",
-            ),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.permissions: scan stopped at its bounds",
-            build_permission_check(
-                PermissionViolationKind::IncompleteScan,
-                Path::new("secrets/default.kvenc"),
-                "bounds",
-            ),
-        ),
-        row(
-            Grade::Ok,
-            DEVICE,
-            "local_state.write_residue: no residue",
-            build_no_residue_check(&base),
-        ),
-        row(
-            ToDo,
-            DEVICE,
-            "local_state.write_residue: staged entry left behind",
-            build_residue_check(&base.join("keys/.tmp-1")),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.write_residue: search incomplete",
-            build_unsearched_check(&base, "too many entries".to_string()),
-        ),
-        row(
-            Grade::Ok,
-            DEVICE,
-            "local_state.ancestor_owner: ancestors owned by user or root",
-            build_native_ancestors_check(&base),
-        ),
-        row(
-            Note,
-            DEVICE,
-            "local_state.ancestor_owner: ancestor owned by a third account",
-            build_ancestor_owner_check(&path("/home"), 1234),
-        ),
-        row(
-            NotChecked,
-            DEVICE,
-            "local_state.ancestor_owner: ancestry unresolved",
-            build_unscanned_ancestor_owner_check(&base),
-        ),
-    ]
+fn member_files(active: Vec<PublicKey>, incoming: Vec<PublicKey>) -> MemberFiles {
+    let located = |dir: &str, keys: Vec<PublicKey>| -> Vec<MemberFile> {
+        keys.into_iter().map(|key| located_file(dir, key)).collect()
+    };
+    MemberFiles {
+        active_dir: PathBuf::from("members/active"),
+        active: located("members/active", active),
+        incoming: located("members/incoming", incoming),
+        active_set: Ok(()),
+        all_set: Ok(()),
+    }
 }
 
-fn keystore_rows() -> Vec<Row> {
-    let root = path("/home/alice/.kapsaro/keys");
-    let owner = MemberHandle::try_from(ALICE_MEMBER_HANDLE).unwrap();
-    let expiry = |result| build_public_key_expiry_check(&root.join("public.json"), result);
+fn key(member: &str) -> PublicKey {
+    load_fixture_public_key(member)
+}
+
+/// ALICE and BOB active, CAROL waiting to join.
+fn team() -> MemberFiles {
+    member_files(vec![key(ALICE), key(BOB)], vec![key(CAROL)])
+}
+
+fn reader_row(situation: &'static str, grade: Grade, source: DoctorKeySource, kid: &str) -> Row {
+    let files = team();
+    let kid: Gate<String> = Ok(kid.to_string());
+    let reader = ReaderKey { source, kid: &kid };
+    let check = only(record(|log| {
+        check_members_reader(log, &files, &Ok(()), &reader);
+    }));
+    row(situation, (CheckId::MembersReader, grade, MEMBERS), check)
+}
+
+fn approval_row(
+    situation: &'static str,
+    grade: Grade,
+    (files, role): (MemberFiles, ReaderRole),
+    (source, strict): (DoctorKeySource, DoctorStrictKeyChecking),
+) -> Row {
+    approval_row_with_stores(situation, grade, (files, role), (source, strict), &[])
+}
+
+/// An approval row judged with the stores the reader reads, which a runner's
+/// unapproved keys may hold up.
+fn approval_row_with_stores(
+    situation: &'static str,
+    grade: Grade,
+    (files, role): (MemberFiles, ReaderRole),
+    (source, strict): (DoctorKeySource, DoctorStrictKeyChecking),
+    stores: &[StoreReading],
+) -> Row {
+    let approvals = Ok(None);
+    let reader = reader_keyring(ALICE);
+    let input = ApprovalInput {
+        files: &files,
+        role,
+        owner: Some(ALICE),
+        reader: Some(&reader),
+        source,
+        strict: &strict,
+        approvals: &approvals,
+        stores,
+    };
+    let check = only(record(|log| drop(check_members_approval(log, &input))));
+    row(situation, (CheckId::MembersApproval, grade, MEMBERS), check)
+}
+
+/// A store bob signed for alice and bob, which alice reads only once she
+/// has approved bob.
+fn held_store() -> StoreReading {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.load_store("default")
+}
+
+fn member_rows() -> Vec<Row> {
+    use DoctorKeySource::{Environment, Keystore};
+    use DoctorStrictKeyChecking::{Disabled, Enabled};
+    let path = Path::new("members/active/alice.json");
+    let invalid = |status| {
+        build_invalid_member_file_check(status, path, "Member file verification failed", "bad")
+    };
+    let mut relabeled = key(ALICE);
+    relabeled.protected.subject_handle = BOB.to_string();
+    let present = |files: MemberFiles| only(record(|log| drop(check_members_present(log, &files))));
+    let incoming = |reader: &str| {
+        let files = team();
+        only(record(|log| {
+            check_members_incoming(log, &files, &Ok(()), Some(&kid_of(reader)))
+        }))
+    };
+    let expiry = |status| build_member_expiry_check(BOB, status);
+    let soon = KeyExpiryStatus::ExpiringSoon {
+        expires_at: "2027-01-01T00:00:00Z".to_string(),
+        days_remaining: 10,
+    };
+    let expired = KeyExpiryStatus::Expired {
+        expires_at: "2026-01-01T00:00:00Z".to_string(),
+    };
+    let alone = || {
+        (
+            member_files(vec![key(ALICE)], Vec::new()),
+            ReaderRole::Active,
+        )
+    };
+    let pair = || {
+        (
+            member_files(vec![key(ALICE), key(BOB)], Vec::new()),
+            ReaderRole::Active,
+        )
+    };
+    let waiting = || (team(), ReaderRole::Incoming);
+    let id = |id, grade| (id, grade, MEMBERS);
     vec![
         row(
-            Grade::Ok,
-            KEY,
-            "keystore.root: present",
-            build_present_keystore_root_check(&root),
+            "files: listing fails",
+            id(CheckId::MembersFiles, MustFix),
+            super::members::build_uninspectable_members_check(&io_error(None)),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.root: missing",
-            build_missing_keystore_root_check(&root),
+            "files: active file invalid",
+            id(CheckId::MembersFiles, MustFix),
+            invalid(MemberStatus::Active),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.root: unsafe",
-            build_unsafe_keystore_root_check(&root, "symlink"),
+            "files: incoming file invalid",
+            id(CheckId::MembersFiles, MustFix),
+            invalid(MemberStatus::Incoming),
         ),
         row(
-            NotApplicable,
-            KEY,
-            "keystore.root: key from the environment",
-            build_unused_keystore_check("keystore.root", &root),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "keystore.member: owner key directory present",
-            check_existing_member_keystore(ALICE_MEMBER_HANDLE),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.member: owner key directory missing",
-            check_missing_member_keystore(ALICE_MEMBER_HANDLE),
-        ),
-        row(
-            ToDo,
-            KEY,
-            "keystore.member: skipped root entries",
-            build_ignored_entries_check(&root, vec!["notes.txt".to_string()]),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.member: namespace unsafe",
-            build_uninspectable_keystore_member_check(
-                &root,
-                Some(&owner),
-                &io_error(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
+            "unique: one kid in two files",
+            id(CheckId::MembersUnique, MustFix),
+            build_duplicate_kid_check(
+                &kid_of(ALICE),
+                &located_file("members/active", key(ALICE)),
+                &located_file("members/incoming", key(ALICE)),
             ),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.member: owner handle invalid",
-            build_owner_failure_check(&root, DoctorKeySource::Keystore, &io_error(None)),
+            "present: active members",
+            id(CheckId::MembersPresent, Clean),
+            present(team()),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.member: keystore holds no member",
-            build_empty_keystore_check(&root),
+            "present: nobody active",
+            id(CheckId::MembersPresent, MustFix),
+            present(member_files(Vec::new(), vec![key(CAROL)])),
+        ),
+        reader_row("reader: active", Clean, Keystore, &kid_of(ALICE)),
+        reader_row("reader: waiting to join", Waiting, Keystore, &kid_of(CAROL)),
+        reader_row("reader: in neither list", ToDo, Keystore, "UNLISTEDKID"),
+        reader_row("reader: environment key", Clean, Environment, "UNLISTEDKID"),
+        row(
+            "incoming: nobody else waiting",
+            id(CheckId::MembersIncoming, Clean),
+            incoming(CAROL),
         ),
         row(
-            NotChecked,
-            KEY,
-            "keystore.member: several members, none chosen",
-            build_unnamed_owner_check(&root, DoctorKeySource::Keystore, "ambiguous"),
+            "incoming: another member waiting",
+            id(CheckId::MembersIncoming, ToDo),
+            incoming(ALICE),
         ),
         row(
-            NotApplicable,
-            KEY,
-            "keystore.member: key from the environment, owner unnamed",
-            build_unnamed_owner_check(&root, DoctorKeySource::Environment, "env"),
-        ),
-        row(
-            NotApplicable,
-            KEY,
-            "keystore.member: key from the environment",
-            build_unused_keystore_check("keystore.member", &root),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "keystore.active_key: configured",
-            check_configured_active_kid("KID"),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.active_key: not configured",
-            check_missing_active_kid(ALICE_MEMBER_HANDLE),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.active_key: marker unreadable",
-            check_unreadable_active_kid(ALICE_MEMBER_HANDLE, "corrupt"),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "keystore.private_key: loadable",
-            build_loadable_private_key_check(&root.join("private.json")),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.private_key: exposed to other users",
-            build_unloadable_private_key_check(
-                &root.join("private.json"),
-                &io_error(Some(LOCAL_STATE_PRIVATE_KEY_EXPOSED_RECOVERY)),
-            ),
-        ),
-        row(
-            MustFix,
-            KEY,
-            "keystore.private_key: not loadable",
-            build_unloadable_private_key_check(&root.join("private.json"), &io_error(None)),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "keystore.expiry: valid",
+            "expiry: valid",
+            id(CheckId::MembersExpiry, Clean),
             expiry(Ok(KeyExpiryStatus::Valid)),
         ),
         row(
-            ToDo,
-            KEY,
-            "keystore.expiry: expiring soon",
-            expiry(Ok(KeyExpiryStatus::ExpiringSoon {
-                expires_at: "2027-01-01T00:00:00Z".to_string(),
-                days_remaining: 10,
-            })),
+            "expiry: soon",
+            id(CheckId::MembersExpiry, ToDo),
+            expiry(Ok(soon)),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.expiry: expired",
-            expiry(Ok(KeyExpiryStatus::Expired {
-                expires_at: "2026-01-01T00:00:00Z".to_string(),
-            })),
+            "expiry: expired",
+            id(CheckId::MembersExpiry, MustFix),
+            expiry(Ok(expired)),
         ),
         row(
-            MustFix,
-            KEY,
-            "keystore.expiry: expiry undeterminable",
+            "expiry: cannot be read",
+            id(CheckId::MembersExpiry, MustFix),
             expiry(Err(io_error(None))),
         ),
-    ]
-}
-
-fn trust_store_rows() -> Vec<Row> {
-    let base = path("/home/alice/.kapsaro");
-    let store = base.join("trust/alice.json");
-    let bob = load_fixture_public_key(BOB_MEMBER_HANDLE);
-    let approved = known_key(BOB_MEMBER_HANDLE, &bob.protected.kid);
-    let integrity = |recovery| build_trust_store_failure_check(&store, &io_error(recovery));
-    vec![
-        row(
-            Grade::Ok,
-            DEVICE,
-            "trust_store.present: present and verified",
-            check_verified_trust_store(&store),
+        approval_row(
+            "approval: nobody else to approve",
+            Clean,
+            alone(),
+            (Keystore, Enabled),
         ),
-        row(
+        approval_row(
+            "approval: unapproved, reader approves at the prompt",
+            ToDo,
+            pair(),
+            (Keystore, Enabled),
+        ),
+        approval_row_with_stores(
+            "approval: unapproved, runner cannot approve and a read stops",
+            MustFix,
+            pair(),
+            (Environment, Enabled),
+            &[held_store()],
+        ),
+        approval_row(
+            "approval: unapproved, runner cannot approve and no read stops yet",
+            ToDo,
+            pair(),
+            (Environment, Enabled),
+        ),
+        approval_row(
+            "approval: runner never asked",
             NotApplicable,
-            DEVICE,
-            "trust_store.present: not created yet",
-            check_missing_trust_store(&store),
+            pair(),
+            (Environment, Disabled),
         ),
-        row(
-            NotChecked,
-            DEVICE,
-            "trust_store.present: owner unresolved",
-            check_unresolved_trust_store_owner(&base, DoctorKeySource::Keystore),
-        ),
-        row(
+        approval_row(
+            "approval: reader waiting to join",
             NotApplicable,
-            DEVICE,
-            "trust_store.present: owner unresolved, key from the environment",
-            check_unresolved_trust_store_owner(&base, DoctorKeySource::Environment),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "trust_store.integrity: keystore missing",
-            integrity(Some(LOCAL_KEYSTORE_MISSING_RECOVERY)),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "trust_store.integrity: signer key missing",
-            integrity(Some(TRUST_SIGNER_KEY_MISSING_RECOVERY)),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "trust_store.integrity: unsafe path",
-            integrity(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "trust_store.integrity: signature or format invalid",
-            integrity(None),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "trust_store.active_approval: member approved",
-            check_active_member_approval(&bob, std::slice::from_ref(&approved)),
-        ),
-        row(
-            ToDo,
-            MEMBERS,
-            "trust_store.active_approval: member not approved",
-            check_active_member_approval(&bob, &[]),
-        ),
-        row(
-            NotChecked,
-            MEMBERS,
-            "trust_store.active_approval: member file unreadable",
-            build_unchecked_member_approval(&path("members/active/bob.json"), &io_error(None)),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "trust.inspect: active members unlisted",
-            build_inspection_failure(
-                "trust.inspect",
-                MemberIssue::ApprovalsUninspectable,
-                "member approvals",
-                &io_error(None),
-            ),
-        ),
-    ]
-}
-
-/// The member checks of a workspace holding alice and bob as fixtures.
-fn fixture_member_checks() -> Vec<DoctorCheck> {
-    let (_home, workspace) =
-        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
-    let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
-    check_members(access.directory()).unwrap().checks
-}
-
-/// A workspace whose `status` directory holds alice's document under another
-/// member's name.
-fn renamed_member_checks(status: &str) -> Vec<DoctorCheck> {
-    let (_home, workspace) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
-    fs::rename(
-        workspace
-            .join("members/active")
-            .join(format!("{ALICE_MEMBER_HANDLE}.json")),
-        workspace.join("members").join(status).join("mallory.json"),
-    )
-    .unwrap();
-    let access = WorkspaceAccess::open(workspace, WorkspaceKind::Regular).unwrap();
-    check_members(access.directory()).unwrap().checks
-}
-
-fn members_rows() -> Vec<Row> {
-    let file = path("members/active/alice.json");
-    let census = |traditional: &[&str]| KeyKindCensus {
-        fully_hybrid: traditional.is_empty(),
-        traditional_members: traditional.iter().map(ToString::to_string).collect(),
-    };
-    let expiry = |result| build_member_expiry_check(ALICE_MEMBER_HANDLE, &file, result);
-    vec![
-        row(
-            MustFix,
-            MEMBERS,
-            "members.inspect: member directories unlisted",
-            build_inspection_failure(
-                "members.inspect",
-                MemberIssue::MembersUninspectable,
-                "members",
-                &io_error(None),
-            ),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.active.present: active members present",
-            check_present_active_members(1),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.active.present: no active member",
-            check_missing_active_members(&path("members/active")),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.active.file: valid",
-            build_valid_member_file_check(MemberStatus::Active, &file, ALICE_MEMBER_HANDLE),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.active.file: invalid",
-            build_invalid_member_file_check(
-                MemberStatus::Active,
-                &file,
-                ALICE_MEMBER_HANDLE,
-                "Member file verification failed",
-                "bad signature",
-            ),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.active.file: file stem differs from subject handle",
-            only(renamed_member_checks("active"), "members.active.file"),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.incoming.file: valid",
-            build_valid_member_file_check(MemberStatus::Incoming, &file, BOB_MEMBER_HANDLE),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.incoming.file: invalid",
-            build_invalid_member_file_check(
-                MemberStatus::Incoming,
-                &file,
-                BOB_MEMBER_HANDLE,
-                "Member file could not be loaded",
-                "parse",
-            ),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.incoming.file: file stem differs from subject handle",
-            only(renamed_member_checks("incoming"), "members.incoming.file"),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.incoming.empty: no incoming member",
-            check_empty_incoming_members(&path("members/incoming")),
-        ),
-        row(
-            ToDo,
-            MEMBERS,
-            "members.incoming.pending: incoming member waiting",
-            check_pending_incoming_members(vec![BOB_MEMBER_HANDLE.to_string()]),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.kid_unique: every kid distinct",
-            only(fixture_member_checks(), "members.kid_unique"),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "members.kid_unique: duplicate kid",
-            check_duplicate_kid("KID".to_string(), &file, &path("members/incoming/bob.json")),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.active.kem: X25519 member present",
-            build_member_key_kind_check(MEMBER_KEM_REPORT, census(&["alice"]), true).unwrap(),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "members.active.sig: all hybrid",
-            build_member_key_kind_check(MEMBER_SIG_REPORT, census(&[]), true).unwrap(),
-        ),
-        row(
-            Grade::Ok,
-            MEMBERS,
-            "key.expiry: valid",
-            expiry(Ok(KeyExpiryStatus::Valid)),
-        ),
-        row(
-            ToDo,
-            MEMBERS,
-            "key.expiry: expiring soon",
-            expiry(Ok(KeyExpiryStatus::ExpiringSoon {
-                expires_at: "2027-01-01T00:00:00Z".to_string(),
-                days_remaining: 10,
-            })),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "key.expiry: expired",
-            expiry(Ok(KeyExpiryStatus::Expired {
-                expires_at: "2026-01-01T00:00:00Z".to_string(),
-            })),
-        ),
-        row(
-            MustFix,
-            MEMBERS,
-            "key.expiry: expiry undeterminable",
-            expiry(Err(io_error(None))),
+            waiting(),
+            (Keystore, Enabled),
         ),
     ]
 }
 
 fn github_rows() -> Vec<Row> {
     let identity = VerifiedGithubIdentity::new(1, "alice".to_string(), "SHA256:x".to_string(), 7);
-    let verified = VerificationResult::verified(ALICE_MEMBER_HANDLE, "match".to_string(), identity);
-    let failed = VerificationResult::failed(ALICE_MEMBER_HANDLE, "no key".to_string(), None, true);
-    let unbound = VerificationResult::not_configured(ALICE_MEMBER_HANDLE, "none", None, false);
+    let verified = VerificationResult::verified(ALICE, "match".to_string(), identity);
+    let failed = VerificationResult::failed(ALICE, "no key".to_string(), None, true);
+    let unbound = VerificationResult::not_configured(ALICE, "none", None, false);
+    let census = |fully_hybrid, traditional: &[&str]| KeyKindCensus {
+        fully_hybrid,
+        traditional_members: traditional.iter().map(ToString::to_string).collect(),
+    };
+    let kem = build_member_key_kind_check(MEMBER_KEM_REPORT, census(true, &[]), true).unwrap();
+    let sig = build_member_key_kind_check(MEMBER_SIG_REPORT, census(false, &[BOB]), true).unwrap();
+    let id = |id, grade| (id, grade, MEMBERS);
     vec![
         row(
-            Grade::Ok,
-            MEMBERS,
-            "github.verify: account and key match",
-            build_github_check(ALICE_MEMBER_HANDLE, Ok(verified)),
+            "github: account and key match",
+            id(CheckId::MembersGithub, Clean),
+            build_github_check(ALICE, Ok(verified)),
         ),
         row(
-            MustFix,
-            MEMBERS,
-            "github.verify: binding set, verification failed",
-            build_github_check(ALICE_MEMBER_HANDLE, Ok(failed)),
+            "github: verification failed",
+            id(CheckId::MembersGithub, MustFix),
+            build_github_check(ALICE, Ok(failed)),
         ),
         row(
-            Note,
-            MEMBERS,
-            "github.verify: binding not set",
-            check_missing_github_binding(ALICE_MEMBER_HANDLE),
+            "github: no binding",
+            id(CheckId::MembersGithub, Note),
+            build_missing_github_binding_check(ALICE),
         ),
         row(
-            Note,
-            MEMBERS,
-            "github.verify: verification reports no binding",
-            build_github_check(ALICE_MEMBER_HANDLE, Ok(unbound)),
+            "github: verification finds no binding",
+            id(CheckId::MembersGithub, Note),
+            build_github_check(ALICE, Ok(unbound)),
         ),
         row(
-            NotChecked,
-            MEMBERS,
-            "github.verify: GitHub unreachable",
-            build_github_check(ALICE_MEMBER_HANDLE, Err(io_error(None))),
+            "github: GitHub unreachable",
+            id(CheckId::MembersGithub, NotChecked),
+            build_github_check(ALICE, Err(io_error(None))),
+        ),
+        row(
+            "key kinds: every member hybrid",
+            id(CheckId::MembersKeyKinds, Clean),
+            kem,
+        ),
+        row(
+            "key kinds: traditional members named",
+            id(CheckId::MembersKeyKinds, Clean),
+            sig,
         ),
     ]
 }
 
-fn artifact_rows() -> Vec<Row> {
-    let store = "default.kvenc";
-    let signer = || member_key(ALICE_MEMBER_HANDLE);
-    let signer_check = |judgment| build_signer_active_check(store, &subject(), signer(), judgment);
-    let recipients = |missing, stale| build_recipient_set_checks(store, &subject(), missing, stale);
-    let disclosure = |removed| build_disclosure_history_check(store, &subject(), removed);
-    let mismatch = RecipientHandleMismatch {
-        kid: "KID".to_string(),
-        artifact_recipient_handle: "mallory".to_string(),
-        active_member_handle: ALICE_MEMBER_HANDLE.to_string(),
+fn store_rows() -> Vec<Row> {
+    let subject = DoctorSubject::Artifact(STORE.to_string());
+    let path = Path::new("secrets/default.kvenc");
+    let signer = |judgment| build_signer_check(STORE, member_key(ALICE), judgment);
+    let mismatch = CurrentMemberMatch::MemberHandleMismatch {
+        active_member_handle: BOB.to_string(),
     };
-    let alice = load_fixture_public_key(ALICE_MEMBER_HANDLE);
-    let suites = WrapSuiteSet::from_public_keys(std::iter::once(&alice)).unwrap();
-    let both = recipients(vec![member_key("bob")], vec![member_key("carol")]);
+    let label = RecipientHandleMismatch {
+        kid: kid_of(BOB),
+        artifact_recipient_handle: ALICE.to_string(),
+        active_member_handle: BOB.to_string(),
+    };
+    let recipients = |label: Option<&RecipientHandleMismatch>, missing, stale| {
+        let findings = RecipientFindings {
+            label,
+            wrap: None,
+            missing,
+            stale,
+        };
+        only(build_recipient_checks(STORE, findings))
+    };
+    let wrap_error = Error::build_verification_error(
+        "E_WRAP_ALG_MISMATCH".to_string(),
+        "Wrap algorithm does not match the KEM key".to_string(),
+    );
+    let mismatched_wrap = only(build_recipient_checks(
+        STORE,
+        RecipientFindings {
+            label: None,
+            wrap: Some((path, &wrap_error)),
+            missing: Vec::new(),
+            stale: Vec::new(),
+        },
+    ));
+    let suites = WrapSuiteSet::new(Vec::new());
+    let id = |id, grade| (id, grade, SECRETS);
     vec![
         row(
-            MustFix,
-            SECRETS,
-            "artifacts.inspect: secrets unlisted",
-            build_inspection_failure(
-                "artifacts.inspect",
-                SecretIssue::ArtifactsUninspectable,
-                "artifacts",
-                &io_error(None),
-            ),
+            "listing: secrets/ cannot be listed",
+            id(CheckId::SecretsListing, MustFix),
+            build_unlisted_secrets_check(subject.clone(), &io_error(None)),
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifacts.active_members: active members unreadable",
-            build_unreadable_active_members_check(&path("members/active"), "parse"),
+            "listing: entry cannot be opened",
+            id(CheckId::SecretsListing, MustFix),
+            build_skipped_entry_check(subject.clone(), "warning"),
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifacts.entry: entry uninspectable",
-            build_skipped_entry_check(&subject(), "not a regular file"),
+            "integrity: store damaged",
+            id(CheckId::StoreIntegrity, MustFix),
+            build_damaged_store_check(STORE, path, &io_error(None)),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifacts.discovered: no artifact",
-            build_discovered_check(subject(), 0),
+            "signer: active member",
+            id(CheckId::StoreSigner, Clean),
+            signer(CurrentMemberMatch::Matched),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifacts.discovered: artifacts found",
-            build_discovered_check(subject(), 2),
+            "signer: not an active member",
+            id(CheckId::StoreSigner, MustFix),
+            signer(CurrentMemberMatch::Missing),
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifacts.read: unreadable or unparsable",
-            build_unreadable_artifact_check(&store_under_check(), &io_error(None)),
+            "signer: kid of another active member",
+            id(CheckId::StoreSigner, MustFix),
+            signer(mismatch),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifacts.format: format detected",
-            check_artifact_format(&subject()),
+            "recipients: match the active members",
+            id(CheckId::StoreRecipients, Clean),
+            recipients(None, Vec::new(), Vec::new()),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.signature: valid",
-            check_valid_artifact_signature(&subject()),
+            "recipients: active member missing",
+            id(CheckId::StoreRecipients, ToDo),
+            recipients(None, vec![member_key(BOB)], Vec::new()),
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifact.signature: damaged",
-            build_damaged_artifact_check(&store_under_check(), &io_error(None)),
+            "recipients: removed member still there",
+            id(CheckId::StoreRecipients, MustFix),
+            recipients(None, Vec::new(), vec![member_key(CAROL)]),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.signer_active: signer active",
-            signer_check(CurrentMemberMatch::Matched),
+            "recipients: label conflicts",
+            id(CheckId::StoreRecipients, MustFix),
+            recipients(Some(&label), Vec::new(), Vec::new()),
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifact.signer_active: signer not active",
-            signer_check(CurrentMemberMatch::Missing),
+            "recipients: a wrap does not fit its member's key",
+            id(CheckId::StoreRecipients, MustFix),
+            mismatched_wrap,
         ),
         row(
-            MustFix,
-            SECRETS,
-            "artifact.signer_active: signer kid held by another member",
-            signer_check(CurrentMemberMatch::MemberHandleMismatch {
-                active_member_handle: "bob".to_string(),
-            }),
+            "disclosure: history empty",
+            id(CheckId::StoreDisclosure, Clean),
+            build_disclosure_check(STORE, 0),
         ),
         row(
-            NotChecked,
-            SECRETS,
-            "artifact.signer_active: active members unreadable",
-            only(
-                build_unjudged_member_checks(&subject()),
-                "artifact.signer_active",
-            ),
+            "disclosure: removed recipients recorded",
+            id(CheckId::StoreDisclosure, ToDo),
+            build_disclosure_check(STORE, 2),
         ),
         row(
-            NotChecked,
-            SECRETS,
-            "artifact.recipients_active: active members unreadable",
-            only(
-                build_unjudged_member_checks(&subject()),
-                "artifact.recipients_active",
-            ),
+            "algorithms: signature",
+            id(CheckId::StoreAlgorithms, Clean),
+            build_signature_alg_check(SigAlg::Ed25519, &subject),
         ),
         row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.recipients_active: recipients match",
-            only(
-                recipients(Vec::new(), Vec::new()),
-                "artifact.recipients_active",
-            ),
-        ),
-        row(
-            ToDo,
-            SECRETS,
-            "artifact.recipients_active: active member missing",
-            only(
-                recipients(vec![member_key("bob")], Vec::new()),
-                "artifact.recipients_active",
-            ),
-        ),
-        row(
-            MustFix,
-            SECRETS,
-            "artifact.recipients_active: removed member still a recipient",
-            only(
-                recipients(Vec::new(), vec![member_key("carol")]),
-                "artifact.recipients_active",
-            ),
-        ),
-        row(
-            MustFix,
-            SECRETS,
-            "artifact.recipients_active: both: removed member",
-            both[0].clone(),
-        ),
-        row(
-            ToDo,
-            SECRETS,
-            "artifact.recipients_active: both: missing member",
-            both[1].clone(),
-        ),
-        row(
-            MustFix,
-            SECRETS,
-            "artifact.recipients_active: recipients uninspectable",
-            build_uninspectable_recipients_check(store, &subject(), &io_error(None)),
-        ),
-        row(
-            MustFix,
-            SECRETS,
-            "artifact.recipient_handle: handle label conflicts",
-            build_recipient_handle_mismatch_check(store, &mismatch, &subject()),
-        ),
-        row(
-            Grade::Ok,
-            SECRETS,
-            "disclosure_history.empty: no removed recipient",
-            disclosure(Ok(0)),
-        ),
-        row(
-            ToDo,
-            SECRETS,
-            "disclosure_history.present: removed recipients recorded",
-            disclosure(Ok(2)),
-        ),
-        row(
-            MustFix,
-            SECRETS,
-            "disclosure_history.present: history unreadable",
-            disclosure(Err(io_error(None))),
-        ),
-        row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.signature_alg: hybrid signature",
-            build_signature_alg_check(SigAlg::MlDsa65Ed25519, &subject()),
-        ),
-        row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.signature_alg: Ed25519 signature",
-            build_signature_alg_check(SigAlg::Ed25519, &subject()),
-        ),
-        row(
-            Grade::Ok,
-            SECRETS,
-            "artifact.hpke_suite: suites reported",
-            build_hpke_suite_check(&suites, &subject()),
+            "algorithms: wraps",
+            id(CheckId::StoreAlgorithms, Clean),
+            build_wrap_suite_check(&suites, &subject),
         ),
     ]
 }
 
-fn active_ci(strict: DoctorStrictKeyChecking, error: Option<&str>) -> Vec<DoctorCheck> {
-    let env_key = match error {
-        Some(error) => Err(error.to_string()),
-        None => Ok(EnvironmentKeyIdentity {
-            member_handle: ALICE_MEMBER_HANDLE.to_string(),
-            kid: "7M2Q9D4R1H8VW6PKT3XNC5JY2F9AR8GD".to_string(),
-            expires_at: "2027-01-01T00:00:00Z".to_string(),
-        }),
-    };
-    check_ci_readiness(DoctorCiReadiness::Active {
-        strict_key_checking: strict,
-        env_key,
-    })
+/// What store.reader reads besides the store, for one reader of ALICE's
+/// store that ALICE and BOB can read.
+struct ReaderSetup {
+    source: DoctorKeySource,
+    reader: &'static str,
+    /// Whether the reader approved every other member's key.
+    approved: bool,
+    strict: DoctorStrictKeyChecking,
+    blocked: bool,
+    /// Whether the reader is an active member, whom a store that does not
+    /// list them leaves out.
+    member: bool,
 }
 
-fn ci_rows() -> Vec<Row> {
-    let ready = active_ci(DoctorStrictKeyChecking::Enabled, None);
-    let invalid = DoctorStrictKeyChecking::Invalid("maybe".to_string());
+/// The keys members.approval finds a read stops at, for a reader who has
+/// approved nobody.
+fn judge_unapproved(setup: &ReaderSetup, store: StoreReading) -> Gate<ApprovalReading> {
+    let files = member_files(vec![key(ALICE), key(BOB)], Vec::new());
+    let reader = reader_keyring(setup.reader);
+    let stores = [store];
+    let input = ApprovalInput {
+        files: &files,
+        role: ReaderRole::Active,
+        owner: Some(setup.reader),
+        reader: Some(&reader),
+        source: setup.source,
+        strict: &setup.strict,
+        approvals: &Ok(None),
+        stores: &stores,
+    };
+    check_members_approval(&mut DoctorCheckLog::new(), &input)
+}
+
+fn store_reader_row(
+    scene: &Scene,
+    situation: &'static str,
+    grade: Grade,
+    setup: ReaderSetup,
+) -> Row {
+    let store = scene.load_store("default");
+    let approval = match setup.approved {
+        true => Ok(ApprovalReading::default()),
+        false => judge_unapproved(&setup, scene.load_store("default")),
+    };
+    let reader = Ok(reader_keyring(setup.reader));
+    let input = StoreReaderInput {
+        source: setup.source,
+        reader: &reader,
+        key_pair: &Ok(()),
+        approval: &approval,
+    };
+    let signer = SignerReading {
+        gate: match setup.blocked {
+            true => Err(Blockers::none()),
+            false => Ok(()),
+        },
+        refused: false,
+    };
+    let left_out = (setup.member && !store.lists_recipient(&kid_of(setup.reader)))
+        .then(|| member_key(setup.reader));
+    let recipients = RecipientReading {
+        gate: Ok(()),
+        refused: false,
+        left_out: left_out.into_iter().collect(),
+    };
+    let check = only(record(|log| {
+        check_store_reader(log, &store, (&signer, &recipients), &input);
+    }));
+    row(situation, (CheckId::StoreReader, grade, SECRETS), check)
+}
+
+fn store_reader_rows() -> Vec<Row> {
+    use DoctorKeySource::{Environment, Keystore};
+    use DoctorStrictKeyChecking::{Disabled, Enabled};
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    let setup = |source, reader, approved, strict, blocked| ReaderSetup {
+        source,
+        reader,
+        approved,
+        strict,
+        blocked,
+        member: true,
+    };
     vec![
-        row(
+        store_reader_row(
+            &scene,
+            "reader: reads the store",
+            Clean,
+            setup(Keystore, ALICE, true, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: approves the signer's key at the prompt first",
+            NotChecked,
+            setup(Keystore, BOB, false, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: runner reads without review",
+            Clean,
+            setup(Environment, BOB, false, Disabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: runner cannot approve at the prompt",
+            NotChecked,
+            setup(Environment, BOB, false, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: not a recipient",
+            ToDo,
+            setup(Keystore, CAROL, true, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: runner not a recipient",
+            MustFix,
+            setup(Environment, CAROL, true, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: no member, so not a recipient",
             NotApplicable,
-            KEY,
-            "ci.env_key.present: no environment key",
-            only(
-                check_ci_readiness(DoctorCiReadiness::Inactive),
-                "ci.env_key.present",
-            ),
+            ReaderSetup {
+                member: false,
+                ..setup(Keystore, CAROL, true, Enabled, false)
+            },
         ),
-        row(
-            Grade::Ok,
-            KEY,
-            "ci.env_key.present: environment key set",
-            only(ready.clone(), "ci.env_key.present"),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "ci.env_key.load: key loads",
-            only(ready.clone(), "ci.env_key.load"),
-        ),
-        row(
+        store_reader_row(
+            &scene,
+            "reader: runner no member, so not a recipient",
             MustFix,
-            KEY,
-            "ci.env_key.load: key does not load",
-            only(
-                active_ci(DoctorStrictKeyChecking::Enabled, Some("bad password")),
-                "ci.env_key.load",
-            ),
+            ReaderSetup {
+                member: false,
+                ..setup(Environment, CAROL, true, Enabled, false)
+            },
         ),
-        row(
-            Note,
-            DEVICE,
-            "ci.strict_key_checking: set to no",
-            only(
-                active_ci(DoctorStrictKeyChecking::Disabled, None),
-                "ci.strict_key_checking",
-            ),
-        ),
-        row(
-            MustFix,
-            DEVICE,
-            "ci.strict_key_checking: unreadable value",
-            only(active_ci(invalid, None), "ci.strict_key_checking"),
-        ),
-        row(
-            Grade::Ok,
-            KEY,
-            "ci.command_scope: read-only scope",
-            only(ready.clone(), "ci.command_scope"),
-        ),
-        row(
-            Note,
-            DEVICE,
-            "ci.trusted_context: trust cannot be proven",
-            only(ready, "ci.trusted_context"),
+        store_reader_row(
+            &scene,
+            "reader: a check it rests on found a problem",
+            NotChecked,
+            setup(Keystore, ALICE, true, Enabled, true),
         ),
     ]
 }
 
 fn assert_row(row: &Row) {
-    let (id, _) = row
-        .label
-        .split_once(": ")
-        .expect("label is `id: situation`");
-    let label = row.label;
-    assert_eq!(row.check.id, id, "{label}");
+    let situation = row.situation;
+    assert_eq!(row.check.id, row.id, "{situation}: {:#?}", row.check);
     assert_eq!(
         grade(&row.check.outcome),
         row.grade,
-        "{label}: {:#?}",
+        "{situation}: {:#?}",
         row.check
     );
-    assert_eq!(row.check.area, row.area, "{label}");
+    assert_eq!(row.id.area(), row.area, "{situation}");
     if let CheckOutcome::Finding(finding) = &row.check.outcome {
-        assert_eq!(finding.area(), row.area, "{label}: finding area");
+        assert_eq!(finding.area(), row.area, "{situation}: finding area");
     }
 }
 
 #[test]
-fn test_every_doctor_situation_has_its_result_severity_and_area() {
+fn test_every_doctor_situation_has_its_result_and_area() {
     let rows: Vec<Row> = [
+        clean_rows(),
+        device_home_rows(),
+        device_files_rows(),
+        device_rows(),
+        key_rows(),
         workspace_rows(),
-        local_state_rows(),
-        keystore_rows(),
-        trust_store_rows(),
-        members_rows(),
+        member_rows(),
         github_rows(),
-        artifact_rows(),
-        ci_rows(),
+        store_rows(),
+        store_reader_rows(),
     ]
     .into_iter()
     .flatten()
     .collect();
+
     for row in &rows {
         assert_row(row);
     }
+    let covered: BTreeSet<CheckId> = rows.iter().map(|row| row.id).collect();
+    let catalog: BTreeSet<CheckId> = CheckId::ALL.into_iter().collect();
+    assert_eq!(covered, catalog);
 }
 
-/// The renamed member document is reported as the handle mismatch it is.
+/// A member file renamed to another member's handle is reported as the
+/// handle mismatch it is.
 #[test]
 fn test_renamed_member_file_names_the_handle_mismatch() {
-    let check = only(renamed_member_checks("active"), "members.active.file");
+    let scene = Scene::new(&[ALICE]);
+    fs::rename(
+        scene.member_file(ALICE),
+        scene.workspace.join("members/active/mallory.json"),
+    )
+    .unwrap();
+    let access = open_workspace(&scene.workspace, WorkspaceKind::Regular);
+    let layout = Ok(access.directory().clone());
+
+    let checks = record(|log| drop(check_members_files(log, &layout)));
+
+    let check = pick(&checks, CheckId::MembersFiles, MustFix);
     assert!(
-        check
-            .reason_line()
-            .is_some_and(|reason| reason.contains("Member handle mismatch")),
+        (check.reason_line()).is_some_and(|reason| reason.contains("Member handle mismatch")),
         "{check:#?}"
     );
 }

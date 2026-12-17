@@ -5,11 +5,10 @@
 //! A command is offered to the reader only when running it resolves the issue.
 
 use super::action::{build_argv, ActionList, Argv, CommandOptions};
-use super::artifacts::StoreFacts;
 use super::finding::{
     DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
 };
-use super::reader::{ReaderRole, WorkspaceView};
+use super::reader::{ReaderRole, StoreFacts, StoreReach, WorkspaceView};
 use super::summary::DoctorKeySummary;
 
 /// Takes group and other access away from the path that follows.
@@ -49,7 +48,9 @@ pub(super) fn derive_actions(kind: &DoctorIssueKind, context: &RemedyContext<'_>
 
 fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
     match issue {
-        KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => {
+        KeyIssue::NoKeystore { .. }
+        | KeyIssue::EmptyKeystore { .. }
+        | KeyIssue::NoMemberKey { .. } => {
             if let Some(command) = context.registration {
                 let options = context.options.for_selected_workspace();
                 list.run(build_kapsaro(&[command], options));
@@ -58,9 +59,6 @@ fn derive_key_actions(issue: &KeyIssue, context: &RemedyContext<'_>, list: &mut 
         KeyIssue::NoActiveKey { .. } => {
             let options = context.options.for_local_state();
             list.run(build_kapsaro(&["key", "activate"], options));
-        }
-        KeyIssue::PrivateKeyExposed { path } => {
-            list.run(context.options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         _ => {}
     }
@@ -85,7 +83,11 @@ fn derive_member_actions(issue: &MemberIssue, context: &RemedyContext<'_>, list:
         MemberIssue::NotAMember if context.key_usable => {
             list.run(build_scoped_kapsaro(context, workspace, &["join"]));
         }
-        MemberIssue::NotApproved { .. } if context.key_usable => {
+        // A runner reading with the environment key cannot run commands
+        // that record approvals.
+        MemberIssue::NotApproved { .. }
+            if context.key_usable && workspace.role != ReaderRole::Ci =>
+        {
             let words = ["member", "verify", "--approve"];
             list.run(build_scoped_kapsaro(context, workspace, &words));
         }
@@ -101,7 +103,10 @@ fn derive_incoming_actions(
     workspace: &WorkspaceView,
     list: &mut ActionList,
 ) {
-    let reads_all = workspace.stores.iter().all(|store| reads(context, store));
+    if workspace.stores.iter().any(is_refused) {
+        return;
+    }
+    let reads_all = (workspace.stores.iter()).all(reads_once_unblocked);
     if workspace.role == ReaderRole::Active && reads_all {
         if !context.key_usable {
             return;
@@ -119,7 +124,9 @@ fn derive_incoming_actions(
 }
 
 fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
-    if let SecretIssue::StoreDamaged { path, .. } = issue {
+    if let SecretIssue::StoreDamaged { path, .. } | SecretIssue::WrapSuiteMismatch { path, .. } =
+        issue
+    {
         let words = ["git", "log", "--oneline", "--"];
         list.find(context.options.build_path_command(&words, path));
         return;
@@ -139,6 +146,11 @@ fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list:
             let flag = "--clear-disclosure-history";
             derive_rewrap_actions(store, &[flag], context, workspace, list);
         }
+        SecretIssue::ReaderNotRecipient { stores } => {
+            for store in stores {
+                ask_rewrap(context, workspace, workspace.find_store(store), &[], list);
+            }
+        }
         SecretIssue::EnvKeyNotRecipient { stores } => {
             derive_env_key_actions(stores, context, workspace, list);
         }
@@ -156,13 +168,17 @@ fn derive_rewrap_actions(
     list: &mut ActionList,
 ) {
     let facts = workspace.find_store(store);
+    // Nobody re-encrypts a store a read refuses, whoever is asked.
+    if facts.is_some_and(is_refused) {
+        return;
+    }
     // A store a non-member signed is rewrapped only with --allow-non-member,
     // which its signer issue offers; any other rewrap of it fails until then.
     let signer_left = facts.is_some_and(|facts| !signed_by_active_member(workspace, facts));
     if signer_left && !flags.contains(&ALLOW_NON_MEMBER) {
         return;
     }
-    let readable = facts.is_some_and(|facts| reads(context, facts));
+    let readable = facts.is_some_and(reads_once_unblocked);
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
             let words = [&["rewrap"], flags].concat();
@@ -216,13 +232,26 @@ fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> boo
     workspace.roster.find_active(&store.signer.kid).is_some()
 }
 
-fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
-    (context.reader.kid.as_deref()).is_some_and(|kid| store.is_readable_by(kid))
+fn is_refused(store: &StoreFacts) -> bool {
+    store.reach == StoreReach::Refused
+}
+
+/// Whether the reader reads the store, or will once the issues that kept
+/// store.reader from judging it are fixed: a store a key of theirs opens,
+/// such as one whose signer only the rewrap that accepts it lets a read past.
+fn reads_once_unblocked(store: &StoreFacts) -> bool {
+    match store.reach {
+        StoreReach::Readable => true,
+        StoreReach::Unreadable | StoreReach::Refused => false,
+        StoreReach::Unjudged => store.opened_by_reader,
+    }
 }
 
 fn derive_device_actions(issue: &DeviceIssue, options: &CommandOptions, list: &mut ActionList) {
     match issue {
-        DeviceIssue::LocalStateExposed { path } | DeviceIssue::PrivateKeyFileExposed { path } => {
+        DeviceIssue::LocalStateExposed { path }
+        | DeviceIssue::LocalStateWritable { path }
+        | DeviceIssue::PrivateKeyFileExposed { path } => {
             list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
         }
         DeviceIssue::WriteResidue { path } => {
@@ -237,7 +266,9 @@ fn derive_workspace_actions(
     options: &CommandOptions,
     list: &mut ActionList,
 ) {
-    if let WorkspaceIssue::GlobalPermissionsExposed { path } = issue {
+    if let WorkspaceIssue::GlobalPermissionsExposed { path }
+    | WorkspaceIssue::GlobalWritable { path } = issue
+    {
         list.run(options.build_path_command(&RESTRICT_TO_OWNER, path));
     }
 }

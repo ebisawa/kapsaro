@@ -19,7 +19,7 @@ use crate::model::public_key::PublicKey;
 use crate::support::fs::lock::{with_exclusive_locked_directory, ExclusiveLockedDir};
 use crate::support::fs::permission::{
     collect_open_permission_violations, inspect_scoped_open_permission, report_violations,
-    PermissionViolation, PermissionViolationKind,
+    PermissionViolation,
 };
 use crate::support::fs::read::{decode_loaded_text, load_capped_bytes};
 use crate::support::fs::relative::{
@@ -540,28 +540,11 @@ fn ensure_open_private_key_is_owner_only(
     let Some(violation) = inspect_scoped_open_permission(key_dir, private_file, path) else {
         return Ok(());
     };
-    match violation.kind() {
-        PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => {
-            Err(build_exposed_private_key_error(&violation))
-        }
-        // Spelled out one kind at a time rather than caught by a wildcard. A
-        // kind added later has to be judged against the private half here, and
-        // a compile error is what asks for that judgment; a wildcard would put
-        // the new kind on the warning route without anyone deciding it belongs
-        // there. Of the kinds listed, only `Unreadable` describes a file that
-        // is already open, and the rest report what a scan met on the way.
-        PermissionViolationKind::Unreadable
-        | PermissionViolationKind::UndecodableName
-        | PermissionViolationKind::UnexpectedEntryType
-        | PermissionViolationKind::ReplacedEntry
-        | PermissionViolationKind::InsecureAncestor
-        | PermissionViolationKind::UnreadableAncestor
-        | PermissionViolationKind::UnresolvableAncestry
-        | PermissionViolationKind::IncompleteScan => {
-            report_violations(vec![violation]);
-            Ok(())
-        }
+    if violation.refuses_private_key() {
+        return Err(build_exposed_private_key_error(&violation));
     }
+    report_violations(vec![violation]);
+    Ok(())
 }
 
 /// Read and parse the private key document from the descriptor already checked.

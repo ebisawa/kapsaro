@@ -3,7 +3,9 @@
 
 #[cfg(unix)]
 use crate::cli::common::{
-    add_bob_to_incoming, setup_workspace_with_kv_entries, tamper_kv_signature, BOB_MEMBER_HANDLE,
+    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member,
+    set_value_with_member_set_review, setup_workspace_with_kv_entries, tamper_kv_signature,
+    BOB_MEMBER_HANDLE,
 };
 use crate::cli::common::{cmd, setup_secret_home, setup_workspace, TEST_MEMBER_HANDLE};
 use predicates::prelude::*;
@@ -36,7 +38,7 @@ fn test_doctor_unused_workspaces_are_not_applicable_in_json_and_text() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|check| check["id"] == "workspace.resolve"
+                    .filter(|check| check["id"] == "workspace.target"
                         && check["result"] == "not_applicable")
                     .count(),
                 2
@@ -56,7 +58,7 @@ fn assert_doctor_workspace_source(mut command: assert_cmd::Command, source: &str
     let output = command.assert().code(exit_code).get_output().stdout.clone();
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "workspace.resolve"
+        check["id"] == "workspace.target"
             && check["message"] == format!("Workspace resolved from {source}")
     }));
 }
@@ -97,17 +99,16 @@ fn test_doctor_debug_logs_local_state_without_password_env_name() {
         .env("RUST_LOG", "warn")
         .assert()
         .success()
-        .stderr(predicate::str::contains("[DOCTOR] local state: start"))
-        .stderr(predicate::str::contains(
-            "[DOCTOR] local state: inspect active key",
-        ))
+        .stderr(predicate::str::contains(format!(
+            "[DOCTOR] key: owner={TEST_MEMBER_HANDLE} has an active key"
+        )))
         .stderr(predicate::str::contains("KAPSARO_KEY_PASSWORD").not());
     let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
     assert_eq!(report["exit_code"], 0);
 }
 
 #[test]
-fn test_doctor_json_missing_trust_store_is_not_applicable() {
+fn test_doctor_json_missing_trust_store_approves_nobody() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     let output = cmd()
@@ -131,7 +132,9 @@ fn test_doctor_json_missing_trust_store_is_not_applicable() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| check["id"] == "trust_store.present" && check["result"] == "not_applicable"));
+        .any(|check| check["id"] == "device.trust_store"
+            && check["result"] == "ok"
+            && check["message"] == "No local trust store yet, so no member is approved"));
 }
 
 #[test]
@@ -221,7 +224,7 @@ fn test_doctor_incomplete_workspace_fails() {
         .assert()
         .failure()
         .stdout(predicate::str::starts_with("\u{2717} Not ready"))
-        .stdout(predicate::str::contains("workspace.structure"));
+        .stdout(predicate::str::contains("workspace.layout"));
 }
 
 /// A suggested command repeats the home, member and workspace named on the
@@ -279,7 +282,7 @@ fn test_doctor_keeps_the_permission_findings_out_of_stderr() {
         .arg("--verbose")
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("local_state.permissions"))
+        .stdout(predicate::str::contains("device.files"))
         .stderr(predicate::str::is_empty());
 }
 
@@ -312,8 +315,8 @@ fn test_doctor_diagnoses_a_symlinked_home() {
         .stderr(predicate::str::is_empty());
 }
 
-/// A root that never opened leaves the tree uninspected, so the check reports
-/// that it did not run instead of passing an unscanned tree as owner-only.
+/// A root that does not exist holds no entry to judge, so the check says so
+/// instead of passing an unscanned tree as owner-only.
 #[cfg(unix)]
 #[test]
 fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
@@ -337,9 +340,9 @@ fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(
         value["checks"].as_array().unwrap().iter().any(|check| {
-            check["id"] == "local_state.permissions"
-                && check["result"] == "not_checked"
-                && check["message"] == "Local state permissions were not checked"
+            check["id"] == "device.files"
+                && check["result"] == "not_applicable"
+                && check["message"] == "Local state root does not exist yet, so it holds no entry"
         }),
         "{value:#}"
     );
@@ -375,7 +378,7 @@ fn test_doctor_json_lists_ignored_keystore_entries_as_separate_names() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|check| check["message"] == "Unexpected entries in the keystore directory")
+        .find(|check| check["message"] == "Keystore holds entries no member is read from")
         .unwrap_or_else(|| panic!("{value:#}"));
     let mut names = check["reason_entries"]
         .as_array()
@@ -522,6 +525,113 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
             &notes[1],
             &notes[2],
         ])
+    );
+}
+
+/// Runs `doctor --json` for one member of the workspace with a HOME of its
+/// own, and returns the report.
+#[cfg(unix)]
+fn run_doctor_json(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    member: &str,
+) -> serde_json::Value {
+    let user_home = TempDir::new().unwrap();
+    let output = cmd()
+        .arg("doctor")
+        .arg("--json")
+        .arg("--workspace")
+        .arg(workspace)
+        .arg("--home")
+        .arg(home)
+        .arg("--member-handle")
+        .arg(member)
+        .env("HOME", user_home.path())
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The status and issue numbers of the report's first secrets area.
+#[cfg(unix)]
+fn find_secrets_area(report: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    let secrets = (report["areas"].as_array().unwrap().iter())
+        .find(|area| area["area"] == "secrets")
+        .unwrap_or_else(|| panic!("no secrets area: {report:#}"));
+    (secrets["status"].clone(), secrets["issues"].clone())
+}
+
+/// The number of the report's issue with `code`.
+#[cfg(unix)]
+fn find_issue_number(report: &serde_json::Value, code: &str) -> serde_json::Value {
+    let issue = (report["issues"].as_array().unwrap().iter())
+        .find(|issue| issue["code"] == code)
+        .unwrap_or_else(|| panic!("no {code} issue: {report:#}"));
+    issue["number"].clone()
+}
+
+/// The JSON secrets area of the member waiting to join waits, as the text
+/// row does, and points at their wait for approval.
+#[cfg(unix)]
+#[test]
+fn test_doctor_json_secrets_of_an_incoming_member_wait_on_their_approval() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+
+    let report = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    let awaiting = find_issue_number(&report, "awaiting_approval");
+    assert_eq!(
+        find_secrets_area(&report),
+        ("waiting".into(), serde_json::json!([awaiting]))
+    );
+}
+
+/// A removed member whom every store still lists reads them all, so the JSON
+/// secrets area is ok; once a store leaves them out, it waits on their
+/// standing and points at their not being a member.
+#[cfg(unix)]
+#[test]
+fn test_doctor_json_secrets_of_a_removed_member_wait_once_a_store_leaves_them_out() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv, &[]);
+    approve_member_key(
+        &workspace_dir,
+        &home_dir,
+        &ssh_priv,
+        BOB_MEMBER_HANDLE,
+        TEST_MEMBER_HANDLE,
+    );
+    let bob_file = format!("members/active/{BOB_MEMBER_HANDLE}.json");
+    fs::remove_file(workspace_dir.path().join(bob_file)).unwrap();
+
+    let reads_all = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+    set_value_with_member_set_review(
+        workspace_dir.path(),
+        home_dir.path(),
+        &ssh_priv,
+        "API_KEY",
+        "s3cret",
+        Some(TEST_MEMBER_HANDLE),
+        Some("later"),
+    );
+    let reads_one = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    assert_eq!(
+        find_secrets_area(&reads_all),
+        ("ok".into(), serde_json::json!([]))
+    );
+    let standing = find_issue_number(&reads_one, "not_a_member");
+    assert_eq!(
+        find_secrets_area(&reads_one),
+        ("waiting".into(), serde_json::json!([standing]))
     );
 }
 

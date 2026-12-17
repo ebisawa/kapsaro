@@ -165,7 +165,8 @@ impl CheckId {
     ///
     /// When one of them finds the object this check would read unusable, this
     /// check does not run, and the area points at that check's issue. A
-    /// prerequisite that did not run itself leaves nothing to point at.
+    /// prerequisite that did not run itself hands on the issue that stopped
+    /// it, so the area points at the issue that started the chain.
     pub fn prerequisites(self) -> &'static [Self] {
         match self {
             Self::DeviceHome | Self::DeviceStrict | Self::DeviceRunner | Self::KeyEnv => &[],

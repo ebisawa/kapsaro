@@ -234,7 +234,8 @@ impl DoctorCheck {
 pub(crate) struct Blockers(Vec<usize>);
 
 impl Blockers {
-    /// A prerequisite that did not run itself, with no issue to point at.
+    /// A prerequisite that stopped without an issue up its chain, such as one
+    /// that could not confirm what it judges, so there is nothing to point at.
     pub(crate) fn none() -> Self {
         Self(Vec::new())
     }
@@ -326,7 +327,8 @@ impl DoctorCheckLog {
     /// File a check, and pass on what it read to the checks resting on it.
     ///
     /// Without a reading, those checks point at this check's issue when it
-    /// found one, and at nothing when it did not run itself.
+    /// found one, and at nothing when it found none, as when it could not
+    /// confirm what it judges.
     pub(crate) fn record_gate<T>(&mut self, check: DoctorCheck, read: Option<T>) -> Gate<T> {
         let found_issue = check.issue_kind().is_some();
         let index = self.record(check);

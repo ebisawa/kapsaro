@@ -89,3 +89,7 @@ impl Drop for EnvironmentKeyCleanup {
         std::env::remove_var("KAPSARO_KEY_PASSWORD");
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/cli_common_env_mode_test.rs"]
+mod cli_common_env_mode_test;

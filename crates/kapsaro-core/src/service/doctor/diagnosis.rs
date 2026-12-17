@@ -25,7 +25,7 @@ use super::secrets::{
     StoreReaderInput,
 };
 use super::store::StoreReading;
-use super::types::{DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
 use super::workspace::{
     check_workspace_files, check_workspace_gitless, check_workspace_layout, check_workspace_target,
     TargetReading,
@@ -187,7 +187,7 @@ fn record_approval(
     let files = match files {
         Ok(files) => files,
         Err(blockers) => {
-            let subject = DoctorSubject::General("members/active".to_string());
+            let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
             return log.record_blocked(CheckId::MembersApproval, subject, blockers.clone());
         }
     };

@@ -18,7 +18,7 @@ use super::keyring::ReaderKeyring;
 use super::members::MemberFiles;
 use super::reader::{DoctorKeySource, ReaderRole};
 use super::store::StoreReading;
-use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
 
 /// What members.approval reads besides the member files.
 pub(super) struct ApprovalInput<'a> {
@@ -157,7 +157,7 @@ pub(super) fn check_members_approval(
     log: &mut DoctorCheckLog,
     input: &ApprovalInput<'_>,
 ) -> Gate<ApprovalReading> {
-    let subject = DoctorSubject::General("members/active".to_string());
+    let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
     let known_keys = match input.approvals {
         Ok(store) => store.as_ref().map_or(&[][..], |store| store.known_keys()),
         Err(blockers) => {
@@ -187,7 +187,7 @@ fn record_nothing_held(
     input: &ApprovalInput<'_>,
     asks: bool,
 ) -> Gate<ApprovalReading> {
-    let subject = DoctorSubject::General("members/active".to_string());
+    let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
     if let Err(blockers) = &input.files.active_set {
         return log.record_blocked(CheckId::MembersApproval, subject, blockers.clone());
     }
@@ -287,7 +287,7 @@ fn build_conflict_check(member: DoctorMemberKey, recorded: String) -> DoctorChec
     DoctorCheck::issue(
         CheckId::MembersApproval,
         MemberIssue::ApprovalConflict { member, recorded },
-        DoctorSubject::General("members/active".to_string()),
+        DoctorSubject::General(MEMBERS_ACTIVE.to_string()),
         "The local approval record holds an active member's key under another handle",
     )
     .with_reason(reason)
@@ -297,7 +297,7 @@ fn build_unreadable_check(key: DoctorMemberKey, reason: String) -> DoctorCheck {
     DoctorCheck::issue(
         CheckId::MembersApproval,
         MemberIssue::ReaderKeyUnreadable { key },
-        DoctorSubject::General("members/active".to_string()),
+        DoctorSubject::General(MEMBERS_ACTIVE.to_string()),
         "A key in the reader's keystore cannot be read",
     )
     .with_reason(reason)
@@ -306,7 +306,7 @@ fn build_unreadable_check(key: DoctorMemberKey, reason: String) -> DoctorCheck {
 /// A runner's unapproved keys must be fixed once they stop a read it makes;
 /// while they name no store it reads, they are still to approve.
 fn build_approval_check(members: Vec<DoctorMemberKey>, input: &ApprovalInput<'_>) -> DoctorCheck {
-    let subject = DoctorSubject::General("members/active".to_string());
+    let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
     let stores = collect_held_stores(&members, input.stores, input.reader);
     if input.source == DoctorKeySource::Keystore || stores.is_empty() {
         let message = "Active member keys are not in the local approval record";

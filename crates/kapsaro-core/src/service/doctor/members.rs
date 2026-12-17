@@ -29,7 +29,7 @@ use super::catalog::CheckId;
 use super::files::find_unusable_blockers;
 use super::finding::{DoctorMemberFile, DoctorMemberKey, DoctorNoteKind, MemberIssue};
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, RosterMember};
-use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
 
 /// What members.files read: every member file that verified, and whether the
 /// sets the later checks judge as a whole are complete.
@@ -644,7 +644,7 @@ pub(super) fn build_member_key_kind_check(
     } else {
         return None;
     };
-    let subject = DoctorSubject::General("members/active".to_string());
+    let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
     Some(DoctorCheck::ok(CheckId::MembersKeyKinds, subject, message))
 }
 

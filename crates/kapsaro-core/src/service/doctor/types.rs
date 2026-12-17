@@ -41,6 +41,9 @@ impl CheckOutcome {
     }
 }
 
+/// The subject of every check that judges the workspace's active members.
+pub(super) const MEMBERS_ACTIVE: &str = "members/active";
+
 /// What one check looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoctorSubject {

@@ -103,6 +103,9 @@ fn derive_incoming_actions(
     workspace: &WorkspaceView,
     list: &mut ActionList,
 ) {
+    if workspace.stores.iter().any(is_refused) {
+        return;
+    }
     let reads_all = (workspace.stores.iter()).all(reads_once_unblocked);
     if workspace.role == ReaderRole::Active && reads_all {
         if !context.key_usable {
@@ -165,6 +168,10 @@ fn derive_rewrap_actions(
     list: &mut ActionList,
 ) {
     let facts = workspace.find_store(store);
+    // Nobody re-encrypts a store a read refuses, whoever is asked.
+    if facts.is_some_and(is_refused) {
+        return;
+    }
     // A store a non-member signed is rewrapped only with --allow-non-member,
     // which its signer issue offers; any other rewrap of it fails until then.
     let signer_left = facts.is_some_and(|facts| !signed_by_active_member(workspace, facts));
@@ -225,13 +232,17 @@ fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> boo
     workspace.roster.find_active(&store.signer.kid).is_some()
 }
 
+fn is_refused(store: &StoreFacts) -> bool {
+    store.reach == StoreReach::Refused
+}
+
 /// Whether the reader reads the store, or will once the issues that kept
 /// store.reader from judging it are fixed: a store a key of theirs opens,
 /// such as one whose signer only the rewrap that accepts it lets a read past.
 fn reads_once_unblocked(store: &StoreFacts) -> bool {
     match store.reach {
         StoreReach::Readable => true,
-        StoreReach::Unreadable => false,
+        StoreReach::Unreadable | StoreReach::Refused => false,
         StoreReach::Unjudged => store.opened_by_reader,
     }
 }

@@ -163,6 +163,18 @@ pub(super) fn build_damaged_store_check(store: &str, path: &Path, error: &Error)
     .with_reason(format_one_line(error.format_user_message()))
 }
 
+/// What store.signer found, besides its check.
+pub(super) struct SignerReading {
+    /// Passes unless a read stops at the signer, which the reader's own
+    /// former key does not.
+    pub(super) gate: Gate<()>,
+    /// Whether a read refuses the store for its signer, whoever reads and
+    /// whatever rewrap is run: a handle the member list contradicts. A signer
+    /// outside the members is not refused this way; `rewrap --allow-non-member`
+    /// accepts it.
+    pub(super) refused: bool,
+}
+
 /// store.signer: whether the store's signer is a current active member under
 /// the handle the member list gives it.
 ///
@@ -175,20 +187,28 @@ pub(super) fn check_store_signer(
     store: &StoreReading,
     members: &Gate<BTreeMap<String, PublicKey>>,
     reader: Option<&ReaderKeyring>,
-) -> Gate<()> {
+) -> SignerReading {
     let by_kid = match members {
         Ok(by_kid) => by_kid,
         Err(blockers) => {
-            return log.record_blocked(CheckId::StoreSigner, store.subject(), blockers.clone())
+            let gate = log.record_blocked(CheckId::StoreSigner, store.subject(), blockers.clone());
+            return SignerReading {
+                gate,
+                refused: false,
+            };
         }
     };
     let judgment = ActiveMemberSnapshot::new(by_kid)
         .judge_handle_match(&store.proof.kid, &store.proof.member_handle);
+    let refused = matches!(judgment, CurrentMemberMatch::MemberHandleMismatch { .. });
     let own_signature = matches!(judgment, CurrentMemberMatch::Missing)
         && reader.is_some_and(|reader| reader.signs(store));
     let check = build_signer_check(&store.name, store.signer(), judgment);
     let read = (check.issue_kind().is_none() || own_signature).then_some(());
-    log.record_gate(check, read)
+    SignerReading {
+        gate: log.record_gate(check, read),
+        refused,
+    }
 }
 
 pub(super) fn build_signer_check(
@@ -233,8 +253,11 @@ pub(super) fn build_signer_check(
 
 /// What store.recipients found, besides its checks.
 pub(super) struct RecipientReading {
-    /// Passes unless the recipients hold something a read refuses.
+    /// Passes unless the recipients hold something a read refuses, or the
+    /// checks it rests on stopped it.
     pub(super) gate: Gate<()>,
+    /// Whether the recipients themselves hold something a read refuses.
+    pub(super) refused: bool,
     /// Every active member the store leaves out, the reader included.
     pub(super) left_out: Vec<DoctorMemberKey>,
 }
@@ -263,6 +286,7 @@ pub(super) fn check_store_recipients(
         let gate = log.record_blocked(CheckId::StoreRecipients, store.subject(), blockers);
         return RecipientReading {
             gate,
+            refused: false,
             left_out: Vec::new(),
         };
     }
@@ -282,8 +306,10 @@ pub(super) fn check_store_recipients(
         stale: others(&stale),
     };
     let checks = build_recipient_checks(&store.name, findings);
+    let gate = record_recipient_checks(log, checks);
     RecipientReading {
-        gate: record_recipient_checks(log, checks),
+        refused: gate.is_err(),
+        gate,
         left_out: missing,
     }
 }

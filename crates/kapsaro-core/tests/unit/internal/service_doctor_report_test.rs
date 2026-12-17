@@ -9,10 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::service_doctor_fixtures::{
-    argv, ask, checks_of, execute_doctor, fingerprint_of, kid_of, member_key, run, Scene,
+    argv, ask, checks_of, execute_doctor, fingerprint_of, kid_of, member_key, relabel_wrap_suite,
+    run, Scene,
 };
 use crate::io::keystore::paths::get_private_key_file_path_from_root;
 use crate::model::identity::{Kid, MemberHandle};
+use crate::model::kv_enc::header::KvWrap;
 use crate::service::config::LocalStateSession;
 use crate::service::doctor::action::{ActionWithheld, DoctorAction};
 use crate::service::doctor::catalog::CheckId;
@@ -542,6 +544,27 @@ fn test_stale_recipient_must_be_fixed_by_rewrapping() {
     assert_eq!(issue.actions, vec![run(&["kapsaro", "rewrap"])]);
     assert_eq!(report.overall_state(), OverallState::NotReady);
     assert_eq!(report.exit_code(), 1);
+}
+
+/// A wrap suite a read refuses stops a rewrap of the store too, whoever runs
+/// it, so the removed recipient it lists is not an issue to rewrap away.
+#[test]
+fn test_store_a_read_refuses_offers_no_rewrap_for_its_stale_recipient() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    let alice = kid_of(ALICE);
+    let mutate = |wrap: &mut KvWrap| relabel_wrap_suite(wrap, &alice);
+    scene.write_store_with("default", (ALICE, &[ALICE, BOB, CAROL]), mutate);
+    scene.remove_member(CAROL);
+
+    let report = scene.run(ALICE);
+
+    let stale = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::StaleRecipients { .. })
+        )
+    });
+    assert_eq!(stale.actions, Vec::new());
 }
 
 /// A store a removed member signed is rewrapped only with --allow-non-member,

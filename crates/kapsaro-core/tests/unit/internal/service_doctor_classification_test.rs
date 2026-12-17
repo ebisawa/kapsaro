@@ -40,7 +40,7 @@ use super::secrets::{
     build_damaged_store_check, build_disclosure_check, build_recipient_checks,
     build_signature_alg_check, build_signer_check, build_skipped_entry_check,
     build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
-    RecipientReading, StoreReaderInput,
+    RecipientReading, SignerReading, StoreReaderInput,
 };
 use super::service_doctor_fixtures::{env_identity, kid_of, member_key, reader_keyring, Scene};
 use super::store::StoreReading;
@@ -1213,14 +1213,18 @@ fn store_reader_row(
         key_pair: &Ok(()),
         approval: &approval,
     };
-    let signer: Gate<()> = match setup.blocked {
-        true => Err(Blockers::none()),
-        false => Ok(()),
+    let signer = SignerReading {
+        gate: match setup.blocked {
+            true => Err(Blockers::none()),
+            false => Ok(()),
+        },
+        refused: false,
     };
     let left_out = (setup.member && !store.lists_recipient(&kid_of(setup.reader)))
         .then(|| member_key(setup.reader));
     let recipients = RecipientReading {
         gate: Ok(()),
+        refused: false,
         left_out: left_out.into_iter().collect(),
     };
     let check = only(record(|log| {

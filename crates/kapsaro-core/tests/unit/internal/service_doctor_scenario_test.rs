@@ -25,7 +25,7 @@ use super::reader::DoctorKeySource;
 use super::reader::{ReaderRole, StoreReach};
 use super::secrets::{
     check_store_integrity, check_store_reader, check_store_recipients, check_store_signer,
-    RecipientReading, StoreReaderInput,
+    RecipientReading, SignerReading, StoreReaderInput,
 };
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
@@ -1070,7 +1070,9 @@ fn test_store_signed_by_a_non_member_is_one_issue_for_an_env_key() {
 /// Judge a store alice signed for alice and bob, read by bob's key from the
 /// environment, against a member list `relabel` doctors: the handles the
 /// list gives cannot be made to disagree with verified member files on disk.
-fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<DoctorCheck>) {
+fn judge_relabeled_store(
+    relabel: (&str, &str),
+) -> (Vec<DoctorIssue>, Vec<DoctorCheck>, StoreReach) {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", ALICE, &[ALICE, BOB]);
     let workspace = WorkspaceAccess::open(&scene.workspace, WorkspaceKind::Regular).unwrap();
@@ -1095,12 +1097,12 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
 
     let kid = Some(kid_of(BOB));
     let signer = check_store_signer(&mut log, &store, &members, None);
-    let recipients = check_store_recipients(&mut log, &store, &signer, &members, kid.as_deref());
+    let recipients =
+        check_store_recipients(&mut log, &store, &signer.gate, &members, kid.as_deref());
     let reach = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
 
-    assert_eq!(reach, StoreReach::Unjudged);
     let checks = log.into_checks();
-    (assemble(checks.clone()).0, checks)
+    (assemble(checks.clone()).0, checks, reach)
 }
 
 /// A reader whose key pair failed to load reads no store whose wrap is
@@ -1131,10 +1133,16 @@ fn test_reader_whose_key_pair_failed_is_not_judged_able_to_read() {
     };
     let recipients = RecipientReading {
         gate: Ok(()),
+        refused: false,
         left_out: Vec::new(),
     };
 
-    let reach = check_store_reader(&mut log, &store, (&Ok(()), &recipients), &input);
+    let signer = SignerReading {
+        gate: Ok(()),
+        refused: false,
+    };
+
+    let reach = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
 
     assert_eq!(reach, StoreReach::Unjudged);
     let check = log.checks().last().unwrap();
@@ -1149,8 +1157,9 @@ fn test_reader_whose_key_pair_failed_is_not_judged_able_to_read() {
 /// alone for a CI reader; the recipient and reader checks rest on it.
 #[test]
 fn test_conflicting_signer_handle_is_one_issue() {
-    let (issues, checks) = judge_relabeled_store((ALICE, CAROL));
+    let (issues, checks, reach) = judge_relabeled_store((ALICE, CAROL));
 
+    assert_eq!(reach, StoreReach::Refused);
     let [issue] = issues.as_slice() else {
         panic!("{issues:#?}");
     };
@@ -1170,8 +1179,9 @@ fn test_conflicting_signer_handle_is_one_issue() {
 /// issue alone for a CI reader; the reader check rests on it.
 #[test]
 fn test_conflicting_recipient_label_is_one_issue() {
-    let (issues, checks) = judge_relabeled_store((BOB, CAROL));
+    let (issues, checks, reach) = judge_relabeled_store((BOB, CAROL));
 
+    assert_eq!(reach, StoreReach::Refused);
     let [issue] = issues.as_slice() else {
         panic!("{issues:#?}");
     };

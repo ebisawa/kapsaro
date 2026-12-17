@@ -419,3 +419,36 @@ fn test_signing_commands_wait_for_an_unusable_key() {
     };
     assert_eq!(approval(&offered), vec![approve]);
 }
+
+/// A store a read refuses for its signer or recipients is not re-encrypted by
+/// anybody, so its stale recipient offers no rewrap, where a store the reader
+/// reads offers one.
+#[test]
+fn test_stale_recipient_of_a_store_a_read_refuses_offers_no_rewrap() {
+    let stale = || {
+        let kind = SecretIssue::StaleRecipients {
+            store: "default.kvenc".to_string(),
+            recipients: vec![member("carol")],
+        };
+        on(WORKSPACE, issue(CheckId::StoreRecipients, kind))
+    };
+    let facts = |reach| StoreFacts {
+        reach,
+        ..store(&[READER_KID])
+    };
+    let actions = |reach| {
+        let mut workspace = view(ReaderRole::Active, vec![facts(reach)]);
+        workspace.roster.active.push(RosterMember {
+            key: member("bob"),
+            fingerprint: None,
+        });
+        let (issues, _) = assemble(vec![stale()], 1, vec![workspace]);
+        issues[0].actions.clone()
+    };
+
+    let rewrap = DoctorAction::Run {
+        argv: ["kapsaro", "rewrap"].map(ToString::to_string).to_vec(),
+    };
+    assert_eq!(actions(StoreReach::Readable), vec![rewrap]);
+    assert_eq!(actions(StoreReach::Refused), Vec::new());
+}

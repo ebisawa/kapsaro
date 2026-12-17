@@ -11,7 +11,7 @@ use super::super::keyring::ReaderKeyring;
 use super::super::reader::{DoctorKeySource, StoreReach};
 use super::super::store::StoreReading;
 use super::super::types::{DoctorCheck, DoctorCheckLog, Gate};
-use super::RecipientReading;
+use super::{RecipientReading, SignerReading};
 
 /// What store.reader reads besides the store.
 pub(in crate::service::doctor) struct StoreReaderInput<'a> {
@@ -37,11 +37,11 @@ pub(in crate::service::doctor) struct StoreReaderInput<'a> {
 pub(in crate::service::doctor) fn check_store_reader(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
-    (signer, recipients): (&Gate<()>, &RecipientReading),
+    (signer, recipients): (&SignerReading, &RecipientReading),
     input: &StoreReaderInput<'_>,
 ) -> StoreReach {
     let gates = (
-        signer,
+        &signer.gate,
         &recipients.gate,
         input.reader,
         input.key_pair,
@@ -55,7 +55,10 @@ pub(in crate::service::doctor) fn check_store_reader(
         | (_, _, _, _, Err(blockers)) => {
             let _: Gate<()> =
                 log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
-            return StoreReach::Unjudged;
+            return match signer.refused || (signer.gate.is_ok() && recipients.refused) {
+                true => StoreReach::Refused,
+                false => StoreReach::Unjudged,
+            };
         }
         (Ok(()), Ok(()), Ok(reader), Ok(()), Ok(approval)) => (reader, approval),
     };

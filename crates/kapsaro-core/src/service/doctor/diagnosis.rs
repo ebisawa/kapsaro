@@ -215,7 +215,7 @@ fn collect_store_facts(
     let keyring = input.reader.as_ref().ok();
     let reader_kid = keyring.map(ReaderKeyring::kid);
     let signer = check_store_signer(log, store, index, keyring);
-    let recipients = check_store_recipients(log, store, &signer, index, reader_kid);
+    let recipients = check_store_recipients(log, store, &signer.gate, index, reader_kid);
     let reach = check_store_reader(log, store, (&signer, &recipients), input);
     check_store_disclosure(log, store);
     check_store_algorithms(log, store);

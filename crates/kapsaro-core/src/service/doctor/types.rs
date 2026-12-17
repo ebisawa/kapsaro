@@ -464,9 +464,35 @@ impl DoctorReport {
     }
 
     /// The issues one area points at, for a workspace target or, with `None`,
-    /// for local state: those its own checks found, then those of the
-    /// prerequisites that kept its other checks from running.
+    /// for local state: those its own checks found, those of the
+    /// prerequisites that kept its other checks from running, and, while the
+    /// area waits on the reader's standing, the issue on that standing.
     pub fn area_issues(&self, area: DoctorArea, workspace: Option<usize>) -> Vec<&DoctorIssue> {
+        let mut found = self.collect_found_issues(area, workspace);
+        if self.awaits_standing(area, workspace) {
+            self.add_issues_of(&mut found, self.collect_standing_causes(workspace));
+        }
+        found
+    }
+
+    /// How urgent one area is: the most urgent issue its checks found or
+    /// were stopped by, and a wait while it waits on the reader's standing.
+    /// The issue on the standing is that area's to weigh, not this one's.
+    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
+        let waits = (self.awaits_standing(area, workspace)).then_some(Severity::Waiting);
+        (self.collect_found_issues(area, workspace).into_iter())
+            .map(DoctorIssue::severity)
+            .chain(waits)
+            .min()
+    }
+
+    /// The issues the area's own checks found, then those of the
+    /// prerequisites that kept its other checks from running.
+    fn collect_found_issues(
+        &self,
+        area: DoctorArea,
+        workspace: Option<usize>,
+    ) -> Vec<&DoctorIssue> {
         let own = self
             .issues
             .iter()
@@ -476,35 +502,15 @@ impl DoctorReport {
         found
     }
 
-    /// The issues on the reader's standing one area waits on, empty when it
-    /// waits on none: what members.reader found. members.reader has run
-    /// whenever store.reader leaves a store unjudged, as store.reader rests,
-    /// through its own prerequisites, on every check members.reader rests on.
-    pub fn area_awaited_issues(
-        &self,
-        area: DoctorArea,
-        workspace: Option<usize>,
-    ) -> Vec<&DoctorIssue> {
-        let mut found = Vec::new();
-        if self.awaits_standing(area, workspace) {
-            let standing = (self.checks.iter().enumerate())
-                .filter(|(_, check)| {
-                    check.id == CheckId::MembersReader && self.workspace_of(check) == workspace
-                })
-                .map(|(index, _)| index);
-            self.add_issues_of(&mut found, standing.collect());
-        }
-        found
-    }
-
-    /// How urgent one area is: the most urgent issue it points at, and a wait
-    /// while it waits on the reader's standing.
-    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
-        let waits = (self.awaits_standing(area, workspace)).then_some(Severity::Waiting);
-        (self.area_issues(area, workspace).into_iter())
-            .map(DoctorIssue::severity)
-            .chain(waits)
-            .min()
+    /// The checks behind the reader's standing in a workspace: members.reader
+    /// when it judged the standing, and what stopped it when it could not.
+    fn collect_standing_causes(&self, workspace: Option<usize>) -> Vec<usize> {
+        let standing = (self.checks.iter().enumerate()).filter(|(_, check)| {
+            check.id == CheckId::MembersReader && self.workspace_of(check) == workspace
+        });
+        (standing)
+            .flat_map(|(index, check)| check.blocked_by.clone().unwrap_or_else(|| vec![index]))
+            .collect()
     }
 
     /// Whether the area waits on the reader's standing: a store not shared

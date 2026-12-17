@@ -128,7 +128,7 @@ impl<'a> TextContext<'a> {
     }
 
     /// The issues one area of a workspace, or of local state with `None`,
-    /// points at: its own, and those that kept its checks from running.
+    /// points at, as the report decides them for every output.
     pub(super) fn area_issues(
         &self,
         area: DoctorArea,

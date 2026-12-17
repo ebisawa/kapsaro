@@ -140,6 +140,14 @@ fn not_in_use(target: usize) -> DoctorCheck {
 
 /// store.reader on a project store not shared with a reader outside the
 /// active members.
+/// members.reader's finding on the reader's standing in the project.
+fn standing(kind: MemberIssue) -> DoctorCheck {
+    let subject = DoctorSubject::General("reader".into());
+    let mut check = DoctorCheck::issue(CheckId::MembersReader, kind, subject, "standing");
+    check.target = Some(PROJECT);
+    check
+}
+
 fn not_shared(store: &str) -> DoctorCheck {
     let mut check = DoctorCheck::not_applicable(
         CheckId::StoreReader,
@@ -410,6 +418,10 @@ fn test_doctor_text_incoming_member_waits_for_an_active_member() {
             value: fingerprint("bob"),
         },
     ];
+    parts.checks.push(standing(MemberIssue::AwaitingApproval {
+        member: "bob".into(),
+    }));
+    waiting.checks = vec![parts.checks.len() - 1];
     parts.checks.push(not_shared("default.kvenc"));
     parts.issues = vec![waiting];
     parts.state = OverallState::Waiting;
@@ -587,7 +599,7 @@ fn test_doctor_text_incoming_member_still_listed_reads_while_waiting() {
 }
 
 /// A reader outside the members whom some stores still list reads those, and
-/// waits on the others.
+/// waits on the others, pointing at the issue on their standing.
 #[test]
 fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let mut parts = Parts::alice();
@@ -595,8 +607,11 @@ fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let mut summary = workspace(PROJECT, ReaderRole::NonMember, &["alice"], &[], 2);
     summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
+    parts.checks.push(standing(MemberIssue::NotAMember));
+    let mut not_a_member = issue(1, MemberIssue::NotAMember, Some(PROJECT));
+    not_a_member.checks = vec![parts.checks.len() - 1];
     parts.checks.push(not_shared("later.kvenc"));
-    parts.issues = vec![issue(1, MemberIssue::NotAMember, Some(PROJECT))];
+    parts.issues = vec![not_a_member];
     parts.state = OverallState::PartlyReady;
 
     let text = parts.format_plain();
@@ -604,7 +619,7 @@ fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let secrets = text.lines().find(|line| line.contains("Secrets")).unwrap();
     assert_eq!(
         secrets,
-        "  \u{25cb} Secrets       2 stores \u{b7} 1 readable with your key"
+        "  \u{25cb} Secrets       2 stores \u{b7} 1 readable with your key     \u{2192} 1"
     );
 }
 

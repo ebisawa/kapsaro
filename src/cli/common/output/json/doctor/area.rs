@@ -112,13 +112,9 @@ pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
 }
 
 fn build_area(report: &DoctorReport, area: DoctorArea, workspace: Option<usize>) -> AreaOutput<'_> {
-    let awaited = report.area_awaited_issues(area, workspace);
-    let mut issues: Vec<usize> = (report.area_issues(area, workspace).into_iter())
-        .chain(awaited)
+    let issues = (report.area_issues(area, workspace).into_iter())
         .map(|issue| issue.number)
         .collect();
-    issues.sort_unstable();
-    issues.dedup();
     let status = (report.area_severity(area, workspace)).map_or("ok", severity_name);
     AreaOutput {
         area: area_name(area),

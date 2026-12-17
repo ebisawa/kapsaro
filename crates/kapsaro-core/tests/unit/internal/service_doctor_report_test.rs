@@ -23,7 +23,10 @@ use crate::service::doctor::finding::{
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
-use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorReport, OverallState};
+use crate::service::doctor::types::{
+    Blockers, CheckOutcome, DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget,
+    DoctorTargetKind, OverallState,
+};
 use crate::service::doctor::{
     DoctorRequest, DoctorSelection, DoctorWorkspaceResolution, DoctorWorkspaceSource,
 };
@@ -157,11 +160,11 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     assert_eq!(report.exit_code(), 0);
 }
 
-/// The numbers of the issues the secrets area of the first workspace waits on.
-fn secrets_awaited_numbers(report: &DoctorReport) -> Vec<usize> {
+/// The numbers of the issues the secrets area of the first workspace points at.
+fn secrets_issue_numbers(report: &DoctorReport) -> Vec<usize> {
     let workspace = Some(report.workspaces()[0].workspace);
     (report
-        .area_awaited_issues(DoctorArea::Secrets, workspace)
+        .area_issues(DoctorArea::Secrets, workspace)
         .into_iter())
     .map(|issue| issue.number)
     .collect()
@@ -189,7 +192,7 @@ fn test_store_not_shared_with_an_incoming_reader_waits_on_their_approval() {
         )
     });
     assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
-    assert_eq!(secrets_awaited_numbers(&report), vec![awaiting.number]);
+    assert_eq!(secrets_issue_numbers(&report), vec![awaiting.number]);
 }
 
 /// A reader outside the members reads the stores still listing their key and
@@ -208,7 +211,56 @@ fn test_store_not_shared_with_a_non_member_waits_on_their_standing() {
     assert_eq!(report.workspaces()[0].secrets.readable, 1);
     let standing = find_issue(&report, |kind| *kind == MemberIssue::NotAMember.into());
     assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
-    assert_eq!(secrets_awaited_numbers(&report), vec![standing.number]);
+    assert_eq!(secrets_issue_numbers(&report), vec![standing.number]);
+}
+
+/// A secrets area that waits on the reader's standing points at the issue
+/// that kept members.reader from judging it, when one did.
+#[test]
+fn test_secrets_area_waiting_on_an_unjudged_standing_points_at_its_cause() {
+    let workspace = DoctorTarget {
+        kind: DoctorTargetKind::Workspace,
+        sources: Vec::new(),
+        path: None,
+    };
+    let invalid = MemberIssue::IncomingMemberFileInvalid {
+        member: CAROL.to_string(),
+        path: "members/incoming/carol.json".to_string(),
+    };
+    let subject = |name: &str| DoctorSubject::General(name.to_string());
+    let mut checks = vec![
+        DoctorCheck::issue(
+            CheckId::MembersFiles,
+            invalid.clone(),
+            subject("carol"),
+            "invalid",
+        ),
+        DoctorCheck::blocked(CheckId::MembersReader, subject("reader"), Blockers::by(0)),
+        DoctorCheck::not_applicable(CheckId::StoreReader, subject("default"), "not shared"),
+    ];
+    for check in &mut checks {
+        check.target = Some(0);
+    }
+    let issue = DoctorIssue {
+        number: 1,
+        kind: invalid.into(),
+        workspace: Some(0),
+        actions: Vec::new(),
+        withheld: None,
+        detail: None,
+        checks: vec![0],
+    };
+    let report =
+        DoctorReport::for_test(vec![workspace], checks, vec![issue], OverallState::NotReady);
+
+    let numbers: Vec<usize> = (report.area_issues(DoctorArea::Secrets, Some(0)).into_iter())
+        .map(|issue| issue.number)
+        .collect();
+    assert_eq!(numbers, vec![1]);
+    assert_eq!(
+        report.area_severity(DoctorArea::Secrets, Some(0)),
+        Some(Severity::Waiting)
+    );
 }
 
 /// A member waiting to join whom every store still lists reads them all, so
@@ -224,7 +276,7 @@ fn test_incoming_reader_listed_in_every_store_finds_the_secrets_ok() {
     assert_eq!(role(&report), ReaderRole::Incoming);
     assert_eq!(report.workspaces()[0].secrets.readable, 1);
     assert_eq!(secrets_severity(&report), None);
-    assert_eq!(secrets_awaited_numbers(&report), Vec::<usize>::new());
+    assert_eq!(secrets_issue_numbers(&report), Vec::<usize>::new());
 }
 
 /// A member accepted by hand but never re-encrypted for cannot read the store

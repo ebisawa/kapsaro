@@ -30,8 +30,8 @@ struct AreaRow<'a> {
     mark: Mark,
     name: &'static str,
     summary: String,
-    /// The issues the row points at, its own and those that kept its checks
-    /// from running; waits are the status itself and are not pointed at.
+    /// The issues the row points at, those its area points at less the
+    /// waits, which the status itself shows.
     numbers: Vec<usize>,
     /// The checks listed under the row with -v.
     checks: Vec<&'a DoctorCheck>,

@@ -18,6 +18,7 @@ use crate::model::kv_enc::header::KvWrap;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
 use crate::service::artifact::verified::VerifiedEncArtifact;
 use crate::service::doctor::local::{collect_local_state, LocalInput};
+use crate::service::doctor::reader::StoreReach;
 use crate::service::doctor::service_doctor_fixtures::{kid_of, relabel_wrap_suite, Scene};
 use crate::service::doctor::types::DoctorCheckLog;
 use crate::service::kv::VerifiedKvEncArtifact;
@@ -99,7 +100,7 @@ fn judge_as_doctor(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let context = WorkspaceContext::new(&local);
     let view = collect_workspace(&mut log, &request.workspaces[0], (0, false), &context).unwrap();
     (view.stores.into_iter())
-        .map(|store| (store.name, store.readable))
+        .map(|store| (store.name, store.reach == StoreReach::Readable))
         .collect()
 }
 

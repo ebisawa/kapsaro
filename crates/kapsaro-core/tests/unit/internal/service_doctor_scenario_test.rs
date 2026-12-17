@@ -22,7 +22,7 @@ use super::finding::{
 };
 use super::issues::{assemble_issues, AssemblyInput, DoctorIssue, DoctorNote};
 use super::reader::DoctorKeySource;
-use super::reader::ReaderRole;
+use super::reader::{ReaderRole, StoreReach};
 use super::secrets::{
     check_store_integrity, check_store_reader, check_store_recipients, check_store_signer,
     StoreReaderInput,
@@ -1067,9 +1067,9 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
     let kid = Some(kid_of(BOB));
     let signer = check_store_signer(&mut log, &store, &members, None);
     let recipients = check_store_recipients(&mut log, &store, &signer, &members, kid.as_deref());
-    let readable = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
+    let reach = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
 
-    assert!(!readable);
+    assert_eq!(reach, StoreReach::Unjudged);
     let checks = log.into_checks();
     (assemble(checks.clone()).0, checks)
 }

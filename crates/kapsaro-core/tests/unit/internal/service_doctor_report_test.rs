@@ -551,6 +551,47 @@ fn test_store_signed_by_the_readers_former_key_is_read_and_still_must_be_fixed()
     assert_eq!(report.exit_code(), 1);
 }
 
+/// Re-encrypting a store reads it first, so a store the reader's approval
+/// record keeps them from reading is re-encrypted by a member who can read
+/// it, even though the reader is one of its recipients.
+#[test]
+fn test_store_the_reader_cannot_read_is_rewrapped_by_a_member_who_can() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    scene.write_store("default", ALICE, &[ALICE, CAROL]);
+    scene.record_known_key(ALICE, "dave", &kid_of(CAROL));
+
+    let report = scene.run(ALICE);
+
+    let missing = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::MissingRecipients { .. })
+        )
+    });
+    assert_eq!(missing.actions, vec![ask(CAROL, &["kapsaro", "rewrap"])]);
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
+}
+
+/// Accepting a newcomer re-encrypts every store, so an active reader whose
+/// approval record keeps them from reading one asks a member who can.
+#[test]
+fn test_newcomer_is_accepted_by_a_member_who_reads_every_store() {
+    let scene = Scene::new(&[ALICE, BOB, CAROL]);
+    scene.write_store("default", ALICE, &[ALICE, CAROL]);
+    scene.record_known_key(ALICE, "dave", &kid_of(CAROL));
+    scene.move_to_incoming(BOB);
+
+    let report = scene.run(ALICE);
+
+    let pending = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::IncomingMembersPending { .. })
+        )
+    });
+    assert_eq!(pending.actions, vec![ask(CAROL, &["kapsaro", "rewrap"])]);
+}
+
 /// The issue's checks, by catalog id.
 fn check_ids(report: &DoctorReport, issue: &DoctorIssue) -> Vec<CheckId> {
     (issue.checks.iter())

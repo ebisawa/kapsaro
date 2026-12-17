@@ -216,7 +216,7 @@ fn collect_store_facts(
     let reader_kid = input.reader_kid.as_ref().ok().map(String::as_str);
     let signer = check_store_signer(log, store, index, self_trust);
     let recipients = check_store_recipients(log, store, &signer, index, reader_kid);
-    let readable = check_store_reader(log, store, (&signer, &recipients), input);
+    let reach = check_store_reader(log, store, (&signer, &recipients), input);
     check_store_disclosure(log, store);
     check_store_algorithms(log, store);
     StoreFacts {
@@ -224,7 +224,7 @@ fn collect_store_facts(
         signer: store.signer(),
         recipient_kids: store.recipient_kids().to_vec(),
         left_out: recipients.left_out,
-        readable,
+        reach,
     }
 }
 

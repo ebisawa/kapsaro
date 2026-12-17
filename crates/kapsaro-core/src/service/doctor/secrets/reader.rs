@@ -7,7 +7,7 @@
 use super::super::approval::ApprovalReading;
 use super::super::catalog::CheckId;
 use super::super::finding::SecretIssue;
-use super::super::reader::DoctorKeySource;
+use super::super::reader::{DoctorKeySource, StoreReach};
 use super::super::store::StoreReading;
 use super::super::types::{DoctorCheck, DoctorCheckLog, Gate};
 use super::RecipientReading;
@@ -30,13 +30,12 @@ pub(in crate::service::doctor) struct StoreReaderInput<'a> {
 /// the recipients waits for a member to re-encrypt the store, and a store
 /// naming a key the approval check found a read stops at is that check's
 /// issue; the reader reads on only when they approve at the read's prompt.
-/// Returns whether the reader reads the store.
 pub(in crate::service::doctor) fn check_store_reader(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
     (signer, recipients): (&Gate<()>, &RecipientReading),
     input: &StoreReaderInput<'_>,
-) -> bool {
+) -> StoreReach {
     let (kid, approval) = match (signer, &recipients.gate, input.reader_kid, input.approval) {
         (Err(blockers), _, _, _)
         | (_, Err(blockers), _, _)
@@ -44,7 +43,7 @@ pub(in crate::service::doctor) fn check_store_reader(
         | (_, _, _, Err(blockers)) => {
             let _: Gate<()> =
                 log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
-            return false;
+            return StoreReach::Unjudged;
         }
         (Ok(()), Ok(()), Ok(kid), Ok(approval)) => (kid, approval),
     };
@@ -55,7 +54,7 @@ pub(in crate::service::doctor) fn check_store_reader(
             kid,
             input.source,
         ));
-        return false;
+        return StoreReach::Unreadable;
     }
     record_approval_hold(log, store, approval)
 }
@@ -85,7 +84,7 @@ fn record_approval_hold(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
     approval: &ApprovalReading,
-) -> bool {
+) -> StoreReach {
     let Some(hold) = approval.find_store_hold(store) else {
         let message = "The reader can read the store";
         log.record(DoctorCheck::ok(
@@ -93,10 +92,13 @@ fn record_approval_hold(
             store.subject(),
             message,
         ));
-        return true;
+        return StoreReach::Readable;
     };
     let _: Gate<()> = log.record_blocked(CheckId::StoreReader, store.subject(), hold.blockers);
-    hold.readable
+    match hold.readable {
+        true => StoreReach::Readable,
+        false => StoreReach::Unreadable,
+    }
 }
 
 /// A reader with their own key waits for a member to share the store; a CI

@@ -71,6 +71,19 @@ impl MemberRoster {
     }
 }
 
+/// What store.reader found about whether the reader reads one store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoreReach {
+    /// The reader reads the store, approving keys at the read's prompt if
+    /// they have to.
+    Readable,
+    /// A read refuses the reader: the store is not encrypted for them, or
+    /// their approval record stops the read.
+    Unreadable,
+    /// An issue store.reader rests on kept it from judging the store.
+    Unjudged,
+}
+
 /// What one store whose signature verified says about who can read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoreFacts {
@@ -82,12 +95,14 @@ pub(crate) struct StoreFacts {
     /// included; empty when the recipients were not judged.
     pub(crate) left_out: Vec<DoctorMemberKey>,
     /// Whether store.reader found the reader can read it.
-    pub(crate) readable: bool,
+    pub(crate) reach: StoreReach,
 }
 
 impl StoreFacts {
-    /// Whether the key `kid` names is one of the store's recipients.
-    pub(crate) fn is_readable_by(&self, kid: &str) -> bool {
+    /// Whether the store is encrypted for the key `kid` names. Whether a
+    /// member holding it can read the store also depends on their own
+    /// approvals, which only the reader's are known for.
+    pub(crate) fn lists_recipient(&self, kid: &str) -> bool {
         self.recipient_kids.iter().any(|recipient| recipient == kid)
     }
 }
@@ -113,7 +128,9 @@ impl WorkspaceView {
     /// How many of the stores whose signature verified store.reader found
     /// the reader can read, whatever their standing among the members.
     pub(crate) fn count_readable_stores(&self) -> usize {
-        (self.stores.iter()).filter(|store| store.readable).count()
+        (self.stores.iter())
+            .filter(|store| store.reach == StoreReach::Readable)
+            .count()
     }
 
     /// The active member to ask for a re-encryption the reader cannot run.
@@ -139,7 +156,7 @@ impl WorkspaceView {
             .filter(|member| is_other(&member.key.member_handle))
             .collect();
         let reads_all = |member: &RosterMember| {
-            (self.stores.iter()).all(|store| store.is_readable_by(&member.key.kid))
+            (self.stores.iter()).all(|store| store.lists_recipient(&member.key.kid))
         };
         let chosen = others
             .iter()

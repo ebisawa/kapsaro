@@ -8,7 +8,7 @@ use super::action::{build_argv, ActionList, Argv, CommandOptions};
 use super::finding::{
     DeviceIssue, DoctorIssueKind, KeyIssue, MemberIssue, SecretIssue, WorkspaceIssue,
 };
-use super::reader::{ReaderRole, StoreFacts, WorkspaceView};
+use super::reader::{ReaderRole, StoreFacts, StoreReach, WorkspaceView};
 use super::summary::DoctorKeySummary;
 
 /// Takes group and other access away from the path that follows.
@@ -103,7 +103,7 @@ fn derive_incoming_actions(
     workspace: &WorkspaceView,
     list: &mut ActionList,
 ) {
-    let reads_all = workspace.stores.iter().all(|store| reads(context, store));
+    let reads_all = (workspace.stores.iter()).all(|store| reads_once_unblocked(context, store));
     if workspace.role == ReaderRole::Active && reads_all {
         if !context.key_usable {
             return;
@@ -171,7 +171,7 @@ fn derive_rewrap_actions(
     if signer_left && !flags.contains(&ALLOW_NON_MEMBER) {
         return;
     }
-    let readable = facts.is_some_and(|facts| reads(context, facts));
+    let readable = facts.is_some_and(|facts| reads_once_unblocked(context, facts));
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
             let words = [&["rewrap"], flags].concat();
@@ -225,8 +225,17 @@ fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> boo
     workspace.roster.find_active(&store.signer.kid).is_some()
 }
 
-fn reads(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
-    (context.reader.kid.as_deref()).is_some_and(|kid| store.is_readable_by(kid))
+/// Whether the reader reads the store, or will once the issues that kept
+/// store.reader from judging it are fixed: a store encrypted for them, such
+/// as one whose signer only the rewrap that accepts it lets a read past.
+fn reads_once_unblocked(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
+    match store.reach {
+        StoreReach::Readable => true,
+        StoreReach::Unreadable => false,
+        StoreReach::Unjudged => {
+            (context.reader.kid.as_deref()).is_some_and(|kid| store.lists_recipient(kid))
+        }
+    }
 }
 
 fn derive_device_actions(issue: &DeviceIssue, options: &CommandOptions, list: &mut ActionList) {

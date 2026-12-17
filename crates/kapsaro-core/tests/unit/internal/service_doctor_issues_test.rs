@@ -12,7 +12,7 @@ use crate::service::doctor::finding::{
     MemberIssue, SecretIssue, Severity,
 };
 use crate::service::doctor::reader::{
-    DoctorKeySource, MemberRoster, ReaderRole, RosterMember, StoreFacts, WorkspaceView,
+    DoctorKeySource, MemberRoster, ReaderRole, RosterMember, StoreFacts, StoreReach, WorkspaceView,
 };
 use crate::service::doctor::summary::DoctorKeySummary;
 use crate::service::doctor::types::{DoctorCheck, DoctorReport, DoctorSubject, OverallState};
@@ -54,7 +54,10 @@ fn store(recipient_kids: &[&str]) -> StoreFacts {
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
         left_out: Vec::new(),
-        readable: recipient_kids.contains(&READER_KID),
+        reach: match recipient_kids.contains(&READER_KID) {
+            true => StoreReach::Readable,
+            false => StoreReach::Unreadable,
+        },
     }
 }
 

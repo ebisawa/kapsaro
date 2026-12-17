@@ -185,6 +185,12 @@ fn build_states() -> Vec<State> {
     let stale = scene_with(&[ALICE, BOB, CAROL], &[ALICE]);
     stale.write_store(STORE, BOB, &[ALICE, BOB, CAROL]);
     stale.remove_member(CAROL);
+    let own_anomaly_signed = scene_with(&[ALICE, BOB], &[ALICE]);
+    own_anomaly_signed.record_known_key(BOB, CAROL, &kid_of(BOB));
+    own_anomaly_signed.write_store(STORE, BOB, &[ALICE, BOB]);
+    let own_anomaly_read = scene_with(&[ALICE, BOB], &[ALICE]);
+    own_anomaly_read.record_known_key(BOB, CAROL, &kid_of(BOB));
+    own_anomaly_read.write_store(STORE, ALICE, &[ALICE, BOB]);
     vec![
         state("fresh", fresh, [true, true, true]),
         state("approved", approved, [true, true, true]),
@@ -213,6 +219,16 @@ fn build_states() -> Vec<State> {
             [true, true, true],
         ),
         state("stale recipient", stale, [true, true, true]),
+        state(
+            "own key under another handle, signed by the reader",
+            own_anomaly_signed,
+            [false, false, false],
+        ),
+        state(
+            "own key under another handle, signed by another",
+            own_anomaly_read,
+            [false, false, false],
+        ),
     ]
 }
 

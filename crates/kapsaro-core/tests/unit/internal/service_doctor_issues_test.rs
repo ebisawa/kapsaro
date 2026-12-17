@@ -452,3 +452,33 @@ fn test_stale_recipient_of_a_store_a_read_refuses_offers_no_rewrap() {
     assert_eq!(actions(StoreReach::Readable), vec![rewrap]);
     assert_eq!(actions(StoreReach::Refused), Vec::new());
 }
+
+/// A store a read refuses whoever reads it cannot be re-encrypted, so members
+/// waiting to join are accepted only while every store reads.
+#[test]
+fn test_incoming_members_of_a_store_a_read_refuses_offer_no_acceptance() {
+    let actions = |reach| {
+        let facts = StoreFacts {
+            reach,
+            ..store(&[READER_KID])
+        };
+        let pending = MemberIssue::IncomingMembersPending {
+            members: vec!["bob".to_string()],
+        };
+        let checks = vec![on(WORKSPACE, issue(CheckId::MembersIncoming, pending))];
+        let mut workspace = view(ReaderRole::Active, vec![facts]);
+        // Another active member a refused store could otherwise be asked of.
+        workspace.roster.active.push(RosterMember {
+            key: member("carol"),
+            fingerprint: None,
+        });
+        let (issues, _) = assemble(checks, 1, vec![workspace]);
+        issues[0].actions.clone()
+    };
+
+    let rewrap = DoctorAction::Run {
+        argv: ["kapsaro", "rewrap"].map(ToString::to_string).to_vec(),
+    };
+    assert_eq!(actions(StoreReach::Readable), vec![rewrap]);
+    assert_eq!(actions(StoreReach::Refused), Vec::new());
+}

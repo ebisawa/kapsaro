@@ -185,6 +185,15 @@ fn build_states() -> Vec<State> {
     let stale = scene_with(&[ALICE, BOB, CAROL], &[ALICE]);
     stale.write_store(STORE, BOB, &[ALICE, BOB, CAROL]);
     stale.remove_member(CAROL);
+    let removed = scene_with(&[ALICE, BOB], &[ALICE]);
+    removed.write_store(STORE, ALICE, &[ALICE, BOB]);
+    removed.remove_member(BOB);
+    let removed_signer = scene_with(&[ALICE, BOB], &[ALICE]);
+    removed_signer.write_store(STORE, BOB, &[ALICE, BOB]);
+    removed_signer.remove_member(BOB);
+    let incoming = scene_with(&[ALICE, BOB], &[ALICE]);
+    incoming.write_store(STORE, ALICE, &[ALICE, BOB]);
+    incoming.move_to_incoming(BOB);
     let own_anomaly_signed = scene_with(&[ALICE, BOB], &[ALICE]);
     own_anomaly_signed.record_known_key(BOB, CAROL, &kid_of(BOB));
     own_anomaly_signed.write_store(STORE, BOB, &[ALICE, BOB]);
@@ -220,6 +229,21 @@ fn build_states() -> Vec<State> {
         ),
         state("stale recipient", stale, [true, true, true]),
         state(
+            "removed reader still a recipient",
+            removed,
+            [true, true, true],
+        ),
+        state(
+            "removed reader, signed by the reader",
+            removed_signer,
+            [true, true, true],
+        ),
+        state(
+            "incoming reader still a recipient",
+            incoming,
+            [true, true, true],
+        ),
+        state(
             "own key under another handle, signed by the reader",
             own_anomaly_signed,
             [false, false, false],
@@ -234,18 +258,19 @@ fn build_states() -> Vec<State> {
 
 #[test]
 fn test_doctor_reads_each_store_as_a_read_judges_it() {
+    let mut mismatches = Vec::new();
     for state in build_states() {
         for (reader, expected) in READERS.into_iter().zip(state.readable) {
             let name = state.name;
             let read = judge_as_read(&state.scene, reader);
             let doctor = judge_as_doctor(&state.scene, reader);
             let store = format!("{STORE}.kvenc");
-            assert_eq!(
-                read.get(&store),
-                Some(&expected),
-                "{name}, {reader:?}: read"
-            );
-            assert_eq!(doctor, read, "{name}, {reader:?}");
+            if read.get(&store) != Some(&expected) || doctor != read {
+                mismatches.push(format!(
+                    "{name}, {reader:?}: read {read:?}, doctor {doctor:?}"
+                ));
+            }
         }
     }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

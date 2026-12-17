@@ -8,7 +8,7 @@ use std::path::Path;
 
 use kapsaro_core::api::doctor::types::{
     DoctorArea, DoctorCheck, DoctorIssue, DoctorKeySource, DoctorTarget, DoctorTargetKind,
-    DoctorWorkspaceSummary, Severity,
+    DoctorWorkspaceSummary, ReaderRole, Severity,
 };
 use kapsaro_core::api::doctor::DoctorWorkspaceSource;
 
@@ -61,6 +61,13 @@ impl<'a> TextContext<'a> {
         summaries
             .iter()
             .find(|summary| summary.workspace == workspace)
+    }
+
+    /// Whether the reader is outside the members of a shown workspace.
+    pub(super) fn is_outside_members(&self) -> bool {
+        (self.shown.iter())
+            .filter_map(|workspace| self.summary(*workspace))
+            .any(|summary| summary.role == ReaderRole::NonMember)
     }
 
     pub(super) fn checks(&self) -> &'a [DoctorCheck] {

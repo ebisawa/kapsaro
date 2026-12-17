@@ -127,7 +127,13 @@ const CATALOG: [(CheckId, &str, DoctorArea, &[CheckId]); 32] = [
         StoreReader,
         "store.reader",
         Secrets,
-        &[StoreSigner, StoreRecipients, MembersApproval, MembersReader],
+        &[
+            StoreSigner,
+            StoreRecipients,
+            MembersApproval,
+            KeyMember,
+            KeyEnv,
+        ],
     ),
     (
         StoreDisclosure,

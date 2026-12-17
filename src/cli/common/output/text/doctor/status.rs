@@ -53,6 +53,11 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
                 }
             }
         }
+        // Writing takes a member's key; a reader outside the members reads
+        // what older stores still share with them.
+        OverallState::Ready | OverallState::ReadyWithActions(_) if context.is_outside_members() => {
+            format!("You can read secrets{place}")
+        }
         OverallState::Ready | OverallState::ReadyWithActions(_) => {
             format!("You can read and write secrets{place}")
         }

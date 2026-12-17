@@ -137,6 +137,13 @@ impl StoreReading {
     pub(super) fn recipient_kids(&self) -> &[String] {
         self.evidence.recipient_set.recipient_kids()
     }
+
+    /// Whether the store is encrypted for the key `kid` names.
+    pub(super) fn lists_recipient(&self, kid: &str) -> bool {
+        self.recipient_kids()
+            .iter()
+            .any(|recipient| recipient == kid)
+    }
 }
 
 /// store.integrity: read the store, detect its format, verify its signature,
@@ -231,10 +238,16 @@ pub(super) fn build_damaged_store_check(store: &str, path: &Path, error: &Error)
 
 /// store.signer: whether the store's signer is a current active member under
 /// the handle the member list gives it.
+///
+/// The checks resting on it stop only when a read refuses the store for its
+/// signer. A read still trusts the reader's own key as signer after that key
+/// left the members, so a store the reader signed is reported as signed by no
+/// member and is still read.
 pub(super) fn check_store_signer(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
     members: &Gate<BTreeMap<String, PublicKey>>,
+    reader_kid: Option<&str>,
 ) -> Gate<()> {
     let by_kid = match members {
         Ok(by_kid) => by_kid,
@@ -244,9 +257,11 @@ pub(super) fn check_store_signer(
     };
     let judgment = ActiveMemberSnapshot::new(by_kid)
         .judge_handle_match(&store.proof.kid, &store.proof.member_handle);
+    let own_signature = matches!(judgment, CurrentMemberMatch::Missing)
+        && Some(store.proof.kid.as_str()) == reader_kid;
     let check = build_signer_check(&store.name, store.signer(), judgment);
-    let usable = check.issue_kind().is_none().then_some(());
-    log.record_gate(check, usable)
+    let read = (check.issue_kind().is_none() || own_signature).then_some(());
+    log.record_gate(check, read)
 }
 
 pub(super) fn build_signer_check(
@@ -305,7 +320,7 @@ pub(super) struct RecipientReading {
 /// cannot are two different events, so each gets an issue of its own. A
 /// label or a wrap a read refuses stops store.reader; a removed member still
 /// listed does not, since a read reads past it. The reader's own place among
-/// the recipients is store.reader's to judge.
+/// the recipients, listed or left out, is store.reader's to judge.
 pub(super) fn check_store_recipients(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
@@ -325,17 +340,19 @@ pub(super) fn check_store_recipients(
         };
     }
     let (missing, stale) = collect_recipient_differences(&store.evidence, by_kid);
-    let others: Vec<DoctorMemberKey> = (missing.iter())
-        .filter(|member| Some(member.kid.as_str()) != reader_kid)
-        .cloned()
-        .collect();
+    let others = |members: &[DoctorMemberKey]| -> Vec<DoctorMemberKey> {
+        (members.iter())
+            .filter(|member| Some(member.kid.as_str()) != reader_kid)
+            .cloned()
+            .collect()
+    };
     let label = find_recipient_handle_mismatch(&store.evidence.recipient_set, by_kid);
     let wrap = enforce_wrap_algs_match_members(&store.wrap_algs, by_kid).err();
     let findings = RecipientFindings {
         label: label.as_ref(),
         wrap: wrap.as_ref().map(|error| (store.path.as_path(), error)),
-        missing: others,
-        stale,
+        missing: others(&missing),
+        stale: others(&stale),
     };
     let checks = build_recipient_checks(&store.name, findings);
     RecipientReading {
@@ -416,7 +433,7 @@ pub(super) struct RecipientFindings<'a> {
     pub(super) wrap: Option<(&'a Path, &'a Error)>,
     /// Active members besides the reader the store leaves out.
     pub(super) missing: Vec<DoctorMemberKey>,
-    /// Recipients that are no longer active members.
+    /// Recipients besides the reader that are no longer active members.
     pub(super) stale: Vec<DoctorMemberKey>,
 }
 

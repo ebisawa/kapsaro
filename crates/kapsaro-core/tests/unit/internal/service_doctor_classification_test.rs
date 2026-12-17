@@ -40,7 +40,7 @@ use super::secrets::{
     build_damaged_store_check, build_disclosure_check, build_recipient_checks,
     build_signature_alg_check, build_signer_check, build_skipped_entry_check,
     build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
-    StoreReaderInput, StoreReading,
+    RecipientReading, StoreReaderInput, StoreReading,
 };
 use super::service_doctor_fixtures::{env_identity, kid_of, member_key, Scene};
 use super::types::{Blockers, CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -751,7 +751,7 @@ fn reader_row(
         kid: &kid,
     };
     let check = only(record(|log| {
-        drop(check_members_reader(log, &files, &Ok(()), &reader))
+        check_members_reader(log, &files, &Ok(()), &reader);
     }));
     row(situation, (CheckId::MembersReader, grade, MEMBERS), check)
 }
@@ -1138,6 +1138,9 @@ struct ReaderSetup {
     approved: bool,
     strict: DoctorStrictKeyChecking,
     blocked: bool,
+    /// Whether the reader is an active member, whom a store that does not
+    /// list them leaves out.
+    member: bool,
 }
 
 /// The keys members.approval finds a read stops at, for a reader who has
@@ -1170,20 +1173,24 @@ fn store_reader_row(
         true => Ok(ApprovalReading::default()),
         false => judge_unapproved(&setup, scene.read_store("default")),
     };
-    let kid = kid_of(setup.reader);
-    let role = Ok(ReaderRole::Active);
+    let kid = Ok(kid_of(setup.reader));
     let input = StoreReaderInput {
         source: setup.source,
-        reader_kid: Some(&kid),
-        role: &role,
+        reader_kid: &kid,
         approval: &approval,
     };
     let signer: Gate<()> = match setup.blocked {
         true => Err(Blockers::none()),
         false => Ok(()),
     };
+    let left_out = (setup.member && !store.lists_recipient(&kid_of(setup.reader)))
+        .then(|| member_key(setup.reader));
+    let recipients = RecipientReading {
+        gate: Ok(()),
+        left_out: left_out.into_iter().collect(),
+    };
     let check = only(record(|log| {
-        check_store_reader(log, &store, (&signer, &Ok(())), &input);
+        check_store_reader(log, &store, (&signer, &recipients), &input);
     }));
     row(situation, (CheckId::StoreReader, grade, SECRETS), check)
 }
@@ -1199,6 +1206,7 @@ fn store_reader_rows() -> Vec<Row> {
         approved,
         strict,
         blocked,
+        member: true,
     };
     vec![
         store_reader_row(
@@ -1236,6 +1244,24 @@ fn store_reader_rows() -> Vec<Row> {
             "reader: runner not a recipient",
             MustFix,
             setup(Environment, CAROL, true, Enabled, false),
+        ),
+        store_reader_row(
+            &scene,
+            "reader: no member, so not a recipient",
+            NotApplicable,
+            ReaderSetup {
+                member: false,
+                ..setup(Keystore, CAROL, true, Enabled, false)
+            },
+        ),
+        store_reader_row(
+            &scene,
+            "reader: runner no member, so not a recipient",
+            MustFix,
+            ReaderSetup {
+                member: false,
+                ..setup(Environment, CAROL, true, Enabled, false)
+            },
         ),
         store_reader_row(
             &scene,

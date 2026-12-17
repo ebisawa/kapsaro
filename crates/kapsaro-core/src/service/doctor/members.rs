@@ -329,17 +329,16 @@ pub(super) struct ReaderKey<'a> {
 
 /// members.reader: the reader's standing in this workspace.
 ///
-/// The standing is passed on only when the reader can read here: as an
-/// active member, or with the key from the environment. A reader waiting to
-/// join, or outside the workspace, keeps the store checks from running for
-/// them until that is settled. With no active member at all there is nobody
-/// to stand among, so the standing waits for members.present.
+/// Membership alone is judged here; whether the reader can read a store is
+/// store.reader's, so a reader removed from the members whom an older store
+/// still lists is told both. With no active member at all there is nobody to
+/// stand among, so the standing waits for members.present.
 pub(super) fn check_members_reader(
     log: &mut DoctorCheckLog,
     files: &MemberFiles,
     present: &Gate<()>,
     reader: &ReaderKey<'_>,
-) -> (Gate<ReaderRole>, ReaderRole) {
+) -> ReaderRole {
     let subject = DoctorSubject::General("reader".to_string());
     // An empty member set leaves nobody to stand among; a set that is only
     // partly read still tells where the reader stands among what verified.
@@ -351,17 +350,14 @@ pub(super) fn check_members_reader(
     let kid = match (reader.kid, &present) {
         (Ok(kid), Ok(())) => kid,
         (Err(blockers), _) | (_, Err(blockers)) => {
-            let role = derive_unknown_role(reader.source);
-            return (
-                log.record_blocked(CheckId::MembersReader, subject, blockers.clone()),
-                role,
-            );
+            let _: Gate<()> = log.record_blocked(CheckId::MembersReader, subject, blockers.clone());
+            return derive_unknown_role(reader.source);
         }
     };
     if reader.source == DoctorKeySource::Environment {
         let message = "The reader reads with KAPSARO_PRIVATE_KEY";
-        let check = DoctorCheck::ok(CheckId::MembersReader, subject, message);
-        return (log.record_gate(check, Some(ReaderRole::Ci)), ReaderRole::Ci);
+        log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
+        return ReaderRole::Ci;
     }
     judge_keystore_standing(log, files, kid, reader.handle)
 }
@@ -373,19 +369,13 @@ fn judge_keystore_standing(
     files: &MemberFiles,
     kid: &str,
     handle: Option<&str>,
-) -> (Gate<ReaderRole>, ReaderRole) {
+) -> ReaderRole {
     let subject = DoctorSubject::General("reader".to_string());
     let listed = |keys: &[PublicKey]| keys.iter().any(|key| key.protected.kid == kid);
     let (kind, role) = if listed(&files.active) {
-        let check = DoctorCheck::ok(
-            CheckId::MembersReader,
-            subject,
-            "The reader is an active member",
-        );
-        return (
-            log.record_gate(check, Some(ReaderRole::Active)),
-            ReaderRole::Active,
-        );
+        let message = "The reader is an active member";
+        log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
+        return ReaderRole::Active;
     } else if listed(&files.incoming) {
         let member = handle.unwrap_or_default().to_string();
         (
@@ -393,8 +383,8 @@ fn judge_keystore_standing(
             ReaderRole::Incoming,
         )
     } else if let Err(blockers) = &files.all_set {
-        let gate = log.record_blocked(CheckId::MembersReader, subject, blockers.clone());
-        return (gate, ReaderRole::NonMember);
+        let _: Gate<()> = log.record_blocked(CheckId::MembersReader, subject, blockers.clone());
+        return ReaderRole::NonMember;
     } else {
         (MemberIssue::NotAMember, ReaderRole::NonMember)
     };
@@ -402,8 +392,13 @@ fn judge_keystore_standing(
         ReaderRole::Incoming => "The reader is waiting to join",
         _ => "The reader is not a member",
     };
-    let check = DoctorCheck::issue(CheckId::MembersReader, kind, subject, message);
-    (log.record_gate(check, None), role)
+    log.record(DoctorCheck::issue(
+        CheckId::MembersReader,
+        kind,
+        subject,
+        message,
+    ));
+    role
 }
 
 /// The standing of a reader whose key could not be read: without a key the

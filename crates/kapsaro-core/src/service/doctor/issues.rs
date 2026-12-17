@@ -276,11 +276,9 @@ pub(super) fn derive_overall_state(
 /// Whether a reader with a key, active or outside the workspace, finds a
 /// store in this workspace they cannot read.
 fn leaves_reader_out(view: &WorkspaceView, reader: &DoctorKeySummary) -> bool {
-    let Some(kid) = reader.kid.as_deref() else {
-        return false;
-    };
-    matches!(view.role, ReaderRole::Active | ReaderRole::NonMember)
-        && view.count_readable_stores(Some(kid)) < view.stores.len()
+    reader.kid.is_some()
+        && matches!(view.role, ReaderRole::Active | ReaderRole::NonMember)
+        && view.count_readable_stores() < view.stores.len()
 }
 
 #[cfg(test)]

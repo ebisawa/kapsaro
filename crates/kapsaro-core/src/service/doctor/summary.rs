@@ -58,9 +58,9 @@ pub struct DoctorSecretsSummary {
     pub stores: usize,
     /// Stores that leave out some active members, with the members left out.
     pub unreadable: Vec<DoctorStoreReaders>,
-    /// How many stores the reader can read: with the key from the environment
-    /// in that mode, with their own key otherwise. A reader waiting to join
-    /// reads none yet.
+    /// How many stores the reader can read, with the key from the
+    /// environment in that mode and with their own key otherwise, whether
+    /// or not they are a member.
     pub readable: usize,
 }
 
@@ -82,10 +82,7 @@ pub(super) fn build_key_summary(local: &LocalReading) -> DoctorKeySummary {
     }
 }
 
-pub(super) fn summarize_workspace(
-    view: &WorkspaceView,
-    reader: &DoctorKeySummary,
-) -> DoctorWorkspaceSummary {
+pub(super) fn summarize_workspace(view: &WorkspaceView) -> DoctorWorkspaceSummary {
     let unreadable = (view.stores.iter())
         .filter(|store| !store.left_out.is_empty())
         .map(|store| DoctorStoreReaders {
@@ -100,7 +97,7 @@ pub(super) fn summarize_workspace(
         secrets: DoctorSecretsSummary {
             stores: view.discovered,
             unreadable,
-            readable: view.count_readable_stores(reader.kid.as_deref()),
+            readable: view.count_readable_stores(),
         },
     }
 }

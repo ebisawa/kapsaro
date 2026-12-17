@@ -411,7 +411,7 @@ fn build_secrets_row<'a>(
     let parts = phrase.complete(parts);
     let shut_out = !keyless
         && summary.is_some_and(|summary| {
-            summary.secrets.stores > 0
+            summary.secrets.readable < summary.secrets.stores
                 && matches!(summary.role, ReaderRole::Incoming | ReaderRole::NonMember)
         });
     let fallback = if shut_out { Mark::Waiting } else { Mark::Ok };
@@ -429,24 +429,29 @@ fn format_stores(summary: &DoctorWorkspaceSummary, with_reach: bool) -> Vec<Stri
     if !with_reach {
         return vec![count];
     }
-    let reach = match summary.role {
-        ReaderRole::Ci => Some(format_env_key_reach(secrets.readable, stores)),
-        ReaderRole::Incoming => Some("not shared with you yet".to_string()),
-        ReaderRole::NonMember => Some("not shared with you".to_string()),
-        ReaderRole::Active if secrets.unreadable.is_empty() => Some(match stores {
+    let reach = match (summary.role, secrets.readable) {
+        (ReaderRole::Ci, readable) => Some(format_key_reach(readable, stores, "this key")),
+        (ReaderRole::Incoming, 0) => Some("not shared with you yet".to_string()),
+        (ReaderRole::NonMember, 0) => Some("not shared with you".to_string()),
+        // A reader outside the members whom older stores still list reads
+        // those, whatever their standing.
+        (ReaderRole::Incoming | ReaderRole::NonMember, readable) => {
+            Some(format_key_reach(readable, stores, "your key"))
+        }
+        (ReaderRole::Active, _) if secrets.unreadable.is_empty() => Some(match stores {
             1 => "every member can read it".to_string(),
             _ => "every member can read them".to_string(),
         }),
-        ReaderRole::Active => None,
+        (ReaderRole::Active, _) => None,
     };
     [Some(count), reach].into_iter().flatten().collect()
 }
 
-fn format_env_key_reach(readable: usize, stores: usize) -> String {
+fn format_key_reach(readable: usize, stores: usize, key: &str) -> String {
     match readable {
-        _ if readable == stores && stores == 1 => "readable with this key".to_string(),
-        _ if readable == stores => "all readable with this key".to_string(),
-        0 => "none readable with this key".to_string(),
-        readable => format!("{readable} readable with this key"),
+        _ if readable == stores && stores == 1 => format!("readable with {key}"),
+        _ if readable == stores => format!("all readable with {key}"),
+        0 => format!("none readable with {key}"),
+        readable => format!("{readable} readable with {key}"),
     }
 }

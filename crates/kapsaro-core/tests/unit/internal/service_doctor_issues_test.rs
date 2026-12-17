@@ -46,13 +46,15 @@ fn view(role: ReaderRole, stores: Vec<StoreFacts>) -> WorkspaceView {
     }
 }
 
+/// A store encrypted for `recipient_kids`, which the reader reads when it
+/// lists them.
 fn store(recipient_kids: &[&str]) -> StoreFacts {
     StoreFacts {
         name: "default.kvenc".to_string(),
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
         left_out: Vec::new(),
-        readable: false,
+        readable: recipient_kids.contains(&READER_KID),
     }
 }
 

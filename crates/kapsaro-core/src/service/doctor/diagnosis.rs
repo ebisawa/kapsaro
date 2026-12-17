@@ -56,7 +56,6 @@ impl<'a> WorkspaceContext<'a> {
 struct MemberReading {
     unique: Gate<()>,
     present: Gate<()>,
-    role_gate: Gate<ReaderRole>,
     role: ReaderRole,
 }
 
@@ -111,14 +110,13 @@ fn collect_member_checks(
             return MemberReading {
                 unique: Err(blockers.clone()),
                 present: Err(blockers.clone()),
-                role_gate: Err(blockers.clone()),
                 role: derive_unknown_role(context.local.source),
             };
         }
     };
     let unique = check_members_unique(log, files);
     let present = check_members_present(log, files);
-    let (role_gate, role) = check_members_reader(log, files, &present, &context.reader());
+    let role = check_members_reader(log, files, &present, &context.reader());
     check_members_incoming(log, files, &unique, context.reader_kid());
     check_members_expiry(log, files, context.reader_kid());
     check_members_github(log, files);
@@ -126,7 +124,6 @@ fn collect_member_checks(
     MemberReading {
         unique,
         present,
-        role_gate,
         role,
     }
 }
@@ -159,8 +156,7 @@ fn collect_store_checks(
     let index = index_active_members(files, &members.unique, &members.present);
     let input = StoreReaderInput {
         source: context.local.source,
-        reader_kid: context.reader_kid(),
-        role: &members.role_gate,
+        reader_kid: &context.local.reader_kid,
         approval: &approval,
     };
     let facts = (readings.iter())
@@ -206,9 +202,10 @@ fn collect_store_facts(
     index: &Gate<BTreeMap<String, PublicKey>>,
     input: &StoreReaderInput<'_>,
 ) -> StoreFacts {
-    let signer = check_store_signer(log, store, index);
-    let recipients = check_store_recipients(log, store, &signer, index, input.reader_kid);
-    let readable = check_store_reader(log, store, (&signer, &recipients.gate), input);
+    let reader_kid = input.reader_kid.as_ref().ok().map(String::as_str);
+    let signer = check_store_signer(log, store, index, reader_kid);
+    let recipients = check_store_recipients(log, store, &signer, index, reader_kid);
+    let readable = check_store_reader(log, store, (&signer, &recipients), input);
     check_store_disclosure(log, store);
     check_store_algorithms(log, store);
     StoreFacts {

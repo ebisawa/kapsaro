@@ -7,16 +7,15 @@
 use super::super::approval::ApprovalReading;
 use super::super::catalog::CheckId;
 use super::super::finding::SecretIssue;
-use super::super::reader::{DoctorKeySource, ReaderRole};
-use super::super::types::{Blockers, DoctorCheck, DoctorCheckLog, Gate};
-use super::StoreReading;
+use super::super::reader::DoctorKeySource;
+use super::super::types::{DoctorCheck, DoctorCheckLog, Gate};
+use super::{RecipientReading, StoreReading};
 
 /// What store.reader reads besides the store.
 pub(in crate::service::doctor) struct StoreReaderInput<'a> {
     pub(in crate::service::doctor) source: DoctorKeySource,
-    pub(in crate::service::doctor) reader_kid: Option<&'a str>,
-    /// The reader's standing, passed on only when they can read here.
-    pub(in crate::service::doctor) role: &'a Gate<ReaderRole>,
+    /// The kid the reader reads with, as the key area read it.
+    pub(in crate::service::doctor) reader_kid: &'a Gate<String>,
     /// The keys members.approval found a read stops at.
     pub(in crate::service::doctor) approval: &'a Gate<ApprovalReading>,
 }
@@ -24,19 +23,20 @@ pub(in crate::service::doctor) struct StoreReaderInput<'a> {
 /// store.reader: whether the reader can read this store.
 ///
 /// The checks it rests on own every reason a read refuses: the signer, the
-/// recipients and the approval record. Past them, a reader not among the
-/// recipients waits for a member to re-encrypt the store, and a store naming
-/// a key the approval check found a read stops at is that check's issue; the
-/// reader reads on only when they approve at the read's prompt. Returns
-/// whether the reader reads the store.
+/// recipients and the approval record. Whether the reader is a member is not
+/// one of them, as a read does not ask: a reader removed from the members
+/// whom the store still lists reads it. Past them, an active member not among
+/// the recipients waits for a member to re-encrypt the store, and a store
+/// naming a key the approval check found a read stops at is that check's
+/// issue; the reader reads on only when they approve at the read's prompt.
+/// Returns whether the reader reads the store.
 pub(in crate::service::doctor) fn check_store_reader(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
-    gates: (&Gate<()>, &Gate<()>),
+    (signer, recipients): (&Gate<()>, &RecipientReading),
     input: &StoreReaderInput<'_>,
 ) -> bool {
-    let (signer, recipients) = gates;
-    let approval = match (signer, recipients, input.role, input.approval) {
+    let (kid, approval) = match (signer, &recipients.gate, input.reader_kid, input.approval) {
         (Err(blockers), _, _, _)
         | (_, Err(blockers), _, _)
         | (_, _, Err(blockers), _)
@@ -45,22 +45,36 @@ pub(in crate::service::doctor) fn check_store_reader(
                 log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
             return false;
         }
-        (Ok(()), Ok(()), Ok(_), Ok(approval)) => approval,
+        (Ok(()), Ok(()), Ok(kid), Ok(approval)) => (kid, approval),
     };
-    let Some(kid) = input.reader_kid else {
-        let _: Gate<()> =
-            log.record_blocked(CheckId::StoreReader, store.subject(), Blockers::none());
-        return false;
-    };
-    if !store
-        .recipient_kids()
-        .iter()
-        .any(|recipient| recipient == kid)
-    {
-        log.record(build_not_recipient_check(store, input.source));
+    if !store.lists_recipient(kid) {
+        log.record(build_unlisted_reader_check(
+            store,
+            recipients,
+            kid,
+            input.source,
+        ));
         return false;
     }
     record_approval_hold(log, store, approval)
+}
+
+/// A store that does not list the reader. An active member it leaves out
+/// waits for a member to share it, and a CI job reading with the environment
+/// key cannot read it at all. A reader with their own key who is no active
+/// member is shared no store; joining is members.reader's to offer.
+fn build_unlisted_reader_check(
+    store: &StoreReading,
+    recipients: &RecipientReading,
+    kid: &str,
+    source: DoctorKeySource,
+) -> DoctorCheck {
+    let left_out = (recipients.left_out.iter()).any(|member| member.kid == kid);
+    if source == DoctorKeySource::Keystore && !left_out {
+        let message = "The store is not shared with the reader, who is not an active member";
+        return DoctorCheck::not_applicable(CheckId::StoreReader, store.subject(), message);
+    }
+    build_not_recipient_check(store, source)
 }
 
 /// A store naming a key the approval check found a read stops at points at

@@ -787,6 +787,84 @@ fn test_global_workspace_nested_in_local_state_is_judged_once() {
     });
 }
 
+/// 2r: a reader removed from the members whom an older store still lists
+/// is told they are not a member, and reads that store all the same:
+/// membership and readability are judged apart. The reader's own key is
+/// not named among the recipients to cut off; that is for the members who
+/// stay.
+#[test]
+fn test_removed_reader_still_a_recipient_is_no_member_who_reads_the_store() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_single_issue(&report, Severity::ToDo, |kind| {
+        *kind == MemberIssue::NotAMember.into()
+    });
+    let [reader] = checks_of(&report, CheckId::StoreReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.outcome, CheckOutcome::Ok);
+    let summary = &report.workspaces()[0];
+    assert_eq!(summary.role, ReaderRole::NonMember);
+    assert_eq!(summary.secrets.readable, 1);
+}
+
+/// 2s: a store the removed reader signed last reads for them, as a read
+/// trusts the reader's own earlier signature; its signer is still the
+/// issue the members who stay have to fix.
+#[test]
+fn test_store_a_removed_reader_signed_is_the_signer_issue_and_still_reads() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    scene.write_store("default", BOB, &[ALICE, BOB]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    let kinds: Vec<&DoctorIssueKind> = report.issues().iter().map(|issue| &issue.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            &SecretIssue::SignerNotActive {
+                store: "default.kvenc".to_string(),
+                signer: member_key(BOB),
+            }
+            .into(),
+            &MemberIssue::NotAMember.into(),
+        ]
+    );
+    let [reader] = checks_of(&report, CheckId::StoreReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.outcome, CheckOutcome::Ok);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+}
+
+/// 2t: a store that does not list a reader outside the members is not
+/// shared with them, which is no issue of its own: joining is what they do.
+#[test]
+fn test_store_not_shared_with_a_non_member_is_no_issue_of_its_own() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    scene.write_store("default", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_single_issue(&report, Severity::ToDo, |kind| {
+        *kind == MemberIssue::NotAMember.into()
+    });
+    let [reader] = checks_of(&report, CheckId::StoreReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.outcome, CheckOutcome::NotApplicable);
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
+}
+
 /// 8a: a CI key that is not a recipient is store.reader's must fix, and the
 /// other members the store leaves out stay store.recipients' to-do.
 #[test]
@@ -851,17 +929,17 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
         (kid_of(member), key)
     });
     let members = Ok(members.into_iter().collect());
-    let reader_kid = kid_of(BOB);
+    let reader_kid = Ok(kid_of(BOB));
     let input = StoreReaderInput {
         source: DoctorKeySource::Environment,
-        reader_kid: Some(&reader_kid),
-        role: &Ok(ReaderRole::Ci),
+        reader_kid: &reader_kid,
         approval: &Ok(ApprovalReading::default()),
     };
 
-    let signer = check_store_signer(&mut log, &store, &members);
-    let recipients = check_store_recipients(&mut log, &store, &signer, &members, Some(&reader_kid));
-    let readable = check_store_reader(&mut log, &store, (&signer, &recipients.gate), &input);
+    let kid = Some(kid_of(BOB));
+    let signer = check_store_signer(&mut log, &store, &members, kid.as_deref());
+    let recipients = check_store_recipients(&mut log, &store, &signer, &members, kid.as_deref());
+    let readable = check_store_reader(&mut log, &store, (&signer, &recipients), &input);
 
     assert!(!readable);
     let checks = log.into_checks();

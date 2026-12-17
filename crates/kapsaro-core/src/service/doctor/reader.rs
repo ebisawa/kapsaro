@@ -110,16 +110,10 @@ impl WorkspaceView {
         self.stores.iter().find(|store| store.name == name)
     }
 
-    /// How many of the stores whose signature verified the reader can read:
-    /// with the key from the environment in that mode, with the reader's own
-    /// key otherwise. A reader waiting to join reads none yet.
-    pub(crate) fn count_readable_stores(&self, reader_kid: Option<&str>) -> usize {
-        let stores = self.stores.iter();
-        match (self.role, reader_kid) {
-            (ReaderRole::Ci, _) => stores.filter(|store| store.readable).count(),
-            (ReaderRole::Incoming, _) | (_, None) => 0,
-            (_, Some(kid)) => stores.filter(|store| store.is_readable_by(kid)).count(),
-        }
+    /// How many of the stores whose signature verified store.reader found
+    /// the reader can read, whatever their standing among the members.
+    pub(crate) fn count_readable_stores(&self) -> usize {
+        (self.stores.iter()).filter(|store| store.readable).count()
     }
 
     /// The active member to ask for a re-encryption the reader cannot run.

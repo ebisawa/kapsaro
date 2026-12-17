@@ -507,6 +507,60 @@ fn test_doctor_text_partly_ready_counts_the_stores_the_reader_can_read() {
     );
 }
 
+/// bob was removed from the members, yet the store written before still lists
+/// his key: he is told he is not a member, and that he reads the store, which
+/// is not the writing a member does.
+#[test]
+fn test_doctor_text_removed_member_reads_what_is_still_shared_with_them() {
+    let mut parts = Parts::alice();
+    parts.key = keystore_key("bob", BOB_KID);
+    let mut summary = workspace(PROJECT, ReaderRole::NonMember, &["alice"], &[], 1);
+    summary.secrets.readable = 1;
+    parts.workspaces = vec![summary];
+    let mut not_a_member = issue(1, MemberIssue::NotAMember, Some(PROJECT));
+    not_a_member.actions = vec![run(&["kapsaro", "join"])];
+    parts.issues = vec![not_a_member];
+    parts.state = OverallState::ReadyWithActions(1);
+
+    assert_eq!(
+        parts.format_plain(),
+        lines(&[
+            "! Ready \u{b7} 1 to do   You can read secrets in ./.kapsaro",
+            "",
+            "  \u{2713} Your key      bob \u{b7} expires 2027-12-16, in 365 days",
+            "  ! Members       not a member \u{b7} 1 active                 \u{2192} 1",
+            "  \u{2713} Secrets       1 store \u{b7} readable with your key",
+            "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
+            "",
+            "  To do",
+            "  1  You are not a member of this workspace",
+            "     Join it to ask the members for access to its secrets.",
+            "     Run     kapsaro join",
+        ])
+    );
+}
+
+/// A reader outside the members whom some stores still list reads those, and
+/// waits on the others.
+#[test]
+fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
+    let mut parts = Parts::alice();
+    parts.key = keystore_key("bob", BOB_KID);
+    let mut summary = workspace(PROJECT, ReaderRole::NonMember, &["alice"], &[], 2);
+    summary.secrets.readable = 1;
+    parts.workspaces = vec![summary];
+    parts.issues = vec![issue(1, MemberIssue::NotAMember, Some(PROJECT))];
+    parts.state = OverallState::PartlyReady;
+
+    let text = parts.format_plain();
+
+    let secrets = text.lines().find(|line| line.contains("Secrets")).unwrap();
+    assert_eq!(
+        secrets,
+        "  \u{25cb} Secrets       2 stores \u{b7} 1 readable with your key"
+    );
+}
+
 /// carol's member file is gone, yet the store still names her key.
 #[test]
 fn test_doctor_text_stale_recipient_must_be_cut_off() {

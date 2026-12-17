@@ -1061,11 +1061,13 @@ The first line tells you whether you can use the secrets. When more than one sta
 | Not ready | At least one must-fix issue exists |
 | No workspace | There is no workspace to diagnose |
 | Waiting for approval | You are waiting for approval to join in every workspace |
-| Partly ready | You cannot read some stores; this includes not being a member and waiting for approval in only some workspaces |
+| Partly ready | You cannot read some stores, whether or not you are a member, or you are waiting for approval in only some workspaces |
 | Ready · N to do | You can read and write, and N to-do issues remain |
 | Ready | You can read and write, and nothing is left to do |
 
 In environment-key mode, Ready appears as CI ready and Not ready as CI not ready.
+
+doctor judges whether you are a member apart from whether you can read each store. A member who was removed without re-encryption can still read the stores encrypted for them before. For such a reader, the first line shows Ready · N to do and says they can read secrets, without writing, and a to-do issue says they are not a member.
 
 The exit status is `1` when at least one must-fix issue exists and `0` otherwise. To-do and waiting issues, notes, and checks that could not run do not affect it. The same holds with --json. An ok result covers only what that check examined.
 

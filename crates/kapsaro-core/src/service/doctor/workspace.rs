@@ -12,6 +12,8 @@ use super::files::{build_global_file_check, find_unusable_blockers};
 use super::finding::{DoctorNoteKind, TreeNesting, WorkspaceIssue};
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
+use crate::io::workspace::members::{ACTIVE_DIR_NAME, INCOMING_DIR_NAME, MEMBERS_DIR_NAME};
+use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::permission::collect_local_state_tree_violations;
@@ -250,9 +252,9 @@ pub(super) fn check_workspace_files(log: &mut DoctorCheckLog, target: &Gate<&Wor
 }
 
 const LAYOUT: [&[&str]; 3] = [
-    &["members", "active"],
-    &["members", "incoming"],
-    &["secrets"],
+    &[MEMBERS_DIR_NAME, ACTIVE_DIR_NAME],
+    &[MEMBERS_DIR_NAME, INCOMING_DIR_NAME],
+    &[SECRETS_DIR_NAME],
 ];
 
 /// workspace.layout: whether members/active, members/incoming and secrets/ are there.

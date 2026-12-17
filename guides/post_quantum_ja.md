@@ -196,6 +196,7 @@ Git の履歴には各ファイルの旧版が残ります。file-enc への受�
 |----------|----------------|
 | `kapsaro inspect <file>` | すべての wrap が耐量子か（`Post-quantum: yes`、または `no` と X25519 の鍵を持つ受信者）、署名が耐量子か（Signature の節の `Post-quantum:` の行） |
 | `kapsaro member show` | メンバーの KEM 鍵と署名鍵の種類 |
+| `kapsaro key list` | ローカルキーストアにある自分の鍵ごとの KEM 鍵と署名鍵の種類（`Algorithm:` の行）と、鍵が耐量子か（`Post-quantum:` の行。KEM 鍵と署名鍵の両方がハイブリッドなら `yes`） |
 | `kapsaro doctor -v` または `kapsaro doctor --json` | X25519 の鍵を持つ受信者、Ed25519 の署名鍵を持つメンバー、X25519 の wrap を含むファイル、ファイルごとの署名方式。結果は問題なし（`-v` では ✓、JSON では `"result": "ok"`）とし、該当するメンバーと受信者をメッセージに挙げる。指摘にはしない |
 
 ### 6.3 互換性と移行

@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use crate::test_utils::keygen_helpers::install_key_with_mismatched_signing_key;
+use crate::test_utils::keygen_helpers::{
+    install_active_key_of_kinds, install_key_with_mismatched_signing_key,
+};
 use crate::test_utils::{
     build_test_private_key, keygen_test, local_state_temp_dir, setup_test_keystore_from_fixtures,
     ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
@@ -16,12 +18,13 @@ use kapsaro_core::api::key::manage::{
     activate_key_command, export_key_command, export_private_key_command, list_keys_command,
     remove_key_command,
 };
-use kapsaro_core::api::key::types::KeyInfo;
+use kapsaro_core::api::key::types::{KemAlgorithm, KeyInfo, SignatureAlgorithm};
 use kapsaro_core::api::key::MemberHandle;
 use kapsaro_core::api::secret::SecretString;
 use kapsaro_core::api::ssh::{SshSigningContextResolution, SshSigningInputs, SshSigningMethod};
 use kapsaro_core::api::trust::TrustCommandSession;
 use kapsaro_core::test_support::helpers::kid::format_kid_display;
+use kapsaro_core::test_support::primitives::kem::KemKeyKind;
 use kapsaro_core::test_support::primitives::sign::SigKeyKind;
 use kapsaro_core::test_support::storage::keystore::active::load_active_kid;
 use kapsaro_core::test_support::storage::keystore::storage::save_key_pair_atomic;
@@ -127,6 +130,116 @@ fn test_list_keys_command_includes_an_incomplete_active_key() {
         key,
         KeyInfo::Complete { kid, active: false, .. } if kid == &complete_kid
     )));
+}
+
+/// The KEM and signing algorithms `list_keys_command` reports for alice's key `kid`.
+fn list_key_algorithms(home: &Path, kid: &str) -> (KemAlgorithm, SignatureAlgorithm) {
+    let result = list_keys_command(home, Some(ALICE_MEMBER_HANDLE.to_string())).unwrap();
+    result.entries[0]
+        .1
+        .iter()
+        .find_map(|key| match key {
+            KeyInfo::Complete {
+                kid: listed,
+                kem,
+                sig,
+                ..
+            } if listed == kid => Some((*kem, *sig)),
+            _ => None,
+        })
+        .expect("the installed key is listed as complete")
+}
+
+#[test]
+fn test_list_keys_command_names_both_algorithms_of_every_kind_combination() {
+    let cases = [
+        (
+            KemKeyKind::XWing,
+            SigKeyKind::MlDsa65Ed25519,
+            KemAlgorithm::XWing,
+            SignatureAlgorithm::MlDsa65Ed25519,
+        ),
+        (
+            KemKeyKind::XWing,
+            SigKeyKind::Ed25519,
+            KemAlgorithm::XWing,
+            SignatureAlgorithm::Ed25519,
+        ),
+        (
+            KemKeyKind::X25519,
+            SigKeyKind::MlDsa65Ed25519,
+            KemAlgorithm::X25519,
+            SignatureAlgorithm::MlDsa65Ed25519,
+        ),
+        (
+            KemKeyKind::X25519,
+            SigKeyKind::Ed25519,
+            KemAlgorithm::X25519,
+            SignatureAlgorithm::Ed25519,
+        ),
+    ];
+
+    for (kem_kind, sig_kind, expected_kem, expected_sig) in cases {
+        let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+        let kid = install_active_key_of_kinds(home.path(), ALICE_MEMBER_HANDLE, kem_kind, sig_kind);
+
+        let (kem, sig) = list_key_algorithms(home.path(), &kid);
+
+        assert_eq!(kem, expected_kem, "{kem_kind:?} + {sig_kind:?}");
+        assert_eq!(sig, expected_sig, "{kem_kind:?} + {sig_kind:?}");
+    }
+}
+
+#[test]
+fn test_key_algorithms_name_their_jwk_identifiers_and_hybrid_status() {
+    let kem_cases = [
+        (KemAlgorithm::XWing, "MLKEM768-X25519", true),
+        (KemAlgorithm::X25519, "X25519", false),
+    ];
+    for (kem, name, hybrid) in kem_cases {
+        assert_eq!((kem.name(), kem.is_hybrid()), (name, hybrid), "{kem:?}");
+    }
+
+    let sig_cases = [
+        (
+            SignatureAlgorithm::MlDsa65Ed25519,
+            "MLDSA65-Ed25519-SHA512",
+            true,
+        ),
+        (SignatureAlgorithm::Ed25519, "Ed25519", false),
+    ];
+    for (sig, name, hybrid) in sig_cases {
+        assert_eq!((sig.name(), sig.is_hybrid()), (name, hybrid), "{sig:?}");
+    }
+}
+
+/// Listing names a key by what its document states, so a stored X-Wing key
+/// whose bytes no longer decode is still listed, under the suite it names.
+#[test]
+fn test_list_keys_command_names_the_suite_of_a_key_whose_bytes_do_not_decode() {
+    let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
+    let kid = install_active_key_of_kinds(
+        home.path(),
+        ALICE_MEMBER_HANDLE,
+        KemKeyKind::XWing,
+        SigKeyKind::MlDsa65Ed25519,
+    );
+    let path = home
+        .path()
+        .join("keys")
+        .join(ALICE_MEMBER_HANDLE)
+        .join(&kid)
+        .join("public.json");
+    let mut document: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    // Every 12-bit ML-KEM coefficient becomes 4095, above the modulus 3329,
+    // while the encoding keeps the length the schema requires.
+    document["protected"]["keys"]["kem"]["pub"] = format!("{}w", "_".repeat(1621)).into();
+    std::fs::write(&path, serde_json::to_string(&document).unwrap()).unwrap();
+
+    let (kem, _) = list_key_algorithms(home.path(), &kid);
+
+    assert_eq!(kem, KemAlgorithm::XWing);
 }
 
 #[test]

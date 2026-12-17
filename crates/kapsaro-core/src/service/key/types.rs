@@ -6,9 +6,12 @@
 
 use crate::feature::key::generate::{KemKeyKind, SigKeyKind};
 use crate::feature::key::portable_export::PortableExportOutput;
-use crate::model::public_key::PublicKey;
+use crate::format::kem_key::detect_kem_public_key_kind;
+use crate::format::sig_key::sig_public_key_kind;
+use crate::model::public_key::{JwkKemPublicKey, JwkSigPublicKey, PublicKey};
 use crate::model::ssh::SshDeterminismStatus;
 use crate::support::secret::SecretString;
+use crate::Result;
 
 pub use crate::service::online::OnlineVerificationStatus;
 
@@ -75,6 +78,82 @@ impl MissingKeyDocument {
     }
 }
 
+/// The KEM suite of a stored key, as its public key document names it.
+///
+/// Read off the JWK identifiers without decoding the key bytes, so a key whose
+/// material is damaged is still named by the suite it states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KemAlgorithm {
+    /// X-Wing (MLKEM768-X25519), the post-quantum hybrid.
+    XWing,
+    /// X25519.
+    X25519,
+}
+
+impl KemAlgorithm {
+    /// JWK identifier of the suite: the AKP algorithm or the OKP curve.
+    pub fn name(self) -> &'static str {
+        self.kind().wire_name()
+    }
+
+    /// Whether the suite is the post-quantum hybrid.
+    pub fn is_hybrid(self) -> bool {
+        matches!(self, Self::XWing)
+    }
+
+    pub(crate) fn detect(jwk: &JwkKemPublicKey) -> Result<Self> {
+        Ok(match detect_kem_public_key_kind(jwk)? {
+            KemKeyKind::XWing => Self::XWing,
+            KemKeyKind::X25519 => Self::X25519,
+        })
+    }
+
+    fn kind(self) -> KemKeyKind {
+        match self {
+            Self::XWing => KemKeyKind::XWing,
+            Self::X25519 => KemKeyKind::X25519,
+        }
+    }
+}
+
+/// The signature scheme of a stored key, as its public key document names it.
+///
+/// Read off the JWK identifiers without decoding the key bytes, like
+/// [`KemAlgorithm`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignatureAlgorithm {
+    /// ML-DSA-65 + Ed25519 composite, the post-quantum hybrid.
+    MlDsa65Ed25519,
+    /// Ed25519.
+    Ed25519,
+}
+
+impl SignatureAlgorithm {
+    /// JWK identifier of the scheme: the AKP algorithm or the OKP curve.
+    pub fn name(self) -> &'static str {
+        self.kind().wire_name()
+    }
+
+    /// Whether the scheme is the post-quantum hybrid.
+    pub fn is_hybrid(self) -> bool {
+        matches!(self, Self::MlDsa65Ed25519)
+    }
+
+    pub(crate) fn detect(jwk: &JwkSigPublicKey) -> Result<Self> {
+        Ok(match sig_public_key_kind(jwk)? {
+            SigKeyKind::MlDsa65Ed25519 => Self::MlDsa65Ed25519,
+            SigKeyKind::Ed25519 => Self::Ed25519,
+        })
+    }
+
+    fn kind(self) -> SigKeyKind {
+        match self {
+            Self::MlDsa65Ed25519 => SigKeyKind::MlDsa65Ed25519,
+            Self::Ed25519 => SigKeyKind::Ed25519,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum KeyInfo {
     Complete {
@@ -85,6 +164,8 @@ pub enum KeyInfo {
         expires_at: String,
         active: bool,
         format: String,
+        kem: KemAlgorithm,
+        sig: SignatureAlgorithm,
     },
     Incomplete {
         kid: String,

@@ -3,23 +3,34 @@
 
 //! View builders for key command output.
 
-use kapsaro_core::api::key::types::{KeyInfo, KeyListResult};
+use kapsaro_core::api::key::types::{KemAlgorithm, KeyInfo, KeyListResult, SignatureAlgorithm};
 
 pub(crate) enum KeyInfoView<'a> {
-    Complete {
-        kid: &'a str,
-        member_handle: &'a str,
-        created_at: Option<&'a str>,
-        expires_at: &'a str,
-        active: bool,
-        format: &'a str,
-    },
+    Complete(CompleteKeyInfoView<'a>),
     Incomplete {
         kid: &'a str,
         member_handle: &'a str,
         active: bool,
         missing_document: &'static str,
     },
+}
+
+pub(crate) struct CompleteKeyInfoView<'a> {
+    pub(crate) kid: &'a str,
+    pub(crate) member_handle: &'a str,
+    pub(crate) created_at: Option<&'a str>,
+    pub(crate) expires_at: &'a str,
+    pub(crate) active: bool,
+    pub(crate) format: &'a str,
+    pub(crate) kem: KemAlgorithm,
+    pub(crate) sig: SignatureAlgorithm,
+}
+
+impl CompleteKeyInfoView<'_> {
+    /// A key is post-quantum only when both its KEM and its signing key are hybrid.
+    pub(crate) fn is_post_quantum(&self) -> bool {
+        self.kem.is_hybrid() && self.sig.is_hybrid()
+    }
 }
 
 pub(crate) struct KeyMemberView<'a> {
@@ -55,14 +66,18 @@ fn build_key_info_view(key: &KeyInfo) -> KeyInfoView<'_> {
             expires_at,
             active,
             format,
-        } => KeyInfoView::Complete {
+            kem,
+            sig,
+        } => KeyInfoView::Complete(CompleteKeyInfoView {
             kid,
             member_handle,
             created_at: created_at.as_deref(),
             expires_at,
             active: *active,
             format,
-        },
+            kem: *kem,
+            sig: *sig,
+        }),
         KeyInfo::Incomplete {
             kid,
             member_handle,

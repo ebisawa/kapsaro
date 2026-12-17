@@ -5,7 +5,8 @@
 //! Covers both suites, identifier checks, and fixed-length checks.
 
 use super::{
-    decode_kem_private_key, decode_kem_public_key, encode_kem_private_key, encode_kem_public_key,
+    decode_kem_private_key, decode_kem_public_key, detect_kem_public_key_kind,
+    encode_kem_private_key, encode_kem_public_key,
 };
 use crate::crypto::kem::{derive_public_key_from_secret, generate_keypair, KemKeyKind};
 use crate::model::private_key::{JwkAkpPrivateKey, JwkKemPrivateKey};
@@ -81,6 +82,41 @@ fn test_public_key_with_wrong_identifiers_is_rejected() {
     akp.alg = "MLKEM768-X25519".to_string();
     akp.kty = "OKP".to_string();
     assert!(decode_kem_public_key(&JwkKemPublicKey::Akp(akp)).is_err());
+}
+
+#[test]
+fn test_detect_kem_public_key_kind_names_the_suite_of_both_kinds() {
+    for kind in KINDS {
+        assert_eq!(
+            detect_kem_public_key_kind(&generate_public_jwk(kind)).unwrap(),
+            kind
+        );
+    }
+}
+
+/// The suite is read off the identifiers, so a key whose bytes fail the
+/// ML-KEM modulus check still names it while decoding refuses the key.
+#[test]
+fn test_detect_kem_public_key_kind_names_the_suite_of_undecodable_key_bytes() {
+    let mut akp = akp_public(&generate_public_jwk(KemKeyKind::XWing));
+    akp.pub_ = format!("{}w", "_".repeat(1621));
+    let jwk = JwkKemPublicKey::Akp(akp);
+
+    assert_eq!(detect_kem_public_key_kind(&jwk).unwrap(), KemKeyKind::XWing);
+    assert!(decode_kem_public_key(&jwk).is_err());
+}
+
+#[test]
+fn test_detect_kem_public_key_kind_with_wrong_identifiers_error() {
+    let JwkKemPublicKey::Okp(mut okp) = generate_public_jwk(KemKeyKind::X25519) else {
+        unreachable!()
+    };
+    okp.crv = "X448".to_string();
+    assert!(detect_kem_public_key_kind(&JwkKemPublicKey::Okp(okp)).is_err());
+
+    let mut akp = akp_public(&generate_public_jwk(KemKeyKind::XWing));
+    akp.kty = "OKP".to_string();
+    assert!(detect_kem_public_key_kind(&JwkKemPublicKey::Akp(akp)).is_err());
 }
 
 #[test]

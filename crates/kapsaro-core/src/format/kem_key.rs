@@ -28,17 +28,26 @@ pub(crate) fn kem_public_key_kind(jwk: &JwkKemPublicKey) -> Result<KemKeyKind> {
     Ok(decode_kem_public_key(jwk)?.kind())
 }
 
+/// The KEM suite a public key JWK is written for, judged by its identifiers alone.
+///
+/// The key bytes are not read, so a key whose material is damaged still names
+/// its suite.
+pub(crate) fn detect_kem_public_key_kind(jwk: &JwkKemPublicKey) -> Result<KemKeyKind> {
+    match jwk {
+        JwkKemPublicKey::Okp(okp) => expect_okp_identifiers(&okp.kty, &okp.crv),
+        JwkKemPublicKey::Akp(akp) => expect_akp_identifiers(&akp.kty, &akp.alg),
+    }
+}
+
 /// Decode a KEM public key JWK into the crypto key of its suite.
 pub(crate) fn decode_kem_public_key(jwk: &JwkKemPublicKey) -> Result<KemPublicKey> {
     match jwk {
         JwkKemPublicKey::Okp(okp) => {
-            expect_identifier("KEM key type", KEY_TYPE_OKP, &okp.kty)?;
-            expect_identifier("KEM curve", CURVE_X25519, &okp.crv)?;
+            expect_okp_identifiers(&okp.kty, &okp.crv)?;
             decode_x25519_public(&okp.x)
         }
         JwkKemPublicKey::Akp(akp) => {
-            expect_identifier("KEM key type", KEY_TYPE_AKP, &akp.kty)?;
-            expect_identifier("KEM algorithm", ALGORITHM_MLKEM768_X25519, &akp.alg)?;
+            expect_akp_identifiers(&akp.kty, &akp.alg)?;
             decode_xwing_public(&akp.pub_)
         }
     }
@@ -53,15 +62,13 @@ pub(crate) fn decode_kem_private_key(
 ) -> Result<(KemSecretKey, KemPublicKey)> {
     match jwk {
         JwkKemPrivateKey::Okp(okp) => {
-            expect_identifier("KEM key type", KEY_TYPE_OKP, &okp.kty)?;
-            expect_identifier("KEM curve", CURVE_X25519, &okp.crv)?;
+            expect_okp_identifiers(&okp.kty, &okp.crv)?;
             let seed = decode_base64url_nopad_secret_32(&okp.d, KEM_PRIVATE_LABEL)?;
             let secret = X25519SecretKey::from_zeroizing(seed.into_zeroizing());
             Ok((KemSecretKey::X25519(secret), decode_x25519_public(&okp.x)?))
         }
         JwkKemPrivateKey::Akp(akp) => {
-            expect_identifier("KEM key type", KEY_TYPE_AKP, &akp.kty)?;
-            expect_identifier("KEM algorithm", ALGORITHM_MLKEM768_X25519, &akp.alg)?;
+            expect_akp_identifiers(&akp.kty, &akp.alg)?;
             let seed = decode_base64url_nopad_secret_32(&akp.priv_, KEM_PRIVATE_LABEL)?;
             let secret = XWingSecretKey::from_zeroizing(seed.into_zeroizing());
             Ok((KemSecretKey::XWing(secret), decode_xwing_public(&akp.pub_)?))
@@ -125,6 +132,18 @@ fn decode_x25519_public(x: &str) -> Result<KemPublicKey> {
 fn decode_xwing_public(value: &str) -> Result<KemPublicKey> {
     let bytes = decode_base64url_nopad_array::<XWING_PUBLIC_KEY_SIZE>(value, KEM_PUBLIC_LABEL)?;
     Ok(KemPublicKey::XWing(XWingPublicKey::from_slice(&bytes)?))
+}
+
+fn expect_okp_identifiers(kty: &str, crv: &str) -> Result<KemKeyKind> {
+    expect_identifier("KEM key type", KEY_TYPE_OKP, kty)?;
+    expect_identifier("KEM curve", CURVE_X25519, crv)?;
+    Ok(KemKeyKind::X25519)
+}
+
+fn expect_akp_identifiers(kty: &str, alg: &str) -> Result<KemKeyKind> {
+    expect_identifier("KEM key type", KEY_TYPE_AKP, kty)?;
+    expect_identifier("KEM algorithm", ALGORITHM_MLKEM768_X25519, alg)?;
+    Ok(KemKeyKind::XWing)
 }
 
 #[cfg(test)]

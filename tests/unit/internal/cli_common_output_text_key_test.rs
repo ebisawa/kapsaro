@@ -4,8 +4,11 @@
 use super::{
     format_key_export_summary_lines, format_key_list_lines, is_online_verification_verified,
 };
-use crate::cli::common::output::key::view::{KeyInfoView, KeyListView, KeyMemberView};
+use crate::cli::common::output::key::view::{
+    CompleteKeyInfoView, KeyInfoView, KeyListView, KeyMemberView,
+};
 use crate::cli::common::output::text::layout::{format_kid_display_text, KidDisplayFallback};
+use kapsaro_core::api::key::types::{KemAlgorithm, SignatureAlgorithm};
 use kapsaro_core::api::online::OnlineVerificationStatus;
 use std::path::PathBuf;
 
@@ -45,14 +48,16 @@ fn test_format_key_list_lines_keeps_long_member_handles_and_kids_inline() {
     let view = KeyListView {
         entries: vec![KeyMemberView {
             member_handle: &member_handle,
-            keys: vec![KeyInfoView::Complete {
+            keys: vec![KeyInfoView::Complete(CompleteKeyInfoView {
                 kid: &raw_kid,
                 member_handle: &member_handle,
                 created_at: Some("2026-05-01T00:00:00Z"),
                 expires_at: "2027-05-01T00:00:00Z",
                 active: true,
                 format: "kapsaro-public-key-v5",
-            }],
+                kem: KemAlgorithm::XWing,
+                sig: SignatureAlgorithm::MlDsa65Ed25519,
+            })],
         }],
         total_keys: 1,
     };
@@ -86,14 +91,10 @@ fn test_format_key_list_lines_omits_the_created_field_when_the_key_has_no_timest
     let view = KeyListView {
         entries: vec![KeyMemberView {
             member_handle: "alice@example.com",
-            keys: vec![KeyInfoView::Complete {
-                kid: "rdkj8yhmppjhw7qc3446gpnxhnrtx61n",
-                member_handle: "alice@example.com",
+            keys: vec![KeyInfoView::Complete(CompleteKeyInfoView {
                 created_at: None,
-                expires_at: "2027-05-01T00:00:00Z",
-                active: true,
-                format: "kapsaro-public-key-v5",
-            }],
+                ..complete_key_view(KemAlgorithm::XWing, SignatureAlgorithm::MlDsa65Ed25519)
+            })],
         }],
         total_keys: 1,
     };
@@ -130,4 +131,79 @@ fn test_format_key_list_lines_shows_an_incomplete_active_key() {
         "{rendered}"
     );
     assert!(rendered.contains("Total: 1 key(s)"), "{rendered}");
+}
+
+fn complete_key_view(kem: KemAlgorithm, sig: SignatureAlgorithm) -> CompleteKeyInfoView<'static> {
+    CompleteKeyInfoView {
+        kid: "rdkj8yhmppjhw7qc3446gpnxhnrtx61n",
+        member_handle: "alice@example.com",
+        created_at: Some("2026-05-01T00:00:00Z"),
+        expires_at: "2027-05-01T00:00:00Z",
+        active: true,
+        format: "kapsaro-public-key-v5",
+        kem,
+        sig,
+    }
+}
+
+fn format_single_key_lines(kem: KemAlgorithm, sig: SignatureAlgorithm) -> Vec<String> {
+    let view = KeyListView {
+        entries: vec![KeyMemberView {
+            member_handle: "alice@example.com",
+            keys: vec![KeyInfoView::Complete(complete_key_view(kem, sig))],
+        }],
+        total_keys: 1,
+    };
+    format_key_list_lines(&view, false)
+}
+
+fn lines_starting_with<'a>(lines: &'a [String], prefix: &str) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with(prefix))
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn test_format_key_list_lines_names_the_traditional_half_of_a_key() {
+    let cases = [
+        (
+            KemAlgorithm::XWing,
+            SignatureAlgorithm::MlDsa65Ed25519,
+            "MLKEM768-X25519 + MLDSA65-Ed25519-SHA512",
+            "yes",
+        ),
+        (
+            KemAlgorithm::XWing,
+            SignatureAlgorithm::Ed25519,
+            "MLKEM768-X25519 + Ed25519",
+            "no (Ed25519 signature)",
+        ),
+        (
+            KemAlgorithm::X25519,
+            SignatureAlgorithm::MlDsa65Ed25519,
+            "X25519 + MLDSA65-Ed25519-SHA512",
+            "no (X25519 KEM)",
+        ),
+        (
+            KemAlgorithm::X25519,
+            SignatureAlgorithm::Ed25519,
+            "X25519 + Ed25519",
+            "no",
+        ),
+    ];
+
+    for (kem, sig, algorithm, post_quantum) in cases {
+        let lines = format_single_key_lines(kem, sig);
+
+        assert_eq!(
+            lines_starting_with(&lines, "  Algorithm:"),
+            [format!("  Algorithm:     {algorithm}")],
+        );
+        assert_eq!(
+            lines_starting_with(&lines, "  Post-quantum:"),
+            [format!("  Post-quantum:  {post_quantum}")],
+        );
+    }
 }

@@ -21,6 +21,8 @@ pub struct DoctorKeySummary {
     /// Absent when no key is active or the key could not be read.
     pub kid: Option<String>,
     pub expiry: Option<DoctorKeyExpiry>,
+    /// Whether the active key is known but its files keep it from loading.
+    pub unloadable: bool,
 }
 
 /// When the reader's key expires.
@@ -79,6 +81,7 @@ pub(super) fn build_key_summary(local: &LocalReading) -> DoctorKeySummary {
         member_handle: local.owner.clone(),
         kid: local.reader_kid.as_ref().ok().cloned(),
         expiry: local.expiry.clone(),
+        unloadable: local.reader_kid.is_ok() && local.key_pair.is_err(),
     }
 }
 

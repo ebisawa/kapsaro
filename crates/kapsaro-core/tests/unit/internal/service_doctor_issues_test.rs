@@ -32,6 +32,7 @@ fn reader() -> DoctorKeySummary {
         member_handle: Some("alice".to_string()),
         kid: Some(READER_KID.to_string()),
         expiry: None,
+        unloadable: false,
     }
 }
 

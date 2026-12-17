@@ -166,6 +166,7 @@ fn keystore_key(handle: &str, kid: &str) -> DoctorKeySummary {
             expires_at: "2027-12-16T09:00:00Z".into(),
             days_remaining: 365,
         }),
+        unloadable: false,
     }
 }
 

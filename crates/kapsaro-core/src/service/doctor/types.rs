@@ -427,6 +427,7 @@ impl DoctorReport {
                 member_handle: None,
                 kid: None,
                 expiry: None,
+                unloadable: false,
             },
             device: DoctorDeviceSummary {
                 home: None,

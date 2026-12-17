@@ -5,8 +5,8 @@
 //! Rows point by number at their issues and at those that blocked their checks; -v lists each check.
 
 use kapsaro_core::api::doctor::types::{
-    CheckId, DoctorArea, DoctorCheck, DoctorIssue, DoctorKeyExpiry, DoctorWorkspaceSummary,
-    MemberRoster, ReaderRole, Severity,
+    DoctorArea, DoctorCheck, DoctorIssue, DoctorKeyExpiry, DoctorKeySummary,
+    DoctorWorkspaceSummary, MemberRoster, ReaderRole, Severity,
 };
 
 use super::context::TextContext;
@@ -228,7 +228,7 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
     }
     match RowPhrase::find(context, DoctorArea::Key, &issues) {
         RowPhrase::Own(phrase) => parts.push(phrase),
-        RowPhrase::Unchecked => parts.push(format_unchecked_key(context)),
+        RowPhrase::Unchecked => parts.push(format_unchecked_key(key)),
         RowPhrase::None => parts.extend(
             key.expiry
                 .as_ref()
@@ -251,11 +251,8 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
 /// Why the key row points at another area's issue: once the active key is
 /// known, a finding about its files keeps the key from loading; an issue
 /// earlier in the chain keeps the key from being read at all.
-fn format_unchecked_key(context: &TextContext<'_>) -> String {
-    let stopped = |id: CheckId| {
-        (context.checks().iter()).any(|check| check.id == id && check.points_at_issue())
-    };
-    match stopped(CheckId::KeyPair) && !stopped(CheckId::KeyMember) {
+fn format_unchecked_key(key: &DoctorKeySummary) -> String {
+    match key.unloadable {
         true => "private key can't be used".to_string(),
         false => UNCHECKED.to_string(),
     }

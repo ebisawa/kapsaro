@@ -36,12 +36,14 @@ fn keyless() -> DoctorKeySummary {
         member_handle: None,
         kid: None,
         expiry: None,
+        unloadable: false,
     }
 }
 
 /// A private key file others can read, which keeps key.pair from loading it.
 fn exposed_private_key() -> Parts {
     let mut parts = Parts::alice();
+    parts.key.unloadable = true;
     parts.workspaces = vec![workspace(
         PROJECT,
         ReaderRole::Active,

@@ -62,6 +62,7 @@ fn actions_of(check: &DoctorCheck) -> Vec<DoctorAction> {
         member_handle: None,
         kid: None,
         expiry: None,
+        unloadable: false,
     };
     let options = CommandOptions::derive(&DoctorSelection::default(), None);
     let context = RemedyContext {

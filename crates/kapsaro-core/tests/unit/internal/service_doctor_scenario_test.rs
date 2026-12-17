@@ -90,6 +90,7 @@ fn assemble(checks: Vec<DoctorCheck>) -> (Vec<DoctorIssue>, Vec<DoctorNote>) {
         member_handle: Some(ALICE.to_string()),
         kid: Some(kid_of(ALICE)),
         expiry: None,
+        unloadable: false,
     };
     let options = CommandOptions::derive(&DoctorSelection::default(), None);
     assemble_issues(&AssemblyInput {
@@ -1580,6 +1581,30 @@ fn test_missing_member_keys_beside_a_trust_store_is_one_key_issue() {
     });
     assert_eq!(issue.actions, vec![run(&["kapsaro", "join"])]);
     assert!(is_blocked(&report, CheckId::DeviceTrustStore));
+}
+
+/// A key file others can read keeps a known active key from loading, which
+/// the key summary says on its own.
+#[test]
+fn test_exposed_private_key_leaves_the_known_key_unloadable() {
+    let scene = Scene::new(&[ALICE]);
+    set_mode(&scene.private_key_path(ALICE), 0o640);
+
+    let report = scene.run(ALICE);
+
+    assert!(report.key().unloadable);
+}
+
+/// With no key directory for the reader no active key is known, so the key
+/// is not called unloadable.
+#[test]
+fn test_missing_member_keys_leave_no_known_key_to_be_unloadable() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    fs::remove_dir_all(scene.keys_dir().join(ALICE)).unwrap();
+
+    let report = scene.run(ALICE);
+
+    assert!(!report.key().unloadable);
 }
 
 /// A key in the environment that cannot be loaded is key.env's must fix

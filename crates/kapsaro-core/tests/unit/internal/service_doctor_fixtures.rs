@@ -52,6 +52,7 @@ use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
 use crate::test_utils::{
     add_member_to_keystore, load_fixture_public_key, restrict_local_state_file,
     setup_member_key_context, setup_member_key_context_at, setup_test_workspace_from_fixtures,
+    ALICE_MEMBER_HANDLE,
 };
 use tempfile::TempDir;
 
@@ -135,6 +136,20 @@ impl Scene {
         let kid = Kid::from_canonical(kid.to_string()).unwrap();
         let file = get_private_key_file_path_from_root(&self.keys_dir(), &handle, &kid);
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    /// Make the key `kid` the one active in `member`'s keystore.
+    pub(crate) fn activate_key(&self, member: &str, kid: &str) {
+        set_active_kid(member, kid, &self.keys_dir()).unwrap();
+    }
+
+    /// Break the public key file of `member`'s key `kid` in their keystore,
+    /// which a read of the keystore cannot load any more.
+    pub(crate) fn break_public_key(&self, member: &str, kid: &str) {
+        let handle = MemberHandle::try_from(member).unwrap();
+        let kid = Kid::from_canonical(kid.to_string()).unwrap();
+        let file = get_public_key_file_path_from_root(&self.keys_dir(), &handle, &kid);
+        fs::write(file, "not a public key").unwrap();
     }
 
     /// The public key `member` reads with: the one active in the keystore.
@@ -515,6 +530,59 @@ pub(crate) fn relabel_wrap_suite(wrap: &mut KvWrap, kid: &str) {
     };
     item.alg = other.as_str().to_string();
     item.enc = encode_base64url_nopad(&vec![7; size]);
+}
+
+/// A workspace where a store encrypted for bob's second key, which
+/// members/active lists for bob, is read by bob with his first key. `broken`
+/// breaks the public key file of the second key in bob's keystore.
+pub(crate) fn scene_with_listed_second_key(member: &str, broken: bool) -> (Scene, String) {
+    let scene = Scene::new(&[ALICE_MEMBER_HANDLE, member]);
+    scene.approve(member, ALICE_MEMBER_HANDLE);
+    let first = kid_of(member);
+    let second = scene.add_key(member);
+    scene.activate_key(member, &second);
+    scene.write_store(
+        "default",
+        ALICE_MEMBER_HANDLE,
+        &[ALICE_MEMBER_HANDLE, member],
+    );
+    scene.activate_key(member, &first);
+    scene.list_key(member, &second);
+    if broken {
+        scene.break_public_key(member, &second);
+    }
+    (scene, second)
+}
+
+/// A workspace where bob signs a store with a second key that members/active
+/// lists for him, and bob's keystore holds it with a public key file `broken`
+/// or not. Bob reads with his first key.
+pub(crate) fn scene_with_listed_signer_key(member: &str, broken: bool) -> (Scene, String) {
+    let scene = Scene::new(&[ALICE_MEMBER_HANDLE, member]);
+    scene.approve(member, ALICE_MEMBER_HANDLE);
+    let second = scene.add_key(member);
+    scene.list_key(member, &second);
+    let recipients = [ALICE_MEMBER_HANDLE, member];
+    scene.write_store_signed_with("default", (member, &second), &recipients);
+    if broken {
+        scene.break_public_key(member, &second);
+    }
+    (scene, second)
+}
+
+/// A workspace where a store is signed by a former key of bob's that
+/// members/active no longer lists, and bob's keystore holds it with a public
+/// key file `broken` or not. Nobody is approved, as the approval record is
+/// signed with the key that is broken.
+pub(crate) fn scene_with_former_signer(member: &str, broken: bool) -> (Scene, String) {
+    let scene = Scene::new(&[ALICE_MEMBER_HANDLE, member]);
+    let former = scene.rotate_key(member);
+    let recipients = [ALICE_MEMBER_HANDLE, member];
+    scene.write_store_signed_with("default", (member, &former), &recipients);
+    if broken {
+        scene.break_public_key(member, &former);
+    }
+    (scene, former)
 }
 
 pub(crate) fn run(argv: &[&str]) -> DoctorAction {

@@ -64,6 +64,7 @@ fn derive_member_code(issue: &MemberIssue) -> &'static str {
         MemberIssue::NotApproved { .. } => "members_not_approved",
         MemberIssue::ApprovalRequired { .. } => "approval_required",
         MemberIssue::ApprovalConflict { .. } => "approval_conflict",
+        MemberIssue::ReaderKeyUnreadable { .. } => "reader_key_unreadable",
     }
 }
 

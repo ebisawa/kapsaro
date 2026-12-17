@@ -285,6 +285,9 @@ pub enum MemberIssue {
         member: DoctorMemberKey,
         recorded: String,
     },
+    /// A key the reader's keystore holds under the reader's handle cannot be
+    /// read or disagrees with its file, so reads of the stores naming it fail.
+    ReaderKeyUnreadable { key: DoctorMemberKey },
 }
 
 impl MemberIssue {
@@ -304,13 +307,14 @@ impl MemberIssue {
             | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. }
             | Self::ApprovalRequired { .. }
-            | Self::ApprovalConflict { .. } => Severity::MustFix,
+            | Self::ApprovalConflict { .. }
+            | Self::ReaderKeyUnreadable { .. } => Severity::MustFix,
         }
     }
 
     pub fn stage(&self) -> IssueStage {
         match self {
-            Self::NotAMember => IssueStage::Key,
+            Self::NotAMember | Self::ReaderKeyUnreadable { .. } => IssueStage::Key,
             Self::IncomingMembersPending { .. }
             | Self::AwaitingApproval { .. }
             | Self::NotApproved { .. }
@@ -335,7 +339,8 @@ impl MemberIssue {
             | Self::IncomingMemberFileInvalid { .. }
             | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. }
-            | Self::ApprovalRequired { .. } => true,
+            | Self::ApprovalRequired { .. }
+            | Self::ReaderKeyUnreadable { .. } => true,
             Self::NoActiveMembers { .. }
             | Self::IncomingMembersPending { .. }
             | Self::AwaitingApproval { .. }

@@ -200,15 +200,36 @@ pub(super) fn check_store_signer(
     };
     let judgment = ActiveMemberSnapshot::new(by_kid)
         .judge_handle_match(&store.proof.kid, &store.proof.member_handle);
-    let refused = matches!(judgment, CurrentMemberMatch::MemberHandleMismatch { .. });
-    let own_signature = matches!(judgment, CurrentMemberMatch::Missing)
-        && reader.is_some_and(|reader| reader.signs(store));
-    let check = build_signer_check(&store.name, store.signer(), judgment);
+    let missing = matches!(judgment, CurrentMemberMatch::Missing);
+    let conflicting = matches!(judgment, CurrentMemberMatch::MemberHandleMismatch { .. });
+    let owned = match reader.filter(|_| missing) {
+        Some(reader) => reader.signs(store),
+        None => Ok(false),
+    };
+    let mut check = build_signer_check(&store.name, store.signer(), judgment);
+    // A read fails on a signer key of the reader's that the keystore cannot
+    // vouch for, whoever else reads and whatever is re-encrypted.
+    let (own_signature, unreadable) = match owned {
+        Ok(own) => (own, false),
+        Err(error) => {
+            check = append_reason(check, &format_one_line(error.format_user_message()));
+            (false, true)
+        }
+    };
+    let refused = unreadable || conflicting;
     let read = (check.issue_kind().is_none() || own_signature).then_some(());
     SignerReading {
         gate: log.record_gate(check, read),
         refused,
     }
+}
+
+fn append_reason(check: DoctorCheck, addition: &str) -> DoctorCheck {
+    let reason = match check.reason_line() {
+        Some(line) => format!("{line}; {addition}"),
+        None => addition.to_string(),
+    };
+    check.with_reason(reason)
 }
 
 pub(super) fn build_signer_check(

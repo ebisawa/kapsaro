@@ -203,6 +203,7 @@ fn build_member_subjects<'a>(
             .chain(stores.iter().map(|name| build_store_subject(name)))
             .collect(),
         MemberIssue::ApprovalConflict { member, .. } => vec![build_member_key_subject(member)],
+        MemberIssue::ReaderKeyUnreadable { key } => vec![build_member_key_subject(key)],
     }
 }
 

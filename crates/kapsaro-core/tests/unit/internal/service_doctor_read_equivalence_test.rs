@@ -19,7 +19,10 @@ use crate::service::artifact::list_workspace_encrypted_artifacts_at;
 use crate::service::artifact::verified::VerifiedEncArtifact;
 use crate::service::doctor::local::{collect_local_state, LocalInput};
 use crate::service::doctor::reader::StoreReach;
-use crate::service::doctor::service_doctor_fixtures::{kid_of, relabel_wrap_suite, Scene};
+use crate::service::doctor::service_doctor_fixtures::{
+    kid_of, relabel_wrap_suite, scene_with_former_signer, scene_with_listed_second_key,
+    scene_with_listed_signer_key, Scene,
+};
 use crate::service::doctor::types::DoctorCheckLog;
 use crate::service::kv::VerifiedKvEncArtifact;
 use crate::service::operation::OperationOptions;
@@ -236,6 +239,12 @@ fn build_states() -> Vec<State> {
     let former = listed_former.rotate_key(BOB);
     listed_former.list_key(BOB, &former);
     listed_former.write_store_signed_with(STORE, (BOB, &former), &[ALICE, BOB]);
+    let second_key = scene_with_listed_second_key(BOB, false).0;
+    let second_key_broken = scene_with_listed_second_key(BOB, true).0;
+    let listed_signer = scene_with_listed_signer_key(BOB, false).0;
+    let listed_signer_broken = scene_with_listed_signer_key(BOB, true).0;
+    let former_signer = scene_with_former_signer(BOB, false).0;
+    let former_signer_broken = scene_with_former_signer(BOB, true).0;
     vec![
         state("fresh", fresh, [true, true, true, true]),
         state("approved", approved, [true, true, true, true]),
@@ -321,6 +330,36 @@ fn build_states() -> Vec<State> {
             "signed by the reader's former key, listed as the active key",
             listed_former,
             [true, true, false, true],
+        ),
+        state(
+            "encrypted for another key of the reader's, listed as theirs",
+            second_key,
+            [true, true, false, false],
+        ),
+        state(
+            "encrypted for another key of the reader's whose file is broken",
+            second_key_broken,
+            [false, false, false, false],
+        ),
+        state(
+            "signed by another key of the reader's, listed as theirs",
+            listed_signer,
+            [true, true, false, true],
+        ),
+        state(
+            "signed by another key of the reader's whose file is broken",
+            listed_signer_broken,
+            [false, false, false, true],
+        ),
+        state(
+            "signed by the reader's former key, which the keystore reads",
+            former_signer,
+            [true, true, false, false],
+        ),
+        state(
+            "signed by the reader's former key whose file is broken",
+            former_signer_broken,
+            [false, false, false, false],
         ),
     ]
 }

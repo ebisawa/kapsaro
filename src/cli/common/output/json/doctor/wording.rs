@@ -162,6 +162,13 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
             ),
             "Reads refuse the stores that use this key until the record and members/active agree.",
         ),
+        MemberIssue::ReaderKeyUnreadable { key } => build_issue_text(
+            "A key in your keystore can't be read",
+            format!(
+                "Your keystore holds the key {} of {} but can't read it, so reads of the stores naming it fail until the key files are repaired.",
+                key.kid, key.member_handle
+            ),
+        ),
         MemberIssue::ApprovalRequired { members, .. } => build_issue_text(
             format!(
                 "This runner hasn't approved {}",

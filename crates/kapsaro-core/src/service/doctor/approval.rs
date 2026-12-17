@@ -8,10 +8,12 @@ use crate::feature::trust::judgment::{KnownKeyCache, KnownKeyMatch, TrustIdentit
 use crate::model::public_key::PublicKey;
 use crate::model::trust_store::KnownKey;
 use crate::service::trust::VerifiedLocalTrustStore;
+use crate::Result;
 
 use super::catalog::CheckId;
 use super::ci::DoctorStrictKeyChecking;
 use super::finding::{DoctorMemberKey, MemberIssue};
+use super::format_one_line;
 use super::keyring::ReaderKeyring;
 use super::members::MemberFiles;
 use super::reader::{DoctorKeySource, ReaderRole};
@@ -87,6 +89,36 @@ struct KeyJudgment {
     unapproved: Vec<DoctorMemberKey>,
     /// Active members whose kid the record holds under another handle.
     conflicting: Vec<(DoctorMemberKey, String)>,
+    /// Active members' keys a read cannot judge as the reader's own or not:
+    /// the keystore holds them under the reader's handle but cannot read them,
+    /// with the error a read fails on.
+    unreadable: Vec<(DoctorMemberKey, String)>,
+}
+
+impl KeyJudgment {
+    fn is_empty(&self) -> bool {
+        self.unapproved.is_empty() && self.conflicting.is_empty() && self.unreadable.is_empty()
+    }
+
+    /// Judge a key the record does not hold under another handle: a read
+    /// takes it for the reader's own, never asking about it, fails on it, or
+    /// asks about it when `asked`.
+    fn judge_ownership(
+        &mut self,
+        key: DoctorMemberKey,
+        identity: &TrustIdentity,
+        input: &ApprovalInput<'_>,
+        asked: bool,
+    ) {
+        match is_reader_key(input, identity) {
+            Err(error) => {
+                let reason = format_one_line(error.format_user_message());
+                self.unreadable.push((key, reason));
+            }
+            Ok(false) if asked => self.unapproved.push(key),
+            Ok(_) => {}
+        }
+    }
 }
 
 /// members.approval: the active members' keys the reader's approval record
@@ -100,7 +132,8 @@ struct KeyJudgment {
 /// either key. A reader waiting to join is accepted by the members rather
 /// than the other way round, so only a conflict, which stops a read of a
 /// store that still lists them, is judged for them. The reader's own keys
-/// are trusted as their own and never asked about.
+/// are trusted as their own and never asked about; a key of theirs the
+/// keystore cannot read fails every read of the stores naming it.
 pub(super) fn check_members_approval(
     log: &mut DoctorCheckLog,
     input: &ApprovalInput<'_>,
@@ -115,10 +148,7 @@ pub(super) fn check_members_approval(
     let incoming = input.role == ReaderRole::Incoming;
     let asks = !incoming && !input.strict.skips_review();
     let judgment = evaluate_member_keys(input.files.active_keys(), input, known_keys, asks);
-    match (
-        judgment.unapproved.is_empty() && judgment.conflicting.is_empty(),
-        incoming,
-    ) {
+    match (judgment.is_empty(), incoming) {
         (false, _) => Ok(record_holds(log, judgment, input)),
         (true, true) => {
             let message = "Approvals are judged once the reader has joined";
@@ -159,8 +189,9 @@ fn record_nothing_held(
 
 /// Match every active member's key against the record as a read matches
 /// it. A conflict stops a read whoever holds the key, the reader included;
-/// a missing approval is asked about only for keys a read does not take for
-/// the reader's own, and only when reads ask at all.
+/// any other key is first taken for the reader's own or not, which a read
+/// does for every key, and a missing approval is asked about only for keys
+/// that are not, and only when reads ask at all.
 fn evaluate_member_keys<'a>(
     active: impl Iterator<Item = &'a PublicKey>,
     input: &ApprovalInput<'_>,
@@ -180,28 +211,25 @@ fn evaluate_member_keys<'a>(
             kid: member.protected.kid.clone(),
         };
         match cache.judge_identity_match(&identity) {
-            KnownKeyMatch::Exact => {}
             KnownKeyMatch::MemberHandleMismatch {
                 known_member_handle,
             } => judgment
                 .conflicting
                 .push((key, known_member_handle.into_string())),
-            KnownKeyMatch::Missing if asks && !is_reader_key(input, &identity) => {
-                judgment.unapproved.push(key);
-            }
-            KnownKeyMatch::Missing => {}
+            KnownKeyMatch::Exact => judgment.judge_ownership(key, &identity, input, false),
+            KnownKeyMatch::Missing => judgment.judge_ownership(key, &identity, input, asks),
         }
     }
     judgment
 }
 
-/// Whether a read takes the key for the reader's own. A reader whose keys
-/// did not load makes no read to match against, so only their handle is
-/// left to tell their keys by.
-fn is_reader_key(input: &ApprovalInput<'_>, identity: &TrustIdentity) -> bool {
+/// Whether a read takes the key for the reader's own, or fails on it. A
+/// reader whose keys did not load makes no read to match against, so only
+/// their handle is left to tell their keys by.
+fn is_reader_key(input: &ApprovalInput<'_>, identity: &TrustIdentity) -> Result<bool> {
     match input.reader {
         Some(reader) => reader.owns(identity),
-        None => input.owner == Some(identity.member_handle()),
+        None => Ok(input.owner == Some(identity.member_handle())),
     }
 }
 
@@ -214,6 +242,11 @@ fn record_holds(
     for (member, recorded) in judgment.conflicting {
         let kid = member.kid.clone();
         let issue = log.record(build_conflict_check(member, recorded));
+        reading.hold([kid], issue, false);
+    }
+    for (key, reason) in judgment.unreadable {
+        let kid = key.kid.clone();
+        let issue = log.record(build_unreadable_check(key, reason));
         reading.hold([kid], issue, false);
     }
     if !judgment.unapproved.is_empty() {
@@ -236,6 +269,16 @@ fn build_conflict_check(member: DoctorMemberKey, recorded: String) -> DoctorChec
         MemberIssue::ApprovalConflict { member, recorded },
         DoctorSubject::General("members/active".to_string()),
         "The local approval record holds an active member's key under another handle",
+    )
+    .with_reason(reason)
+}
+
+fn build_unreadable_check(key: DoctorMemberKey, reason: String) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::MembersApproval,
+        MemberIssue::ReaderKeyUnreadable { key },
+        DoctorSubject::General("members/active".to_string()),
+        "A key in the reader's keystore cannot be read",
     )
     .with_reason(reason)
 }

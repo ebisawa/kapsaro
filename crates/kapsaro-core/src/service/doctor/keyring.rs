@@ -62,18 +62,24 @@ impl ReaderKeyring {
     }
 
     /// Whether a read takes the store's signer for the reader's own key. A
-    /// signer it cannot judge is not, since the read fails on it.
-    pub(super) fn signs(&self, store: &StoreReading) -> bool {
+    /// store without a signer key, or whose signer has no identity, has no
+    /// key of the reader's. Fails where the read fails on the signer.
+    pub(super) fn signs(&self, store: &StoreReading) -> Result<bool> {
         let Some(public_key) = store.proof.signer_public_key.as_ref() else {
-            return false;
+            return Ok(false);
         };
-        TrustIdentity::from_public_key(public_key).is_ok_and(|identity| self.owns(&identity))
+        match TrustIdentity::from_public_key(public_key) {
+            Ok(identity) => self.owns(&identity),
+            Err(_) => Ok(false),
+        }
     }
 
     /// Whether a read takes the key `identity` names for the reader's own,
-    /// which it never asks to approve. An identity it cannot judge is not.
-    pub(super) fn owns(&self, identity: &TrustIdentity) -> bool {
-        self.self_trust.contains_identity(identity).unwrap_or(false)
+    /// which it never asks to approve. Fails where the keystore holds the key
+    /// under the reader's handle but cannot read it or finds it contradicting
+    /// itself, which fails the read.
+    pub(super) fn owns(&self, identity: &TrustIdentity) -> Result<bool> {
+        self.self_trust.contains_identity(identity)
     }
 
     /// Whether a read finds a key of the reader's for the wrap the store

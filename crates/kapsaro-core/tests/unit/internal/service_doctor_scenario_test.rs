@@ -29,7 +29,8 @@ use super::secrets::{
 };
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
-    kid_of, member_key, reader_keyring, relabel_wrap_suite, run, Scene,
+    kid_of, member_key, reader_keyring, relabel_wrap_suite, run, scene_with_former_signer,
+    scene_with_listed_signer_key, Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
@@ -1644,4 +1645,71 @@ fn test_blocked_check_is_not_checked() {
         .unwrap();
     assert_eq!(pair.outcome, CheckOutcome::NotChecked);
     assert!(pair.is_blocked());
+}
+
+/// The actions every issue of the report offers, flattened.
+fn collect_actions(report: &DoctorReport) -> Vec<&DoctorAction> {
+    (report.issues().iter())
+        .flat_map(|issue| issue.actions.iter())
+        .collect()
+}
+
+/// A key of the reader's own that the keystore cannot read fails every read
+/// of a store naming it, which approving or re-encrypting does not help: it
+/// is its own must fix, store.reader points at it, and nothing is offered
+/// that would not mend it.
+#[test]
+fn test_key_of_the_reader_their_keystore_cannot_read_is_one_unreadable_key_issue() {
+    let (scene, second) = scene_with_listed_signer_key(BOB, true);
+
+    let report = scene.run(BOB);
+
+    let key = DoctorMemberKey {
+        member_handle: BOB.to_string(),
+        kid: second,
+    };
+    let unreadable = (report.issues().iter())
+        .find(|issue| issue.kind == MemberIssue::ReaderKeyUnreadable { key: key.clone() }.into())
+        .unwrap_or_else(|| panic!("{:#?}", report.issues()));
+    assert_eq!(unreadable.severity(), Severity::MustFix);
+    assert!(unreadable.actions.is_empty());
+    assert_eq!(find_approval_issue(&report), None);
+    assert!(is_blocked(&report, CheckId::StoreReader));
+    let rewrap = run(&["kapsaro", "rewrap"]);
+    assert!(!collect_actions(&report).contains(&&rewrap));
+    assert_prerequisites_honored(&report);
+}
+
+/// The same key, readable, is the reader's own and nothing to approve.
+#[test]
+fn test_listed_key_of_the_reader_their_keystore_reads_is_not_asked_about() {
+    let (scene, _) = scene_with_listed_signer_key(BOB, false);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(find_approval_issue(&report), None);
+    assert!(!is_blocked(&report, CheckId::StoreReader));
+}
+
+/// A store signed by a former key of the reader's, which a read takes for
+/// theirs while the keystore vouches for it, is accepted by `rewrap
+/// --allow-non-member`; once the keystore cannot read that key a read refuses
+/// the store, so nothing is offered to re-encrypt it.
+#[test]
+fn test_former_key_signer_is_rewrapped_only_while_the_keystore_vouches_for_it() {
+    let allow = run(&["kapsaro", "rewrap", "--allow-non-member"]);
+    let vouched = scene_with_former_signer(BOB, false).0.run(BOB);
+    let broken = scene_with_former_signer(BOB, true).0.run(BOB);
+
+    assert!(collect_actions(&vouched).contains(&&allow));
+    assert!(!collect_actions(&broken).contains(&&allow));
+    let refused = (broken.issues().iter())
+        .find(|issue| {
+            matches!(
+                issue.kind,
+                DoctorIssueKind::Secrets(SecretIssue::SignerNotActive { .. })
+            )
+        })
+        .unwrap_or_else(|| panic!("{:#?}", broken.issues()));
+    assert!(refused.actions.is_empty());
 }

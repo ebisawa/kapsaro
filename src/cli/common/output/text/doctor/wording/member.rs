@@ -61,6 +61,7 @@ pub(super) fn build_member_wording(
         MemberIssue::ApprovalConflict { member, recorded } => {
             build_approval_conflict_wording(context, member, recorded)
         }
+        MemberIssue::ReaderKeyUnreadable { key } => build_unreadable_key_wording(context, key),
     }
 }
 
@@ -200,6 +201,22 @@ fn build_approval_conflict_wording(
     IssueWording::new(format!("You approved {member}'s key as {recorded}'s"))
         .explain("kapsaro won't read stores that use this key until you confirm whose it is.")
         .phrase(format!("{member}'s key approved as {recorded}'s"))
+}
+
+/// A key of the reader's own that their keystore can't read; reads of every
+/// store that names it fail until its files are repaired.
+fn build_unreadable_key_wording(
+    context: &WordingContext<'_>,
+    key: &DoctorMemberKey,
+) -> IssueWording {
+    let member = context.name(&key.member_handle);
+    let kid = format_kid_display_text(&key.kid, KidDisplayFallback::Sanitized);
+    IssueWording::new("A key in your keystore can't be read")
+        .explain(format!(
+            "kapsaro can't read {member}'s key below, so reads of the stores\n\
+             that use it fail until its files are repaired:\n{kid}"
+        ))
+        .phrase(format!("{member}'s key in the keystore unreadable"))
 }
 
 /// Keys a runner reading with strict key checking stops at; it has no prompt

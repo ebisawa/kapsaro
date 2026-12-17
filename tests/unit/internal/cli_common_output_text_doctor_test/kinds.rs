@@ -109,6 +109,7 @@ fn member_kinds() -> Vec<MemberIssue> {
             member: alice(),
             recorded: "mallory".into(),
         },
+        MemberIssue::ReaderKeyUnreadable { key: alice() },
     ]
 }
 

@@ -47,7 +47,7 @@ fn test_signature_alg_check_reports_ed25519_as_information() {
 fn test_store_algorithms_reports_the_signature_and_wraps_of_a_verified_store() {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", ALICE, &[ALICE, BOB]);
-    let store = scene.read_store("default");
+    let store = scene.load_store("default");
     let mut log = DoctorCheckLog::new();
 
     check_store_algorithms(&mut log, &store);

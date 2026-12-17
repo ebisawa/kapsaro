@@ -159,7 +159,7 @@ pub(super) fn check_store_integrity(
     if let Some(blockers) = find_unusable_blockers(log.checks(), &[artifact.path()]) {
         return log.record_blocked(CheckId::StoreIntegrity, subject, blockers);
     }
-    match read_store(artifact) {
+    match load_store(artifact) {
         Ok(store) => {
             let message = "Store reads and its signature is valid";
             log.record_gate(
@@ -189,11 +189,11 @@ pub(super) fn record_unread_store(log: &mut DoctorCheckLog, store: &str, blocker
     }
 }
 
-fn read_store(artifact: &ArtifactRef) -> Result<StoreReading> {
+fn load_store(artifact: &ArtifactRef) -> Result<StoreReading> {
     let content = load_artifact_content(artifact)?;
     let proof = verify_artifact_signature(&content)?;
     let evidence = artifact_recipient_evidence(&content)?;
-    let (wrap_algs, removed) = read_wrap_header(&content)?;
+    let (wrap_algs, removed) = extract_wrap_header(&content)?;
     Ok(StoreReading {
         name: artifact.name().to_string(),
         path: artifact.path().to_path_buf(),
@@ -207,7 +207,7 @@ fn read_store(artifact: &ArtifactRef) -> Result<StoreReading> {
 
 /// The suites the wrap items declare, and how many removed recipients the
 /// store records.
-fn read_wrap_header(content: &EncContent) -> Result<(Vec<WrapAlgEntry>, usize)> {
+fn extract_wrap_header(content: &EncContent) -> Result<(Vec<WrapAlgEntry>, usize)> {
     let (wrap, removed) = match content {
         EncContent::FileEnc(content) => {
             let protected = content.parse()?.protected;

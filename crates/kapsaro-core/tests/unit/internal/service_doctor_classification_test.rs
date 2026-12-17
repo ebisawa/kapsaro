@@ -820,7 +820,7 @@ fn approval_row_with_stores(
 fn held_store() -> crate::service::doctor::secrets::StoreReading {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", BOB, &[ALICE, BOB]);
-    scene.read_store("default")
+    scene.load_store("default")
 }
 
 fn member_rows() -> Vec<Row> {
@@ -1193,10 +1193,10 @@ fn store_reader_row(
     grade: Grade,
     setup: ReaderSetup,
 ) -> Row {
-    let store = scene.read_store("default");
+    let store = scene.load_store("default");
     let approval = match setup.approved {
         true => Ok(ApprovalReading::default()),
-        false => judge_unapproved(&setup, scene.read_store("default")),
+        false => judge_unapproved(&setup, scene.load_store("default")),
     };
     let kid = Ok(kid_of(setup.reader));
     let input = StoreReaderInput {

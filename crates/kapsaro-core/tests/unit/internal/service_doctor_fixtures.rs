@@ -155,7 +155,7 @@ impl Scene {
     }
 
     /// Read and verify the store `name` as store.integrity reads it.
-    pub(in crate::service::doctor) fn read_store(&self, name: &str) -> StoreReading {
+    pub(in crate::service::doctor) fn load_store(&self, name: &str) -> StoreReading {
         let workspace = WorkspaceAccess::open(&self.workspace, WorkspaceKind::Regular).unwrap();
         let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
         let file = format!("{name}.kvenc");

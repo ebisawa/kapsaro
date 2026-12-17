@@ -78,11 +78,11 @@ fn test_doctor_text_exposed_private_key_is_one_issue_two_rows_point_at() {
             "  \u{2717} Your key      alice \u{b7} private key can't be used       \u{2192} 1",
             "  \u{2713} Members       2 active",
             "  \u{2713} Secrets       1 store \u{b7} every member can read it",
-            "  \u{2717} This device   a private key can be read by others     \u{2192} 1",
+            "  \u{2717} This device   a private key is open to others         \u{2192} 1",
             "",
             "  Must fix",
-            "  1  Your private key can be read by other users",
-            "     kapsaro refuses to use a private key others can read.",
+            "  1  Your private key is open to other users",
+            "     kapsaro refuses to use a private key others can read or write.",
             "     Run     chmod -- go-rwx ~/.config/kapsaro/keys/alice/ALICEKID/private.json",
         ])
     );

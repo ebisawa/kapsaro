@@ -30,9 +30,9 @@ const WORKSPACE_INCOMPLETE: FixedWording = FixedWording::new("The workspace is i
 /// The file is named by the chmod offered with it; a key directory path in
 /// the title would not fit an 80-column terminal.
 const PRIVATE_KEY_FILE_EXPOSED: FixedWording =
-    FixedWording::new("Your private key can be read by other users")
-        .explain("kapsaro refuses to use a private key others can read.")
-        .phrase("a private key can be read by others");
+    FixedWording::new("Your private key is open to other users")
+        .explain("kapsaro refuses to use a private key others can read or write.")
+        .phrase("a private key is open to others");
 const RESIDUE_PRECONDITION: &str =
     "Check that no other kapsaro command is running before you remove it.";
 const LOCAL_STATE: &str = "its local state";

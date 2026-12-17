@@ -290,8 +290,8 @@ fn format_device_text(issue: &DeviceIssue) -> IssueText {
             "Local state should be reachable by you alone.",
         ),
         DeviceIssue::PrivateKeyFileExposed { path } => build_issue_text(
-            format!("{} can be read by other users", path.display()),
-            "kapsaro refuses to use a private key others can read.",
+            format!("{} is open to other users", path.display()),
+            "kapsaro refuses to use a private key others can read or write.",
         ),
         DeviceIssue::AncestorWritable { path } => build_issue_text(
             format!("{} can be written by other users", path.display()),

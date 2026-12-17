@@ -17,6 +17,7 @@ use crate::service::artifact::{load_artifact_content, ArtifactRef};
 use crate::Result;
 
 use super::finding::DoctorMemberKey;
+use super::reader::recipient_kids_include;
 use super::types::DoctorSubject;
 
 /// One store as store.integrity read and verified it.
@@ -51,9 +52,7 @@ impl StoreReading {
 
     /// Whether the store is encrypted for the key `kid` names.
     pub(super) fn lists_recipient(&self, kid: &str) -> bool {
-        self.recipient_kids()
-            .iter()
-            .any(|recipient| recipient == kid)
+        recipient_kids_include(self.recipient_kids(), kid)
     }
 
     /// Whether the store is signed with or encrypted for the key `kid`

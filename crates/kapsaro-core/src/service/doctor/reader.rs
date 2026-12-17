@@ -112,8 +112,13 @@ impl StoreFacts {
     /// member holding it can read the store also depends on their own
     /// approvals, which only the reader's are known for.
     pub(crate) fn lists_recipient(&self, kid: &str) -> bool {
-        self.recipient_kids.iter().any(|recipient| recipient == kid)
+        recipient_kids_include(&self.recipient_kids, kid)
     }
+}
+
+/// Whether `recipient_kids` names the key `kid` names.
+pub(super) fn recipient_kids_include(recipient_kids: &[String], kid: &str) -> bool {
+    recipient_kids.iter().any(|recipient| recipient == kid)
 }
 
 /// One opened workspace as the reader's issues see it.

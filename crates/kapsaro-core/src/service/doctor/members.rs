@@ -150,7 +150,7 @@ pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
         "Member directories could not be listed",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// The documents of one status directory that verified, and for each that did

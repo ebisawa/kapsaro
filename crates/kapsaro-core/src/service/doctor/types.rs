@@ -6,6 +6,8 @@
 
 use std::borrow::Cow;
 
+use crate::Error;
+
 use super::catalog::CheckId;
 use super::finding::{DoctorArea, DoctorFinding, DoctorIssueKind, DoctorNoteKind, Severity};
 use super::issues::{DoctorIssue, DoctorNote};
@@ -202,6 +204,12 @@ impl DoctorCheck {
     pub fn with_rule(mut self, rule: Option<&str>) -> Self {
         self.rule = rule.map(ToOwned::to_owned);
         self
+    }
+
+    /// Name the rule `error` points the reader to, as every check that an
+    /// error stopped names it.
+    pub(crate) fn with_error_rule(self, error: &Error) -> Self {
+        self.with_rule(select_error_rule(error))
     }
 
     pub fn area(&self) -> DoctorArea {
@@ -553,4 +561,10 @@ impl DoctorReport {
         let kind = self.targets.get(target)?.kind;
         (kind != DoctorTargetKind::LocalState).then_some(target)
     }
+}
+
+/// The rule a check stopped by `error` names: the recovery the error offers,
+/// or else the rule it broke.
+pub(crate) fn select_error_rule(error: &Error) -> Option<&str> {
+    error.recovery().or_else(|| error.rule())
 }

@@ -154,8 +154,7 @@ fn resolve_given_owner(
 
 fn build_owner_fault(error: &Error) -> GivenOwnerFault {
     GivenOwnerFault::Check(Box::new(
-        build_owner_unresolvable_check(error.format_user_message())
-            .with_rule(error.recovery().or_else(|| error.rule())),
+        build_owner_unresolvable_check(error.format_user_message()).with_error_rule(error),
     ))
 }
 
@@ -213,7 +212,7 @@ pub(super) fn build_unusable_keystore_check(keystore_root: &Path, error: &Error)
         "Keystore could not be opened",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// Name the reader from the given handle, or from the keystore when it holds
@@ -402,7 +401,7 @@ pub(super) fn build_uninspectable_member_check(owner: &MemberHandle, error: &Err
         "The reader's key directory holds entries kapsaro cannot vouch for",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 pub(super) fn build_missing_active_key_check(owner: &MemberHandle) -> DoctorCheck {
@@ -516,7 +515,7 @@ pub(super) fn build_unloadable_key_pair_check(path: &Path, error: &Error) -> Doc
         "Active key pair cannot be loaded",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// key.env: whether KAPSARO_PRIVATE_KEY decrypts to a key document that

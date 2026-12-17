@@ -199,7 +199,7 @@ pub(super) fn build_unresolvable_workspace_check(error: &Error) -> DoctorCheck {
         "Workspace could not be resolved",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// Two selections that could not be compared might be one directory checked twice.
@@ -211,7 +211,7 @@ pub(super) fn build_identity_unknown_check(error: &Error) -> DoctorCheck {
         "Workspace selections could not be compared",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// The workspace workspace.target opened, or the check `id` filed as not run

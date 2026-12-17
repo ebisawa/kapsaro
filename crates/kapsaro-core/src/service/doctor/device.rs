@@ -37,7 +37,7 @@ use super::files::{
 };
 use super::finding::{DeviceIssue, DoctorNoteKind, TrustStoreFault};
 use super::format_one_line;
-use super::types::{DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{select_error_rule, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
 const LOCAL_STATE: &str = "local state";
 
@@ -69,11 +69,10 @@ pub(super) fn check_device_home<'a>(
 /// when the failure came from the filesystem.
 fn build_unresolvable_home_check(error: &Error) -> DoctorCheck {
     let rule = match error.kind() {
-        ErrorKind::Io | ErrorKind::InvalidOperation => error
-            .recovery()
-            .or_else(|| error.rule())
-            .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
-        _ => error.recovery().or_else(|| error.rule()),
+        ErrorKind::Io | ErrorKind::InvalidOperation => {
+            select_error_rule(error).or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY))
+        }
+        _ => select_error_rule(error),
     };
     DoctorCheck::issue(
         CheckId::DeviceHome,
@@ -229,7 +228,7 @@ pub(super) fn build_configuration_check(path: &Path, loaded: crate::Result<()>) 
             "Configuration could not be loaded",
         )
         .with_reason(format_one_line(error.format_user_message()))
-        .with_rule(error.recovery().or_else(|| error.rule())),
+        .with_error_rule(&error),
     }
 }
 
@@ -333,7 +332,7 @@ pub(super) fn build_trust_store_failure_check(path: &Path, error: &Error) -> Doc
         "Local trust store cannot be verified",
     )
     .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
 /// Tell why the store could not be verified, by the recovery route the error

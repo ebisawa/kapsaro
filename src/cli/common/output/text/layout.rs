@@ -119,6 +119,11 @@ pub(crate) fn escape_field(value: &str) -> String {
         .collect()
 }
 
+/// The KEM and signing algorithms of one key on a single line.
+pub(crate) fn format_algorithm_pair(kem: &str, sig: &str) -> String {
+    format!("{kem} + {sig}")
+}
+
 pub(crate) fn visible_width(value: &str) -> usize {
     strip_ansi_codes(value).chars().count()
 }

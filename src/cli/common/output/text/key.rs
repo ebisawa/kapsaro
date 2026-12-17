@@ -5,11 +5,12 @@
 
 use std::path::Path;
 
-use crate::cli::common::output::key::view::{KeyInfoView, KeyListView};
+use crate::cli::common::output::key::view::{CompleteKeyInfoView, KeyInfoView, KeyListView};
 use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::{KidDisplayFallback, LabelAlignment, LineTarget};
 use crate::cli::common::presentation::format_path_relative_to_cwd;
 use kapsaro_core::api::key::generate::IdentityKeyKind;
+use kapsaro_core::api::key::types::KeyAlgorithms;
 use kapsaro_core::api::online::OnlineVerificationStatus;
 use kapsaro_core::api::ssh::SshDeterminismStatus;
 use kapsaro_core::{Error, Result};
@@ -200,22 +201,7 @@ pub(crate) fn print_private_key_export_stdout_summary(member_handle: &str, kid: 
 
 fn format_key_info_lines(key_info: &KeyInfoView<'_>, verbose: bool) -> Vec<String> {
     match key_info {
-        KeyInfoView::Complete {
-            kid,
-            member_handle,
-            created_at,
-            expires_at,
-            active,
-            format,
-        } => format_complete_key_info_lines(
-            kid,
-            member_handle,
-            *created_at,
-            expires_at,
-            *active,
-            format,
-            verbose,
-        ),
+        KeyInfoView::Complete(key) => format_complete_key_info_lines(key, verbose),
         KeyInfoView::Incomplete {
             kid,
             member_handle,
@@ -227,32 +213,41 @@ fn format_key_info_lines(key_info: &KeyInfoView<'_>, verbose: bool) -> Vec<Strin
     }
 }
 
-fn format_complete_key_info_lines(
-    kid: &str,
-    member_handle: &str,
-    created_at: Option<&str>,
-    expires_at: &str,
-    active: bool,
-    format: &str,
-    verbose: bool,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    let active_marker = if active { " (ACTIVE)" } else { "" };
-    let kid_display = layout::format_kid_display_text(kid, KidDisplayFallback::Raw);
+fn format_complete_key_info_lines(key: &CompleteKeyInfoView<'_>, verbose: bool) -> Vec<String> {
+    let active_marker = if key.active { " (ACTIVE)" } else { "" };
+    let kid_display = layout::format_kid_display_text(key.kid, KidDisplayFallback::Raw);
+    let mut lines = format_info_field_lines("Kid", &format!("{kid_display}{active_marker}"));
     lines.extend(format_info_field_lines(
-        "Kid",
-        &format!("{}{}", kid_display, active_marker),
+        "Algorithm",
+        &layout::format_algorithm_pair(key.algorithms.kem.name(), key.algorithms.sig.name()),
+    ));
+    lines.extend(format_info_field_lines(
+        "Post-quantum",
+        &format_post_quantum_value(key.algorithms),
     ));
     if verbose {
-        lines.extend(format_info_field_lines("Format", format));
-        lines.extend(format_info_field_lines("Member Handle", member_handle));
-        if let Some(created_at) = created_at {
+        lines.extend(format_info_field_lines("Format", key.format));
+        lines.extend(format_info_field_lines("Member Handle", key.member_handle));
+        if let Some(created_at) = key.created_at {
             lines.extend(format_info_field_lines("Created", created_at));
         }
     }
-    lines.extend(format_info_field_lines("Expires", expires_at));
+    lines.extend(format_info_field_lines("Expires", key.expires_at));
     lines.push(String::new());
     lines
+}
+
+/// `yes` for a post-quantum key. When exactly one half is hybrid, the other
+/// one is named, since it is the half that leaves the key exposed.
+fn format_post_quantum_value(algorithms: KeyAlgorithms) -> String {
+    if algorithms.is_post_quantum() {
+        return "yes".to_string();
+    }
+    match (algorithms.kem.is_hybrid(), algorithms.sig.is_hybrid()) {
+        (true, false) => format!("no ({} signature)", algorithms.sig.name()),
+        (false, true) => format!("no ({} KEM)", algorithms.kem.name()),
+        _ => "no".to_string(),
+    }
 }
 
 fn format_incomplete_key_info_lines(

@@ -3,6 +3,7 @@
 
 //! View builders for member command output.
 
+use crate::cli::common::output::text::layout::format_algorithm_pair;
 use kapsaro_core::api::member::approval::MemberApprovalResult;
 use kapsaro_core::api::member::types::{
     MemberListResult, MemberShowResult, MemberVerificationResult,
@@ -93,10 +94,8 @@ pub(crate) fn build_member_list_view(result: &MemberListResult) -> MemberListVie
 }
 
 pub(crate) fn build_member_show_view(result: &MemberShowResult) -> MemberShowView<'_> {
-    let algorithm = format!(
-        "{} + {}",
-        result.member.kem_algorithm, result.member.sig_algorithm
-    );
+    let algorithm =
+        format_algorithm_pair(&result.member.kem_algorithm, &result.member.sig_algorithm);
     MemberShowView {
         member_handle: &result.member.member_handle,
         kid: &result.member.kid,

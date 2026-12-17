@@ -25,6 +25,7 @@ use crate::io::ssh::backend::SignatureBackend;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::private_key::PrivateKeyPlaintext;
+use crate::model::public_key::PublicKey;
 use crate::service::key::build_no_active_key_error;
 use crate::service::key::export::save_exported_public_key;
 use crate::service::key::trust_signer::{
@@ -32,8 +33,8 @@ use crate::service::key::trust_signer::{
     TrustSignerRemovalRequest,
 };
 use crate::service::key::types::{
-    KeyActivateResult, KeyExportPrivateResult, KeyExportResult, KeyInfo, KeyListResult,
-    KeyRemoveResult, MissingKeyDocument,
+    KemAlgorithm, KeyActivateResult, KeyAlgorithms, KeyExportPrivateResult, KeyExportResult,
+    KeyInfo, KeyListResult, KeyRemoveResult, MissingKeyDocument, SignatureAlgorithm,
 };
 use crate::service::keystore::open_local_keystore;
 use crate::service::ssh::SshSigningContextResolution;
@@ -516,25 +517,36 @@ fn load_member_key_infos(
         .map(|entry| {
             let active = active_kid.as_ref() == Some(entry.kid());
             match entry {
-                PublicKeySnapshotEntry::Complete { kid, public_key } => KeyInfo::Complete {
-                    kid: kid.into_string(),
-                    member_handle: public_key.protected.subject_handle,
-                    created_at: public_key.protected.created_at,
-                    expires_at: public_key.protected.expires_at,
-                    active,
-                    format: public_key.protected.format,
-                },
-                PublicKeySnapshotEntry::MissingPublicDocument { kid } => KeyInfo::Incomplete {
+                PublicKeySnapshotEntry::Complete { kid, public_key } => {
+                    build_complete_key_info(kid, *public_key, active)
+                }
+                PublicKeySnapshotEntry::MissingPublicDocument { kid } => Ok(KeyInfo::Incomplete {
                     kid: kid.into_string(),
                     member_handle: member_handle.as_str().to_string(),
                     active,
                     missing_document: MissingKeyDocument::PublicJson,
-                },
+                }),
             }
         })
-        .collect();
+        .collect::<Result<_>>()?;
 
     Ok((member_handle.as_str().to_string(), key_infos))
+}
+
+fn build_complete_key_info(kid: Kid, public_key: PublicKey, active: bool) -> Result<KeyInfo> {
+    let protected = public_key.protected;
+    Ok(KeyInfo::Complete {
+        kid: kid.into_string(),
+        algorithms: KeyAlgorithms {
+            kem: KemAlgorithm::detect(&protected.keys.kem)?,
+            sig: SignatureAlgorithm::detect(&protected.keys.sig)?,
+        },
+        member_handle: protected.subject_handle,
+        created_at: protected.created_at,
+        expires_at: protected.expires_at,
+        active,
+        format: protected.format,
+    })
 }
 
 fn resolve_active_kid(

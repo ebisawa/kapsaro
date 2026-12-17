@@ -27,7 +27,8 @@ pub mod manage {
 
 pub mod types {
     pub use crate::service::key::types::{
-        KeyActivateResult, KeyExportPrivateResult, KeyExportResult, KeyGenerationResult, KeyInfo,
-        KeyListResult, KeyRemoveResult, MissingKeyDocument,
+        KemAlgorithm, KeyActivateResult, KeyAlgorithms, KeyExportPrivateResult, KeyExportResult,
+        KeyGenerationResult, KeyInfo, KeyListResult, KeyRemoveResult, MissingKeyDocument,
+        SignatureAlgorithm,
     };
 }

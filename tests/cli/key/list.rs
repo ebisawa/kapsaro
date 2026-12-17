@@ -269,7 +269,78 @@ fn test_key_list_json_shows_an_incomplete_active_key() {
     assert!(key["created_at"].is_null());
     assert!(key["expires_at"].is_null());
     assert!(key["format"].is_null());
+    for field in ["kem_algorithm", "sig_algorithm", "hybrid"] {
+        assert_eq!(key.get(field), Some(&serde_json::Value::Null), "{field}");
+    }
     drop(ssh_temp);
+}
+
+/// Generate one key with `new_args` in a fresh home and return what `key list`
+/// run with `list_args` prints for it.
+fn list_one_generated_key(new_args: &[&str], list_args: &[&str]) -> String {
+    let home = setup_secret_home();
+    let (ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+    cmd()
+        .args(["key", "new", "--member-handle", TEST_MEMBER_HANDLE])
+        .args(new_args)
+        .arg("--ssh-identity")
+        .arg(&ssh_priv)
+        .env("KAPSARO_HOME", home.path())
+        .assert()
+        .success();
+    drop(ssh_temp);
+
+    let output = cmd()
+        .args(["key", "list", "--member-handle", TEST_MEMBER_HANDLE])
+        .args(list_args)
+        .env("KAPSARO_HOME", home.path())
+        .assert()
+        .success();
+    String::from_utf8(output.get_output().stdout.clone()).unwrap()
+}
+
+fn assert_has_line(stdout: &str, expected: &str) {
+    assert!(
+        stdout.lines().any(|line| line == expected),
+        "expected the line '{expected}', got:\n{stdout}"
+    );
+}
+
+#[test]
+fn test_key_list_text_shows_the_algorithms_of_a_default_key_as_post_quantum() {
+    let stdout = list_one_generated_key(&[], &[]);
+
+    assert_has_line(
+        &stdout,
+        "  Algorithm:     MLKEM768-X25519 + MLDSA65-Ed25519-SHA512",
+    );
+    assert_has_line(&stdout, "  Post-quantum:  yes");
+}
+
+#[test]
+fn test_key_list_text_shows_the_algorithms_of_a_no_pqc_key_as_not_post_quantum() {
+    let stdout = list_one_generated_key(&["--no-pqc"], &[]);
+
+    assert_has_line(&stdout, "  Algorithm:     X25519 + Ed25519");
+    assert_has_line(&stdout, "  Post-quantum:  no");
+}
+
+#[test]
+fn test_key_list_json_names_the_algorithms_of_each_key_kind() {
+    let cases = [
+        (&[][..], "MLKEM768-X25519", "MLDSA65-Ed25519-SHA512", true),
+        (&["--no-pqc"][..], "X25519", "Ed25519", false),
+    ];
+
+    for (new_args, kem, sig, hybrid) in cases {
+        let stdout = list_one_generated_key(new_args, &["--json"]);
+        let document: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON output");
+        let key = &document["keys"][0];
+
+        assert_eq!(key["kem_algorithm"], kem, "{stdout}");
+        assert_eq!(key["sig_algorithm"], sig, "{stdout}");
+        assert_eq!(key["hybrid"], hybrid, "{stdout}");
+    }
 }
 
 #[test]
@@ -304,6 +375,8 @@ fn test_key_list_verbose_aligns_field_values() {
 
     for prefix in [
         "  Kid:           ",
+        "  Algorithm:     ",
+        "  Post-quantum:  ",
         "  Format:        ",
         "  Member Handle: ",
         "  Created:       ",

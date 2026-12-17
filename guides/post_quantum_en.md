@@ -196,6 +196,7 @@ Signatures resist forgery by a quantum computer only when every signer key that 
 |---------|---------------|
 | `kapsaro inspect <file>` | Whether every wrap is post-quantum (`Post-quantum: yes`, or `no` with the recipients that have X25519 keys) and whether the signature is post-quantum (the `Post-quantum:` line in the Signature section) |
 | `kapsaro member show` | Each member's KEM key and signing key types |
+| `kapsaro key list` | The KEM key and signing key types of each of your keys in the local keystore (the `Algorithm:` line) and whether the key is post-quantum (the `Post-quantum:` line, `yes` when both the KEM key and the signing key are hybrid) |
 | `kapsaro doctor -v` or `kapsaro doctor --json` | Recipients with X25519 keys, members with Ed25519 signing keys, files with X25519 wraps, and each file's signature algorithm. These are ok results (✓ in `-v`, `"result": "ok"` in JSON) whose messages name the members and recipients; doctor raises no issue for them |
 
 ### 6.3 Compatibility and Migration

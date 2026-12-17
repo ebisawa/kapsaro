@@ -138,8 +138,6 @@ fn not_in_use(target: usize) -> DoctorCheck {
     check
 }
 
-/// store.reader on a project store not shared with a reader outside the
-/// active members.
 /// members.reader's finding on the reader's standing in the project.
 fn standing(kind: MemberIssue) -> DoctorCheck {
     let subject = DoctorSubject::General("reader".into());
@@ -148,6 +146,8 @@ fn standing(kind: MemberIssue) -> DoctorCheck {
     check
 }
 
+/// store.reader on a project store not shared with a reader outside the
+/// active members.
 fn not_shared(store: &str) -> DoctorCheck {
     let mut check = DoctorCheck::not_applicable(
         CheckId::StoreReader,

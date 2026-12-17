@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! workspace.* checks: which targets were selected, the global tree's files, the layout, and Git.
-//! Every check reads through the descriptor the caller selected, never through the path again.
+//! The workspace's own files and layout are read through the descriptor the caller selected;
+//! only the nesting judgment resolves paths.
 
 use std::path::{Path, PathBuf};
 

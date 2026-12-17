@@ -1131,7 +1131,7 @@ Run、Ask、Find のコマンドはコピーしてそのまま実行できる形
 
 -v（--verbose）は各領域の下に、属するチェックを 1 行ずつ、記号、内容、チェック ID の順に示します。該当なしと確認できなかったチェックも含めます。前提のチェックが問題を見つけたために実行しなかったチェックには – を付けます。最後の Paths にはワークスペース、ローカル状態、グローバルワークスペースの絶対パスと選択元を示します。
 
---json は kapsaro-doctor/2 形式の JSON オブジェクトを 1 つ出力します。トップレベルのフィールドは format、status、exit_code、reader、workspaces、areas、issues、notes、checks です。status は先頭行の状態を ready、ready_with_actions、partly_ready、waiting、not_ready、no_workspace のいずれかで示し、exit_code は終了ステータスを示します。workspaces の各要素は id、kind（project または global）、path（絶対パス）、source（選択元）、role（読み手の立場）を持ち、areas、issues、notes、checks の workspace がその id を参照します。issues の番号は text 出力の番号と同じで、areas の各要素の issues はその領域の行が示す番号を並べます。前提のチェックが問題を見つけたために実行しなかったチェックの result は not_checked です。--json の出力は -v の有無にかかわらず、すべてのチェックを含みます。機械処理では title や message の文言を使わず、指摘と参考は code、チェックは id で識別してください。
+--json は kapsaro-doctor/2 形式の JSON オブジェクトを 1 つ出力します。トップレベルのフィールドは format、status、exit_code、reader、workspaces、areas、issues、notes、checks です。status は先頭行の状態を ready、ready_with_actions、partly_ready、waiting、not_ready、no_workspace のいずれかで示し、exit_code は終了ステータスを示します。workspaces の各要素は id、kind（project または global）、path（絶対パス）、source（選択元）、role（読み手の立場）を持ち、areas、issues、notes、checks の workspace がその id を参照します。issues の番号は text 出力の番号と同じで、areas の各要素の issues は、その領域の行が示す番号を並べます。領域が読み手の立場を待っている場合は、待っている指摘の番号も加えます。前提のチェックが問題を見つけたために実行しなかったチェックの result は not_checked です。--json の出力は -v の有無にかかわらず、すべてのチェックを含みます。機械処理では title や message の文言を使わず、指摘と参考は code、チェックは id で識別してください。
 
 ### ローカル状態のパーミッション設定
 

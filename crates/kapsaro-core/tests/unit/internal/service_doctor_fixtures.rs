@@ -114,6 +114,29 @@ impl Scene {
         former
     }
 
+    /// Add a key to `member`'s keystore without activating it, and return its kid.
+    pub(crate) fn add_key(&self, member: &str) -> String {
+        add_member_to_keystore(self.home.path(), member)
+    }
+
+    /// Make members/active list `member` under the key `kid` of their keystore.
+    pub(crate) fn list_key(&self, member: &str, kid: &str) {
+        let public_key = load_public_key(&self.keys_dir(), member, kid).unwrap();
+        fs::write(
+            self.member_file(member),
+            serde_json::to_vec(&public_key).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// Drop the key `kid` from `member`'s keystore, as if it lived on another device.
+    pub(crate) fn forget_key(&self, member: &str, kid: &str) {
+        let handle = MemberHandle::try_from(member).unwrap();
+        let kid = Kid::from_canonical(kid.to_string()).unwrap();
+        let file = get_private_key_file_path_from_root(&self.keys_dir(), &handle, &kid);
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
     /// The public key `member` reads with: the one active in the keystore.
     pub(crate) fn load_active_public_key(&self, member: &str) -> PublicKey {
         let keystore_root = self.home.path().join("keys");

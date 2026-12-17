@@ -17,8 +17,8 @@ use super::ci::DoctorCiReadiness;
 use super::device::build_ancestry_checks;
 use super::files::build_local_file_check;
 use super::finding::{
-    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorNoteKind, KeyIssue, MemberIssue, SecretIssue,
-    Severity, TreeNesting, UnsafeEntryReason, WorkspaceIssue,
+    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorMemberKey, DoctorNoteKind, KeyIssue,
+    MemberIssue, SecretIssue, Severity, TreeNesting, UnsafeEntryReason, WorkspaceIssue,
 };
 use super::issues::{assemble_issues, AssemblyInput, DoctorIssue, DoctorNote};
 use super::reader::DoctorKeySource;
@@ -1139,6 +1139,83 @@ fn test_unapproved_member_on_a_strict_runner_is_one_approval_issue() {
         area_numbers(&report, DoctorArea::Secrets, workspace),
         vec![issue.number]
     );
+}
+
+/// A workspace listing a key of bob's handle that bob's keystore does not
+/// hold, which signs the store, as a key from another device would.
+fn scene_with_key_from_another_device() -> (Scene, String) {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let elsewhere = scene.add_key(BOB);
+    scene.list_key(BOB, &elsewhere);
+    scene.write_store_signed_with("default", (BOB, &elsewhere), &[ALICE, BOB]);
+    scene.forget_key(BOB, &elsewhere);
+    (scene, elsewhere)
+}
+
+fn find_approval_issue(report: &DoctorReport) -> Option<&DoctorIssueKind> {
+    (report.issues().iter())
+        .map(|issue| &issue.kind)
+        .find(|kind| {
+            matches!(
+                kind,
+                DoctorIssueKind::Members(
+                    MemberIssue::NotApproved { .. } | MemberIssue::ApprovalRequired { .. }
+                )
+            )
+        })
+}
+
+/// A key under the reader's handle that the reader does not hold is not
+/// their own to a read, which asks about it: the keystore reader has it to
+/// approve.
+#[test]
+fn test_key_of_the_readers_handle_they_do_not_hold_is_to_approve() {
+    let (scene, elsewhere) = scene_with_key_from_another_device();
+
+    let report = scene.run(BOB);
+
+    let members = vec![DoctorMemberKey {
+        member_handle: BOB.to_string(),
+        kid: elsewhere,
+    }];
+    assert_eq!(
+        find_approval_issue(&report),
+        Some(&MemberIssue::NotApproved { members }.into())
+    );
+}
+
+/// The same key stops a runner under strict key checking, as the key from
+/// the environment is the only key a read takes for its own.
+#[test]
+fn test_key_of_the_runners_handle_other_than_the_env_key_stops_its_read() {
+    let (scene, elsewhere) = scene_with_key_from_another_device();
+
+    let report = scene.run_with_env_key(BOB, true);
+
+    let members = vec![DoctorMemberKey {
+        member_handle: BOB.to_string(),
+        kid: elsewhere,
+    }];
+    let stores = vec!["default.kvenc".to_string()];
+    assert_eq!(
+        find_approval_issue(&report),
+        Some(&MemberIssue::ApprovalRequired { members, stores }.into())
+    );
+}
+
+/// The reader's former key, still in their keystore, is their own to a read
+/// even where members/active lists it: nothing to approve.
+#[test]
+fn test_former_key_of_the_reader_in_the_keystore_is_not_asked_about() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let former = scene.rotate_key(BOB);
+    scene.list_key(BOB, &former);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(find_approval_issue(&report), None);
 }
 
 /// Under strict key checking, keys a runner has not approved that name no

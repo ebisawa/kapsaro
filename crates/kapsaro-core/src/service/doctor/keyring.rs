@@ -67,9 +67,13 @@ impl ReaderKeyring {
         let Some(public_key) = store.proof.signer_public_key.as_ref() else {
             return false;
         };
-        TrustIdentity::from_public_key(public_key)
-            .and_then(|identity| self.self_trust.contains_identity(&identity))
-            .unwrap_or(false)
+        TrustIdentity::from_public_key(public_key).is_ok_and(|identity| self.owns(&identity))
+    }
+
+    /// Whether a read takes the key `identity` names for the reader's own,
+    /// which it never asks to approve. An identity it cannot judge is not.
+    pub(super) fn owns(&self, identity: &TrustIdentity) -> bool {
+        self.self_trust.contains_identity(identity).unwrap_or(false)
     }
 
     /// Whether a read finds a key of the reader's for the wrap the store

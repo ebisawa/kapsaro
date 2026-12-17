@@ -114,7 +114,7 @@ pub(super) fn check_members_approval(
     };
     let incoming = input.role == ReaderRole::Incoming;
     let asks = !incoming && !input.strict.skips_review();
-    let judgment = judge_member_keys(input.files.active_keys(), input.owner, known_keys, asks);
+    let judgment = judge_member_keys(input.files.active_keys(), input, known_keys, asks);
     match (
         judgment.unapproved.is_empty() && judgment.conflicting.is_empty(),
         incoming,
@@ -159,11 +159,11 @@ fn record_nothing_held(
 
 /// Match every active member's key against the record as a read matches
 /// it. A conflict stops a read whoever holds the key, the reader included;
-/// a missing approval is asked about only for the other members' keys, and
-/// only when reads ask at all.
+/// a missing approval is asked about only for keys a read does not take for
+/// the reader's own, and only when reads ask at all.
 fn judge_member_keys<'a>(
     active: impl Iterator<Item = &'a PublicKey>,
-    owner: Option<&str>,
+    input: &ApprovalInput<'_>,
     known_keys: &[KnownKey],
     asks: bool,
 ) -> KeyJudgment {
@@ -186,13 +186,23 @@ fn judge_member_keys<'a>(
             } => judgment
                 .conflicting
                 .push((key, known_member_handle.into_string())),
-            KnownKeyMatch::Missing if asks && Some(key.member_handle.as_str()) != owner => {
+            KnownKeyMatch::Missing if asks && !is_reader_key(input, &identity) => {
                 judgment.unapproved.push(key);
             }
             KnownKeyMatch::Missing => {}
         }
     }
     judgment
+}
+
+/// Whether a read takes the key for the reader's own. A reader whose keys
+/// did not load makes no read to match against, so only their handle is
+/// left to tell their keys by.
+fn is_reader_key(input: &ApprovalInput<'_>, identity: &TrustIdentity) -> bool {
+    match input.reader {
+        Some(reader) => reader.owns(identity),
+        None => input.owner == Some(identity.member_handle()),
+    }
 }
 
 fn record_holds(

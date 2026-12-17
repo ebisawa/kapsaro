@@ -227,6 +227,15 @@ fn build_states() -> Vec<State> {
     let rotated = scene_with(&[ALICE, BOB], &[ALICE]);
     rotated.write_store(STORE, BOB, &[ALICE, BOB]);
     rotated.rotate_key(BOB);
+    let other_device = scene_with(&[ALICE, BOB], &[ALICE]);
+    let elsewhere = other_device.add_key(BOB);
+    other_device.list_key(BOB, &elsewhere);
+    other_device.write_store_signed_with(STORE, (BOB, &elsewhere), &[ALICE, BOB]);
+    other_device.forget_key(BOB, &elsewhere);
+    let listed_former = scene_with(&[ALICE, BOB], &[ALICE]);
+    let former = listed_former.rotate_key(BOB);
+    listed_former.list_key(BOB, &former);
+    listed_former.write_store_signed_with(STORE, (BOB, &former), &[ALICE, BOB]);
     vec![
         state("fresh", fresh, [true, true, true, true]),
         state("approved", approved, [true, true, true, true]),
@@ -302,6 +311,16 @@ fn build_states() -> Vec<State> {
             "signed and encrypted for the key the reader replaced",
             rotated,
             [true, true, false, false],
+        ),
+        state(
+            "signed by a key of the reader's handle the reader does not hold",
+            other_device,
+            [true, true, false, true],
+        ),
+        state(
+            "signed by the reader's former key, listed as the active key",
+            listed_former,
+            [true, true, false, true],
         ),
     ]
 }

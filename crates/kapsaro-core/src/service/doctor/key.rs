@@ -100,9 +100,7 @@ pub(super) fn check_key_keystore(
     };
     run_post_keystore_open_hook();
     let gate = select_owner(log, &access, given.clone());
-    if gate.is_ok() {
-        record_ignored_entries(log, &access);
-    }
+    record_ignored_entries(log, &access);
     let owner = given.or_else(|| gate.as_ref().ok().cloned());
     KeystoreReading {
         owner,
@@ -273,7 +271,9 @@ pub(super) fn build_empty_keystore_check(keystore_root: &Path) -> DoctorCheck {
     )
 }
 
-/// Name the safe entries keys/ holds that are never read as a member.
+/// Name the safe entries keys/ holds that are never read as a member,
+/// whether or not keys/ names the reader: a key directory under a wrong name
+/// is often why it does not.
 ///
 /// A listing that fails met an entry the file check already judged, so it
 /// adds nothing of its own.

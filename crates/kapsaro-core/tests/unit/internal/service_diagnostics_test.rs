@@ -25,6 +25,7 @@ use crate::service::doctor::service_doctor_fixtures::{
 };
 use crate::service::doctor::types::{DoctorCheck, DoctorReason, DoctorReport, DoctorSubject};
 use crate::service::doctor::DoctorWorkspaceSource;
+use crate::support::path::format_path_relative_to_cwd;
 use crate::test_support::storage::keystore::storage::load_public_key;
 use crate::test_utils::doctor_grade::{grade, Grade};
 use crate::test_utils::keygen_helpers::build_verified_recipient_keys;
@@ -409,6 +410,42 @@ fn test_doctor_names_a_keystore_entry_no_member_is_read_from() {
             report.exit_code(),
             0,
             "{member_handle:?}: {:#?}",
+            report.issues()
+        );
+    }
+}
+
+/// keys/ names its stray entries whether or not it names the reader: with
+/// several members and no handle given, and with no member at all, the
+/// entry is reported beside the issue about the reader.
+#[test]
+fn test_doctor_names_a_keystore_entry_no_member_is_read_from_without_a_reader() {
+    let several = Scene::new(&[ALICE, BOB]);
+    let empty = Scene::new(&[ALICE]);
+    fs::remove_dir_all(empty.keys_dir().join(ALICE)).unwrap();
+    for (scene, reader_issue) in [
+        (&several, KeyIssue::OwnerUnresolvable),
+        (
+            &empty,
+            KeyIssue::EmptyKeystore {
+                path: format_path_relative_to_cwd(&empty.keys_dir()),
+            },
+        ),
+    ] {
+        let entry = scene.keys_dir().join("unexpected");
+        fs::write(&entry, "unexpected").unwrap();
+        set_mode(&entry, 0o600);
+
+        let report = scene.run_with(Ok(None), DoctorCiReadiness::Inactive);
+
+        let ignored = find_check(&report, CheckId::KeyKeystore, Grade::ToDo);
+        assert_eq!(
+            ignored.reason,
+            Some(DoctorReason::Names(vec!["unexpected".to_string()]))
+        );
+        assert!(
+            issue_kinds(&report).contains(&&reader_issue.clone().into()),
+            "{reader_issue:?}: {:#?}",
             report.issues()
         );
     }

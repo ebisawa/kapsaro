@@ -226,7 +226,7 @@ struct EntryName {
 }
 
 fn build_entry_name(context: &WordingContext<'_>, path: &Path) -> EntryName {
-    let home = context.text.view.device.home.as_deref();
+    let home = context.text.report.device().home.as_deref();
     let relative = home.and_then(|home| path.strip_prefix(home).ok());
     let relative = relative.map(|relative| relative.to_string_lossy());
     let full = || context.text.paths.format_home(path);

@@ -437,6 +437,22 @@ impl DoctorReport {
         }
     }
 
+    /// Replace the notes and summaries of a report built by `for_test`.
+    #[cfg(any(test, feature = "cli-test-support"))]
+    pub fn with_summaries_for_test(
+        mut self,
+        notes: Vec<DoctorNote>,
+        key: DoctorKeySummary,
+        device: DoctorDeviceSummary,
+        workspaces: Vec<DoctorWorkspaceSummary>,
+    ) -> Self {
+        self.notes = notes;
+        self.key = key;
+        self.device = device;
+        self.workspaces = workspaces;
+        self
+    }
+
     pub fn targets(&self) -> &[DoctorTarget] {
         &self.targets
     }

@@ -93,7 +93,7 @@ pub(super) fn format_paths_block(context: &TextContext<'_>) -> Vec<String> {
 
 /// The regular workspace first, then local state, then the global workspace.
 fn collect_path_rows(context: &TextContext<'_>) -> Vec<PathRow> {
-    let targets = context.view.report.targets().iter().enumerate();
+    let targets = context.report.targets().iter().enumerate();
     let mut rows: Vec<(u8, PathRow)> = targets
         .map(|(index, target)| {
             let path = format_full_path(target.path.as_deref());

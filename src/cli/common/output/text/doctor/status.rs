@@ -19,7 +19,7 @@ pub(super) fn format_status_line(context: &TextContext<'_>) -> String {
 /// A runner reading with KAPSARO_PRIVATE_KEY is told whether CI can go on.
 fn format_state_word(context: &TextContext<'_>) -> (Mark, String) {
     let ci = if context.is_ci() { "CI ready" } else { "Ready" };
-    match context.view.report.overall_state() {
+    match context.report.overall_state() {
         OverallState::Ready => (Mark::Ok, ci.to_string()),
         OverallState::ReadyWithActions(count) => (Mark::ToDo, format!("{ci} \u{b7} {count} to do")),
         OverallState::PartlyReady => (Mark::ToDo, "Partly ready".to_string()),
@@ -35,7 +35,7 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
     let place = location
         .as_deref()
         .map_or(String::new(), |place| format!(" in {place}"));
-    match context.view.report.overall_state() {
+    match context.report.overall_state() {
         OverallState::NoWorkspace => "There is no kapsaro workspace here".to_string(),
         OverallState::NotReady => {
             let must_fix = context.count_issues(Severity::MustFix);

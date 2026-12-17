@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::{format_doctor_report, DoctorReportView, DoctorTextOptions};
+use super::{format_doctor_report, DoctorTextOptions};
 use crate::cli::common::context::LocalStateSource;
 use kapsaro_core::api::doctor::types::{
     ActionWithheld, CheckId, DeviceIssue, DoctorAction, DoctorCheck, DoctorDeviceSummary,
@@ -89,15 +89,14 @@ impl Parts {
             self.checks.clone(),
             self.issues.clone(),
             self.state,
+        )
+        .with_summaries_for_test(
+            self.notes.clone(),
+            self.key.clone(),
+            self.device.clone(),
+            self.workspaces.clone(),
         );
-        let view = DoctorReportView {
-            report: &report,
-            notes: &self.notes,
-            key: &self.key,
-            device: &self.device,
-            workspaces: &self.workspaces,
-        };
-        format_doctor_report(&view, options)
+        format_doctor_report(&report, options)
     }
 
     fn format_plain(&self) -> String {

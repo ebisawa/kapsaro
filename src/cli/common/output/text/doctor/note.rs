@@ -30,8 +30,8 @@ struct NoteText {
 /// points at.
 pub(super) fn format_note_block(context: &TextContext<'_>) -> Option<Vec<String>> {
     let reported = context
-        .view
-        .notes
+        .report
+        .notes()
         .iter()
         .map(|note| build_note_text(context, note));
     let mut notes: Vec<NoteText> = Vec::new();

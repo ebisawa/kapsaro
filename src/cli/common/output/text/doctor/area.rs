@@ -216,7 +216,7 @@ fn select_workspace_checks<'a>(
 }
 
 fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
-    let key = context.view.key;
+    let key = context.report.key();
     let issues = context.area_issues(DoctorArea::Key, None);
     let mut parts: Vec<String> = key
         .member_handle
@@ -287,7 +287,7 @@ fn build_device_row<'a>(context: &TextContext<'a>) -> Option<AreaRow<'a>> {
 }
 
 fn format_device_summary(context: &TextContext<'_>) -> String {
-    let device = context.view.device;
+    let device = context.report.device();
     let Some(home) = device.home.as_deref() else {
         return "local state not found".to_string();
     };

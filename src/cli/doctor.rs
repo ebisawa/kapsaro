@@ -12,9 +12,7 @@ use crate::cli::common::env_mode::{
     capture_doctor_ci_readiness, capture_doctor_strict_key_checking,
 };
 use crate::cli::common::output::json::doctor::print_doctor_report;
-use crate::cli::common::output::text::doctor::{
-    format_doctor_report, DoctorReportView, DoctorTextOptions,
-};
+use crate::cli::common::output::text::doctor::{format_doctor_report, DoctorTextOptions};
 use crate::cli::options::{DoctorOutputOptions, MemberHandleOption};
 use kapsaro_core::api::doctor::{
     execute_doctor_command, DoctorCiReadiness, DoctorRequest, DoctorSelection,
@@ -65,8 +63,7 @@ pub(crate) fn run(args: DoctorArgs) -> Result<i32> {
     if args.common.json.json {
         print_doctor_report(&report)?;
     } else {
-        let view = DoctorReportView::from(&report);
-        print!("{}", format_doctor_report(&view, &text_options));
+        print!("{}", format_doctor_report(&report, &text_options));
     }
     Ok(report.exit_code())
 }

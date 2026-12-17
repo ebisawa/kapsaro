@@ -15,7 +15,7 @@ use super::ci::DoctorStrictKeyChecking;
 use super::finding::{DoctorMemberKey, MemberIssue};
 use super::format_one_line;
 use super::keyring::ReaderKeyring;
-use super::members::MemberFiles;
+use super::members::{member_key, MemberFiles};
 use super::reader::{DoctorKeySource, ReaderRole};
 use super::store::StoreReading;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
@@ -225,10 +225,7 @@ fn evaluate_member_keys<'a>(
         let Ok(identity) = TrustIdentity::from_public_key(member) else {
             continue;
         };
-        let key = DoctorMemberKey {
-            member_handle: member.protected.subject_handle.clone(),
-            kid: member.protected.kid.clone(),
-        };
+        let key = member_key(member);
         match cache.judge_identity_match(&identity) {
             KnownKeyMatch::MemberHandleMismatch {
                 known_member_handle,

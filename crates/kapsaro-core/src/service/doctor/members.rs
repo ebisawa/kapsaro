@@ -83,7 +83,7 @@ fn build_roster_member(public_key: &PublicKey) -> RosterMember {
     }
 }
 
-fn member_key(public_key: &PublicKey) -> DoctorMemberKey {
+pub(super) fn member_key(public_key: &PublicKey) -> DoctorMemberKey {
     DoctorMemberKey {
         member_handle: public_key.protected.subject_handle.clone(),
         kid: public_key.protected.kid.clone(),

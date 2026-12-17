@@ -95,7 +95,7 @@ fn scan_artifacts_for_member(
 ) -> Result<MemberArtifactScan> {
     let listing = list_workspace_encrypted_artifacts_at(workspace)?;
     let mut affected_artifacts = Vec::new();
-    let mut warnings = listing.warnings;
+    let mut warnings = listing.warnings();
     for artifact in listing.artifacts {
         match artifact_contains_member(&artifact, member_handle, allow_expired_key) {
             Ok(result) => {

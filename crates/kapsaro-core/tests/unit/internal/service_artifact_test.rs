@@ -42,16 +42,16 @@ fn list_workspace_encrypted_artifacts_returns_sorted_supported_files() {
         artifact_names(&listing),
         ["a.env.encrypted", "m.env.kvenc", "z.json"]
     );
-    assert_eq!(listing.warnings.len(), 1, "{:?}", listing.warnings);
+    assert_eq!(listing.warnings().len(), 1, "{:?}", listing.warnings());
     assert!(
-        listing.warnings[0].contains("nested.json"),
+        listing.warnings()[0].contains("nested.json"),
         "{:?}",
-        listing.warnings
+        listing.warnings()
     );
     assert!(
-        listing.warnings[0].contains("entry is not a regular file"),
+        listing.warnings()[0].contains("entry is not a regular file"),
         "{:?}",
-        listing.warnings
+        listing.warnings()
     );
 }
 
@@ -85,22 +85,21 @@ fn list_workspace_encrypted_artifacts_reports_a_symlinked_artifact_entry() {
     let listing = list_workspace_encrypted_artifacts_at(&open_workspace(&temp_dir)).unwrap();
 
     assert_eq!(artifact_names(&listing), ["real.json"]);
-    assert_eq!(listing.warnings.len(), 1, "{:?}", listing.warnings);
+    assert_eq!(listing.warnings().len(), 1, "{:?}", listing.warnings());
     assert!(
-        listing.warnings[0].contains("link.json"),
+        listing.warnings()[0].contains("link.json"),
         "{:?}",
-        listing.warnings
+        listing.warnings()
     );
     assert!(
-        listing.warnings[0].contains("entry is not a regular file"),
+        listing.warnings()[0].contains("entry is not a regular file"),
         "{:?}",
-        listing.warnings
+        listing.warnings()
     );
 }
 
-/// Every entry the listing leaves out is named in its own warning, in the
-/// order the warnings come, so a caller that reports one beside the other
-/// names the entry the warning is about.
+/// Every entry the listing leaves out carries the warning about it, so a
+/// caller that reports the entry names the one the warning is about.
 #[cfg(unix)]
 #[test]
 fn list_workspace_encrypted_artifacts_pairs_each_skipped_entry_with_its_warning() {
@@ -115,10 +114,10 @@ fn list_workspace_encrypted_artifacts_pairs_each_skipped_entry_with_its_warning(
 
     let listing = list_workspace_encrypted_artifacts_at(&open_workspace(&temp_dir)).unwrap();
 
-    assert_eq!(listing.skipped.len(), 3, "{:?}", listing.skipped);
-    assert_eq!(listing.warnings.len(), listing.skipped.len());
-    for (path, warning) in listing.skipped.iter().zip(&listing.warnings) {
-        let name = path.file_name().unwrap().to_str().unwrap();
+    assert_eq!(listing.skipped.len(), 3, "{:?}", listing.warnings());
+    for entry in &listing.skipped {
+        let name = entry.path.file_name().unwrap().to_str().unwrap();
+        let warning = &entry.warning;
         assert!(warning.contains(name), "{warning} is not about {name}");
     }
 }
@@ -179,7 +178,6 @@ mod skipped_entries {
     fn empty_listing() -> WorkspaceArtifactListing {
         WorkspaceArtifactListing {
             artifacts: Vec::new(),
-            warnings: Vec::new(),
             skipped: Vec::new(),
         }
     }
@@ -214,11 +212,11 @@ mod skipped_entries {
         );
 
         assert!(listing.artifacts.is_empty(), "{:?}", listing.artifacts);
-        assert_eq!(listing.warnings.len(), 1, "{:?}", listing.warnings);
+        assert_eq!(listing.warnings().len(), 1, "{:?}", listing.warnings());
         assert!(
-            listing.warnings[0].contains("entry name is not valid UTF-8"),
+            listing.warnings()[0].contains("entry name is not valid UTF-8"),
             "{:?}",
-            listing.warnings
+            listing.warnings()
         );
     }
 
@@ -241,16 +239,16 @@ mod skipped_entries {
         );
 
         assert!(listing.artifacts.is_empty(), "{:?}", listing.artifacts);
-        assert_eq!(listing.warnings.len(), 1, "{:?}", listing.warnings);
+        assert_eq!(listing.warnings().len(), 1, "{:?}", listing.warnings());
         assert!(
-            listing.warnings[0].contains("denied.json"),
+            listing.warnings()[0].contains("denied.json"),
             "{:?}",
-            listing.warnings
+            listing.warnings()
         );
         assert!(
-            listing.warnings[0].contains("Permission denied"),
+            listing.warnings()[0].contains("Permission denied"),
             "{:?}",
-            listing.warnings
+            listing.warnings()
         );
     }
 
@@ -272,16 +270,16 @@ mod skipped_entries {
         );
 
         assert!(listing.artifacts.is_empty(), "{:?}", listing.artifacts);
-        assert_eq!(listing.warnings.len(), 1, "{:?}", listing.warnings);
+        assert_eq!(listing.warnings().len(), 1, "{:?}", listing.warnings());
         assert!(
-            listing.warnings[0].contains("nested.json"),
+            listing.warnings()[0].contains("nested.json"),
             "{:?}",
-            listing.warnings
+            listing.warnings()
         );
         assert!(
-            listing.warnings[0].contains("entry is not a regular file"),
+            listing.warnings()[0].contains("entry is not a regular file"),
             "{:?}",
-            listing.warnings
+            listing.warnings()
         );
     }
 
@@ -296,6 +294,6 @@ mod skipped_entries {
 
         assert_eq!(listing.artifacts.len(), 1, "{:?}", listing.artifacts);
         assert_eq!(listing.artifacts[0].name(), "real.json");
-        assert!(listing.warnings.is_empty(), "{:?}", listing.warnings);
+        assert!(listing.warnings().is_empty(), "{:?}", listing.warnings());
     }
 }

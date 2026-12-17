@@ -67,8 +67,8 @@ pub(super) fn check_secrets_listing(
         }
     };
     let recorded = log.checks().len();
-    for (path, warning) in listing.skipped.iter().zip(&listing.warnings) {
-        record_skipped_entry(log, path, warning);
+    for entry in &listing.skipped {
+        record_skipped_entry(log, &entry.path, &entry.warning);
     }
     if log.checks().len() == recorded {
         let message = format!("{} encrypted store(s) found", listing.artifacts.len());

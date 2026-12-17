@@ -106,16 +106,28 @@ impl DirectoryParentBinding {
 /// as a warning instead of taking every artifact next to it down with it.
 pub(crate) struct WorkspaceArtifactListing {
     pub(crate) artifacts: Vec<ArtifactRef>,
-    pub(crate) warnings: Vec<String>,
-    /// The entry each warning is about, in the same order.
-    pub(crate) skipped: Vec<PathBuf>,
+    pub(crate) skipped: Vec<SkippedArtifactEntry>,
+}
+
+/// One entry the listing left out, with the warning that says why.
+pub(crate) struct SkippedArtifactEntry {
+    pub(crate) path: PathBuf,
+    pub(crate) warning: String,
 }
 
 impl WorkspaceArtifactListing {
+    /// The warnings of the entries left out, in the order they were found.
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        (self.skipped.iter())
+            .map(|entry| entry.warning.clone())
+            .collect()
+    }
+
     fn skip(&mut self, dir: &OpenDir, name: &ChildName, reason: &str) {
-        self.warnings
-            .push(build_skipped_entry_warning(dir, name, reason));
-        self.skipped.push(name.path_under(dir));
+        self.skipped.push(SkippedArtifactEntry {
+            path: name.path_under(dir),
+            warning: build_skipped_entry_warning(dir, name, reason),
+        });
     }
 }
 
@@ -147,7 +159,6 @@ where
     );
     let mut listing = WorkspaceArtifactListing {
         artifacts: Vec::new(),
-        warnings: Vec::new(),
         skipped: Vec::new(),
     };
     for child in scan_child_entries_at(opened.as_ref(), ScanBudget::Unlimited)?.entries {

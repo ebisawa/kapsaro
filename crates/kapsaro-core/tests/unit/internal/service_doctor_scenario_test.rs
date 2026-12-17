@@ -561,6 +561,45 @@ fn test_damaged_store_is_one_secrets_issue() {
     );
 }
 
+/// An entry in secrets/ named like a store that is not a regular file is
+/// secrets.listing's issue alone; no store check runs for it.
+#[test]
+fn test_store_named_directory_in_secrets_is_one_listing_issue() {
+    let scene = Scene::new(&[ALICE]);
+    scene.write_store("default", ALICE, &[ALICE]);
+    fs::create_dir(scene.workspace.join("secrets/x.kvenc")).unwrap();
+
+    let report = scene.run(ALICE);
+
+    assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind == SecretIssue::EntryUninspectable.into()
+    });
+    let named_x = |check: &&DoctorCheck| check.subject.as_str().contains("x.kvenc");
+    let store_checks: Vec<&DoctorCheck> = (report.checks().iter())
+        .filter(|check| check.id != CheckId::SecretsListing)
+        .filter(named_x)
+        .collect();
+    assert!(store_checks.is_empty(), "{store_checks:#?}");
+}
+
+/// A symlink in secrets/ named like a store is the same single listing issue.
+#[test]
+fn test_store_named_symlink_in_secrets_is_one_listing_issue() {
+    let scene = Scene::new(&[ALICE]);
+    scene.write_store("default", ALICE, &[ALICE]);
+    symlink(
+        scene.store_path("default"),
+        scene.workspace.join("secrets/y.kvenc"),
+    )
+    .unwrap();
+
+    let report = scene.run(ALICE);
+
+    assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind == SecretIssue::EntryUninspectable.into()
+    });
+}
+
 /// 5b: one kid listed twice is members.unique's issue alone, naming the two
 /// files by path, which tells them apart even under one handle.
 #[test]
@@ -1105,10 +1144,49 @@ fn test_missing_member_keys_beside_a_trust_store_is_one_key_issue() {
 
     let report = scene.run(ALICE);
 
-    assert_single_issue(&report, Severity::MustFix, |kind| {
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
         matches!(kind, DoctorIssueKind::Key(KeyIssue::NoMemberKey { .. }))
     });
+    assert_eq!(issue.actions, vec![run(&["kapsaro", "join"])]);
     assert!(is_blocked(&report, CheckId::DeviceTrustStore));
+}
+
+/// A key in the environment that cannot be loaded is key.env's must fix
+/// alone: everything resting on the runner's key stays out, and the key,
+/// members and secrets rows point at it.
+#[test]
+fn test_unloadable_env_key_is_one_key_issue() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    let ci = DoctorCiReadiness::active(Err("invalid environment key".to_string()));
+    let request = scene.build_request(DoctorWorkspaceSource::Cli, Ok(None), ci);
+
+    let report = execute_doctor(request);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind == KeyIssue::EnvKeyUnloadable.into()
+    });
+    for id in [
+        CheckId::KeyExpiry,
+        CheckId::DeviceTrustStore,
+        CheckId::MembersReader,
+        CheckId::MembersApproval,
+        CheckId::StoreReader,
+    ] {
+        assert!(is_blocked(&report, id), "{id}");
+    }
+    let workspace = Some(report.workspaces()[0].workspace);
+    for (area, target) in [
+        (DoctorArea::Key, None),
+        (DoctorArea::Members, workspace),
+        (DoctorArea::Secrets, workspace),
+    ] {
+        assert_eq!(
+            area_numbers(&report, area, target),
+            vec![issue.number],
+            "{area:?}"
+        );
+    }
 }
 
 /// 9f: an ancestor others can write that a third account owns is two facts,

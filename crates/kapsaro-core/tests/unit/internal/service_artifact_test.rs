@@ -98,6 +98,31 @@ fn list_workspace_encrypted_artifacts_reports_a_symlinked_artifact_entry() {
     );
 }
 
+/// Every entry the listing leaves out is named in its own warning, in the
+/// order the warnings come, so a caller that reports one beside the other
+/// names the entry the warning is about.
+#[cfg(unix)]
+#[test]
+fn list_workspace_encrypted_artifacts_pairs_each_skipped_entry_with_its_warning() {
+    use std::os::unix::fs::symlink;
+
+    let temp_dir = tempdir().unwrap();
+    let secrets = temp_dir.path().join("secrets");
+    fs::create_dir(&secrets).unwrap();
+    fs::create_dir(secrets.join("dir.kvenc")).unwrap();
+    symlink(temp_dir.path(), secrets.join("link.json")).unwrap();
+    fs::create_dir(secrets.join("nested.encrypted")).unwrap();
+
+    let listing = list_workspace_encrypted_artifacts_at(&open_workspace(&temp_dir)).unwrap();
+
+    assert_eq!(listing.skipped.len(), 3, "{:?}", listing.skipped);
+    assert_eq!(listing.warnings.len(), listing.skipped.len());
+    for (path, warning) in listing.skipped.iter().zip(&listing.warnings) {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(warning.contains(name), "{warning} is not about {name}");
+    }
+}
+
 /// A listed artifact keeps the directory it was found under, so the workspace
 /// path being repointed at another tree between the listing and the read leaves
 /// the read on the artifact the run actually saw.

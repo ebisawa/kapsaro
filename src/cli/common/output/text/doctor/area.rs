@@ -395,8 +395,8 @@ fn format_active_names(roster: &MemberRoster) -> String {
     }
 }
 
-/// A store the reader is not let into yet reads as a wait, though no issue
-/// says so: only another member can share it.
+/// The mark follows the store verdicts through the area's issues alone, as
+/// the JSON status does; the reader's membership is the Members row's to show.
 fn build_secrets_row<'a>(
     context: &TextContext<'a>,
     workspace: usize,
@@ -413,13 +413,7 @@ fn build_secrets_row<'a>(
     let mut parts = summary.map_or_else(Vec::new, |summary| format_stores(summary, with_reach));
     parts.extend(phrase.own().map(ToString::to_string));
     let parts = phrase.complete(parts);
-    let shut_out = !keyless
-        && summary.is_some_and(|summary| {
-            summary.secrets.readable < summary.secrets.stores
-                && matches!(summary.role, ReaderRole::Incoming | ReaderRole::NonMember)
-        });
-    let fallback = if shut_out { Mark::Waiting } else { Mark::Ok };
-    Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, fallback).with_checks(checks))
+    Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks))
 }
 
 /// How many stores there are and, unless an issue says more, who can read them.

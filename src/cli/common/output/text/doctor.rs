@@ -2,176 +2,65 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Text renderer for doctor reports.
+//! Answers first whether the secrets can be used now, then what to do and who does it.
 
-use console::Style;
+mod area;
+mod context;
+mod issue;
+mod note;
+mod path;
+mod shell;
+mod start;
+mod status;
+mod style;
+mod verbose;
+mod wording;
 
-use crate::cli::common::output::text::layout;
-use kapsaro_core::api::doctor::types::{DoctorCheck, DoctorReport, DoctorStatus};
+use std::path::PathBuf;
 
-pub(crate) fn format_doctor_report(report: &DoctorReport, verbose: bool) -> String {
-    let mut out = String::new();
-    push_summary(&mut out, report);
-    push_next_actions(&mut out, report);
-    push_findings(&mut out, report, verbose);
-    push_healthy_areas(&mut out, report);
-    push_details(&mut out, report);
-    out
+use kapsaro_core::api::doctor::types::{DoctorReport, OverallState};
+use kapsaro_core::api::doctor::DoctorSelection;
+
+use self::context::TextContext;
+use crate::cli::common::context::LocalStateSource;
+
+/// What the text output depends on besides the report.
+#[derive(Debug, Clone)]
+pub(crate) struct DoctorTextOptions {
+    pub(crate) verbose: bool,
+    pub(crate) color: bool,
+    /// The working directory regular workspaces are named from.
+    pub(crate) current_dir: Option<PathBuf>,
+    /// The home directory `~` stands for.
+    pub(crate) home_dir: Option<PathBuf>,
+    /// The targets the caller named, which the commands the output offers repeat.
+    pub(crate) selection: DoctorSelection,
+    pub(crate) local_state_source: LocalStateSource,
 }
 
-fn push_summary(out: &mut String, report: &DoctorReport) {
-    out.push_str(&format!("Status: {}\n", report.overall_status().as_str()));
-    push_targets(out, report);
-    out.push_str(&format!(
-        "Checks: {} OK, {} WARN, {} FAIL, {} SKIP\n",
-        report.count(DoctorStatus::Ok),
-        report.count(DoctorStatus::Warn),
-        report.count(DoctorStatus::Fail),
-        report.count(DoctorStatus::Skip)
-    ));
-    out.push_str(&format!(
-        "Artifacts: {} checked, {} rewrap recommended\n",
-        report.artifact_count(),
-        report.rewrap_recommended_count()
-    ));
-    if report.overall_status() == DoctorStatus::Ok {
-        out.push_str("\nNo action needed.\n");
+/// The whole text output: blocks of lines separated by one blank line.
+pub(crate) fn format_doctor_report(report: &DoctorReport, options: &DoctorTextOptions) -> String {
+    let context = TextContext::new(report, options);
+    let mut blocks = vec![vec![status::format_status_line(&context)]];
+    blocks.extend(area::format_area_blocks(&context));
+    if report.overall_state() == OverallState::NoWorkspace {
+        blocks.push(start::format_start_block(&context));
     }
-}
-
-fn push_next_actions(out: &mut String, report: &DoctorReport) {
-    out.push_str("\nNext actions\n");
-    let actions = report.next_actions();
-    if actions.is_empty() {
-        out.push_str("No action needed.\n");
-        return;
+    blocks.extend(issue::format_issue_blocks(&context));
+    blocks.extend(note::format_note_block(&context));
+    if options.verbose {
+        blocks.push(verbose::format_paths_block(&context));
+    } else if report.issues().is_empty() {
+        let hint = context.palette.dim("kapsaro doctor -v lists every check");
+        blocks.push(vec![format!("  {hint}")]);
     }
-    for (index, action) in actions.iter().enumerate() {
-        let prefix = format!("{}. ", index + 1);
-        push_value(out, &prefix, action);
-    }
-}
-
-fn push_findings(out: &mut String, report: &DoctorReport, verbose: bool) {
-    out.push_str("\nFindings\n");
-    let findings = report.finding_checks().collect::<Vec<_>>();
-    if findings.is_empty() {
-        out.push_str("No findings.\n");
-        return;
-    }
-    for (target, descriptor) in report.targets().iter().enumerate() {
-        let group: Vec<_> = findings
-            .iter()
-            .filter(|check| check.target == Some(target))
-            .collect();
-        if group.is_empty() {
-            continue;
-        }
-        push_value(out, "\n", descriptor.kind.as_str());
-        for check in group {
-            push_finding(out, check, verbose);
-        }
-    }
-    for check in findings.iter().filter(|check| check.target.is_none()) {
-        push_finding(out, check, verbose);
-    }
-}
-
-fn push_finding(out: &mut String, check: &DoctorCheck, verbose: bool) {
-    let prefix = format!("{}  ", color_status(check.status));
-    push_value(out, &prefix, &check.message);
-    if verbose {
-        push_value(out, "      Check: ", check.id);
-        if let Some(rule) = check.rule.as_deref() {
-            push_value(out, "      Rule: ", rule);
-        }
-    }
-    push_value(out, "      Target: ", check.subject.as_str());
-    if let Some(reason) = check.reason_line() {
-        push_value(out, "      Reason: ", &reason);
-    }
-    if let Some(next) = check.next_action.as_deref() {
-        push_value(out, "      Next: ", next);
-    }
+    let mut out = blocks
+        .into_iter()
+        .map(|block| block.join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     out.push('\n');
-}
-
-fn push_healthy_areas(out: &mut String, report: &DoctorReport) {
-    out.push_str("Healthy areas\n");
-    let categories = report.healthy_categories();
-    if categories.is_empty() {
-        out.push_str("No healthy areas reported.\n");
-        return;
-    }
-    for (index, target) in report.targets().iter().enumerate() {
-        let categories: std::collections::BTreeSet<_> = report
-            .checks()
-            .iter()
-            .filter(|check| check.target == Some(index) && check.status == DoctorStatus::Ok)
-            .map(|check| check.category)
-            .collect();
-        if categories.is_empty() {
-            continue;
-        }
-        push_value(out, "", target.kind.as_str());
-        for category in categories {
-            push_value(out, "OK  ", category.title());
-        }
-    }
-    if report.targets().is_empty() {
-        for category in categories {
-            push_value(out, "OK  ", category.title());
-        }
-    }
-}
-
-fn push_details(out: &mut String, report: &DoctorReport) {
-    out.push_str("\nDetails\n");
-    push_targets(out, report);
-    out.push_str(&format!("Checks: {}\n", report.checks().len()));
-}
-
-fn push_targets(out: &mut String, report: &DoctorReport) {
-    for target in report.targets() {
-        let sources = target
-            .sources
-            .iter()
-            .map(|source| source.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        push_value(
-            out,
-            &format!("{}: ", target.kind.as_str()),
-            target.path.as_deref().unwrap_or("(unresolved)"),
-        );
-        if !sources.is_empty() {
-            push_value(out, "  Sources: ", &sources);
-        }
-    }
-}
-
-fn push_value(out: &mut String, prefix: &str, value: &str) {
-    for line in layout::format_value_lines(prefix, value) {
-        out.push_str(&line);
-        out.push('\n');
-    }
-}
-
-fn color_status(status: DoctorStatus) -> String {
-    let label = status.as_str();
-    match status {
-        DoctorStatus::Ok => Style::new()
-            .green()
-            .for_stdout()
-            .apply_to(label)
-            .to_string(),
-        DoctorStatus::Warn => Style::new()
-            .yellow()
-            .for_stdout()
-            .apply_to(label)
-            .to_string(),
-        DoctorStatus::Fail => Style::new().red().for_stdout().apply_to(label).to_string(),
-        DoctorStatus::Skip => Style::new().dim().for_stdout().apply_to(label).to_string(),
-    }
+    out
 }
 
 #[cfg(test)]

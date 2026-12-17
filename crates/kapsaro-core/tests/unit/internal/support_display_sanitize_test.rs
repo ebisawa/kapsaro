@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::support::display::{
-    format_path_for_message, sanitize_display_field, sanitize_display_field_with_limit,
+    format_path_for_message, is_undisplayable, sanitize_display_field,
+    sanitize_display_field_with_limit,
 };
 use crate::support::kid::format_kid_display_lossy;
 
@@ -104,6 +105,51 @@ fn test_sanitize_display_field_keeps_printable_non_ascii_text() {
     let out = sanitize_display_field(input);
 
     assert_eq!(out, input);
+}
+
+/// A control character and every format character (general category Cf),
+/// the visible prepended number marks included, are not shown as themselves;
+/// ordinary text is.
+#[test]
+fn test_is_undisplayable_covers_controls_and_every_format_character() {
+    let undisplayable = [
+        '\u{7}',
+        '\u{1b}',
+        '\u{ad}',
+        '\u{600}',
+        '\u{605}',
+        '\u{61c}',
+        '\u{6dd}',
+        '\u{70f}',
+        '\u{890}',
+        '\u{891}',
+        '\u{8e2}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{feff}',
+        '\u{110bd}',
+        '\u{110cd}',
+        '\u{13430}',
+        '\u{1343f}',
+        '\u{1bca0}',
+        '\u{1bca3}',
+        '\u{1d173}',
+        '\u{e0001}',
+        '\u{e007f}',
+    ];
+    let shown: Vec<char> = (undisplayable.into_iter())
+        .filter(|ch| !is_undisplayable(*ch))
+        .collect();
+
+    assert_eq!(shown, Vec::<char>::new());
+    assert!(['a', ' ', '\u{7530}', '\u{e9}', '\u{606}']
+        .into_iter()
+        .all(|ch| !is_undisplayable(ch)));
 }
 
 #[test]

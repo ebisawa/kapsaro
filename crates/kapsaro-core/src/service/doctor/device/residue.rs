@@ -1,13 +1,16 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Staged write residue diagnostics for the doctor command.
-//! Finds entries an interrupted write left behind and names the removal.
+//! device.residue: entries an interrupted write left behind in local state.
+//! Finds them by a bounded walk of the opened root and names the removal.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::codes::LOCAL_STATE_WRITE_RESIDUE_RULE;
-use crate::service::doctor::types::{DoctorCategory, DoctorCheck, DoctorSubject, LocalStateHome};
+use crate::service::doctor::catalog::CheckId;
+use crate::service::doctor::finding::DeviceIssue;
+use crate::service::doctor::types::{DoctorCheck, DoctorSubject};
+use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::relative::{
     is_write_staging_name, open_scanned_child_dir, scan_child_entries_at, ChildType, DirectoryFd,
     ScanBudget, ScannedChild,
@@ -15,7 +18,7 @@ use crate::support::fs::relative::{
 use crate::support::path::format_finding_path;
 use crate::support::shell::append_repair_command;
 
-const CHECK_ID: &str = "local_state.write_residue";
+const CHECK_ID: CheckId = CheckId::DeviceResidue;
 
 /// How many levels below the local state root the search reads.
 ///
@@ -31,26 +34,29 @@ const MAX_RESIDUE_DEPTH: usize = 4;
 /// walking it for as long as it grows.
 const MAX_RESIDUE_ENTRIES: usize = 1024;
 
-/// Report every entry an unfinished write staged and never published.
+/// Report every entry an unfinished write staged and never published below
+/// the opened local state root.
 ///
-/// Normal readers ignore internal staging names, so Doctor owns reporting the
+/// Normal readers ignore internal staging names, so doctor owns reporting the
 /// residue and the recovery action.
-pub(super) fn check_local_state_write_residue(home: &LocalStateHome) -> Vec<DoctorCheck> {
-    let Some(root) = home.opened() else {
-        // The root is already reported as unopened by the permission checks,
-        // and repeating it here would name the same condition twice.
-        return Vec::new();
-    };
-    let search = search_residue(root, ResidueLimits::DEFAULT);
+///
+/// The directories in `skipped` are not entered: one device.files judged
+/// unusable is already the issue about it, and the search would only repeat
+/// it as a gap; a global workspace nested in the root is not local state.
+pub(super) fn check_local_state_write_residue(
+    root: &AnchoredDir,
+    skipped: &[PathBuf],
+) -> Vec<DoctorCheck> {
+    let search = search_residue(root, ResidueLimits::DEFAULT, skipped);
     build_residue_checks(root.path(), &search)
 }
 
 /// Search the tree below `root` under the bounds `limits` names.
-fn search_residue<D>(root: &D, limits: ResidueLimits) -> ResidueSearch
+fn search_residue<D>(root: &D, limits: ResidueLimits, skipped: &[PathBuf]) -> ResidueSearch
 where
     D: DirectoryFd,
 {
-    let mut search = ResidueSearch::new(limits);
+    let mut search = ResidueSearch::new(limits, skipped.to_vec());
     search.walk(root, 0);
     search
 }
@@ -68,28 +74,36 @@ fn build_residue_checks(root: &Path, search: &ResidueSearch) -> Vec<DoctorCheck>
         .map(|path| build_residue_check(path))
         .collect();
     if let Some(gap) = search.gap {
-        checks.push(build_unsearched_check(root, gap, search.limits));
+        checks.push(build_unsearched_check(
+            root,
+            gap.describe(root, search.limits),
+        ));
         return checks;
     }
     if checks.is_empty() {
-        checks.push(DoctorCheck::ok(
-            CHECK_ID,
-            DoctorCategory::LocalState,
-            DoctorSubject::Path(format_finding_path(root)),
-            "No unfinished write left an entry behind",
-        ));
+        checks.push(build_no_residue_check(root));
     }
     checks
 }
 
-fn build_unsearched_check(root: &Path, gap: ResidueScanGap, limits: ResidueLimits) -> DoctorCheck {
-    DoctorCheck::skip(
+pub(in crate::service::doctor) fn build_no_residue_check(root: &Path) -> DoctorCheck {
+    DoctorCheck::ok(
         CHECK_ID,
-        DoctorCategory::LocalState,
+        DoctorSubject::Path(format_finding_path(root)),
+        "No unfinished write left an entry behind",
+    )
+}
+
+pub(in crate::service::doctor) fn build_unsearched_check(
+    root: &Path,
+    reason: String,
+) -> DoctorCheck {
+    DoctorCheck::not_checked(
+        CHECK_ID,
         DoctorSubject::Path(format_finding_path(root)),
         "Local state was not searched for staged entries across the whole tree",
     )
-    .with_reason(gap.describe(root, limits))
+    .with_reason(reason)
 }
 
 /// Name one staged entry and the removal that clears it.
@@ -99,26 +113,27 @@ fn build_unsearched_check(root: &Path, gap: ResidueScanGap, limits: ResidueLimit
 /// one that was interrupted. The two look alike from outside, and removing the
 /// staging of a write in progress destroys what that write was saving, so the
 /// removal is offered together with the condition it is safe under.
-fn build_residue_check(path: &Path) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
+pub(in crate::service::doctor) fn build_residue_check(path: &Path) -> DoctorCheck {
+    let shown = format_finding_path(path);
+    DoctorCheck::issue(
         CHECK_ID,
-        DoctorCategory::LocalState,
-        DoctorSubject::Path(format_finding_path(path)),
+        DeviceIssue::WriteResidue {
+            path: path.to_path_buf(),
+        },
+        DoctorSubject::Path(shown),
         "Local state holds an entry an unfinished write staged",
-        append_repair_command(
-            &format!(
-                "{} was staged by a write that never published it and may hold the only copy of \
+    )
+    .with_reason(append_repair_command(
+        &format!(
+            "{} was staged by a write that never published it and may hold the only copy of \
                  what that write was saving. A write that is still running stages \
                  under a name of this shape too, so check that no other kapsaro command is \
                  running against this local state root before removing it",
-                format_finding_path(path)
-            ),
-            "rm -r",
-            path,
+            format_finding_path(path)
         ),
-        "inspect the staged entry and remove it once no kapsaro command is running and its \
-         contents are no longer needed",
-    )
+        "rm -r",
+        path,
+    ))
     .with_rule(Some(LOCAL_STATE_WRITE_RESIDUE_RULE))
 }
 
@@ -181,15 +196,18 @@ struct ResidueSearch {
     remaining_entries: usize,
     gap: Option<ResidueScanGap>,
     limits: ResidueLimits,
+    /// Directories the search leaves unentered.
+    skipped: Vec<PathBuf>,
 }
 
 impl ResidueSearch {
-    fn new(limits: ResidueLimits) -> Self {
+    fn new(limits: ResidueLimits, skipped: Vec<PathBuf>) -> Self {
         Self {
             found: Vec::new(),
             remaining_entries: limits.max_entries,
             gap: None,
             limits,
+            skipped,
         }
     }
 
@@ -241,7 +259,7 @@ impl ResidueSearch {
             self.found.push(name.path_under(dir));
             return;
         }
-        if child_type != ChildType::Directory {
+        if child_type != ChildType::Directory || self.skipped.contains(&name.path_under(dir)) {
             return;
         }
         if depth + 1 >= self.limits.max_depth {
@@ -259,5 +277,5 @@ impl ResidueSearch {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/internal/service_doctor_local_state_staging_test.rs"]
-mod service_doctor_local_state_staging_test;
+#[path = "../../../../tests/unit/internal/service_doctor_device_residue_test.rs"]
+mod service_doctor_device_residue_test;

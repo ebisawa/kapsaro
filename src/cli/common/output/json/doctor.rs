@@ -1,147 +1,149 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! JSON rendering for the doctor command.
-//! Converts the diagnostic report into the serializable shape the CLI prints.
+//! JSON rendering for the doctor command, in the kapsaro-doctor/2 format.
+//! Lays out the reader, workspaces, areas, numbered issues, notes and every check of one report.
+
+mod area;
+mod check;
+mod code;
+mod issue;
+mod subject;
+mod wording;
 
 use serde::Serialize;
 
+use self::area::{build_areas, AreaOutput};
+use self::check::{build_checks, CheckOutput};
+use self::issue::{build_issues, build_notes, IssueOutput, NoteOutput};
 use crate::cli::common::output::json::print_json_output;
 use kapsaro_core::api::doctor::types::{
-    DoctorCategory, DoctorCheck, DoctorReason, DoctorReport, DoctorStatus,
+    DoctorArea, DoctorReport, DoctorTargetKind, OverallState, ReaderRole, Severity,
 };
+use kapsaro_core::api::doctor::DoctorWorkspaceSource;
 use kapsaro_core::Result;
+
+const FORMAT: &str = "kapsaro-doctor/2";
 
 #[derive(Serialize)]
 struct DoctorReportOutput<'a> {
+    format: &'static str,
     status: &'static str,
     exit_code: i32,
-    targets: Vec<DoctorTargetOutput<'a>>,
-    summary: DoctorSummaryOutput,
-    next_actions: Vec<&'a str>,
-    checks: Vec<DoctorCheckOutput<'a>>,
+    reader: ReaderOutput<'a>,
+    workspaces: Vec<WorkspaceOutput<'a>>,
+    areas: Vec<AreaOutput<'a>>,
+    issues: Vec<IssueOutput<'a>>,
+    notes: Vec<NoteOutput<'a>>,
+    checks: Vec<CheckOutput<'a>>,
 }
 
 #[derive(Serialize)]
-struct DoctorTargetOutput<'a> {
+struct ReaderOutput<'a> {
+    member_handle: Option<&'a str>,
+    kid: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct WorkspaceOutput<'a> {
+    /// The number checks, areas, issues and notes name this workspace by.
     id: usize,
     kind: &'static str,
-    sources: Vec<&'static str>,
     path: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-struct DoctorSummaryOutput {
-    ok: usize,
-    warn: usize,
-    fail: usize,
-    skip: usize,
-    artifacts_checked: usize,
-    rewrap_recommended: usize,
-}
-
-#[derive(Serialize)]
-struct DoctorCheckOutput<'a> {
-    target: Option<usize>,
-    id: &'a str,
-    category: &'static str,
-    status: &'static str,
-    subject: &'a str,
-    message: &'a str,
-    reason: Option<&'a str>,
-    /// The names a reason was built from, kept apart.
-    ///
-    /// Entry names come from the filesystem, so one of them may hold whatever
-    /// separator a joined line would use. A consumer reads them from here
-    /// instead, and `reason` stays empty for such a check so nothing invites
-    /// splitting a line that cannot be split back.
-    reason_entries: Option<&'a [String]>,
-    next_action: Option<&'a str>,
-    rule: Option<&'a str>,
+    /// How the workspace was selected. A workspace selected on the regular side
+    /// that is also the global one has kind global and the regular source.
+    source: Option<&'static str>,
+    /// The reader's standing, when the workspace's members could be read.
+    role: Option<&'static str>,
 }
 
 pub(crate) fn print_doctor_report(report: &DoctorReport) -> Result<()> {
+    let key = report.key();
     let output = DoctorReportOutput {
-        status: status_name(report.overall_status()),
+        format: FORMAT,
+        status: state_name(report.overall_state()),
         exit_code: report.exit_code(),
-        targets: report
-            .targets()
-            .iter()
-            .enumerate()
-            .map(|(id, target)| DoctorTargetOutput {
-                id,
-                kind: target.kind.as_str(),
-                sources: target
-                    .sources
-                    .iter()
-                    .map(|source| source.as_str())
-                    .collect(),
-                path: target.path.as_deref(),
-            })
-            .collect(),
-        summary: DoctorSummaryOutput {
-            ok: report.count(DoctorStatus::Ok),
-            warn: report.count(DoctorStatus::Warn),
-            fail: report.count(DoctorStatus::Fail),
-            skip: report.count(DoctorStatus::Skip),
-            artifacts_checked: report.artifact_count(),
-            rewrap_recommended: report.rewrap_recommended_count(),
+        reader: ReaderOutput {
+            member_handle: key.member_handle.as_deref(),
+            kid: key.kid.as_deref(),
         },
-        next_actions: report.next_actions(),
-        checks: report
-            .checks()
-            .iter()
-            .map(DoctorCheckOutput::from)
-            .collect(),
+        workspaces: build_workspaces(report),
+        areas: build_areas(report),
+        issues: build_issues(report),
+        notes: build_notes(report),
+        checks: build_checks(report),
     };
     print_json_output(&output)
 }
 
-impl<'a> From<&'a DoctorCheck> for DoctorCheckOutput<'a> {
-    fn from(check: &'a DoctorCheck) -> Self {
-        let (reason, reason_entries) = split_reason(check.reason.as_ref());
-        Self {
-            target: check.target,
-            id: check.id,
-            category: category_name(check.category),
-            status: status_name(check.status),
-            subject: check.subject.as_str(),
-            message: &check.message,
-            reason,
-            reason_entries,
-            next_action: check.next_action.as_deref(),
-            rule: check.rule.as_deref(),
-        }
+/// Every workspace target, whether or not it was opened, since checks and
+/// issues about a missing or failed workspace name it too.
+fn build_workspaces(report: &DoctorReport) -> Vec<WorkspaceOutput<'_>> {
+    (report.targets().iter().enumerate())
+        .filter_map(|(id, target)| {
+            let kind = match target.kind {
+                DoctorTargetKind::Workspace => "project",
+                DoctorTargetKind::GlobalWorkspace => "global",
+                DoctorTargetKind::LocalState => return None,
+            };
+            let role = (report.workspaces().iter())
+                .find(|summary| summary.workspace == id)
+                .map(|summary| role_name(summary.role));
+            Some(WorkspaceOutput {
+                id,
+                kind,
+                path: target.path.as_deref(),
+                source: target.sources.first().copied().map(source_name),
+                role,
+            })
+        })
+        .collect()
+}
+
+fn state_name(state: OverallState) -> &'static str {
+    match state {
+        OverallState::Ready => "ready",
+        OverallState::ReadyWithActions(_) => "ready_with_actions",
+        OverallState::PartlyReady => "partly_ready",
+        OverallState::Waiting => "waiting",
+        OverallState::NotReady => "not_ready",
+        OverallState::NoWorkspace => "no_workspace",
     }
 }
 
-/// Route a reason to the field that carries it without losing its boundaries.
-fn split_reason(reason: Option<&DoctorReason>) -> (Option<&str>, Option<&[String]>) {
-    match reason {
-        None => (None, None),
-        Some(DoctorReason::Message(message)) => (Some(message.as_str()), None),
-        Some(DoctorReason::Names(names)) => (None, Some(names.as_slice())),
+fn role_name(role: ReaderRole) -> &'static str {
+    match role {
+        ReaderRole::Active => "active",
+        ReaderRole::Incoming => "incoming",
+        ReaderRole::NonMember => "non_member",
+        ReaderRole::Ci => "ci",
     }
 }
 
-fn status_name(status: DoctorStatus) -> &'static str {
-    match status {
-        DoctorStatus::Ok => "ok",
-        DoctorStatus::Warn => "warn",
-        DoctorStatus::Fail => "fail",
-        DoctorStatus::Skip => "skip",
+fn source_name(source: DoctorWorkspaceSource) -> &'static str {
+    match source {
+        DoctorWorkspaceSource::Cli => "cli",
+        DoctorWorkspaceSource::Environment => "environment",
+        DoctorWorkspaceSource::Config => "config",
+        DoctorWorkspaceSource::AutoDetect => "current_directory",
+        DoctorWorkspaceSource::Global => "home",
     }
 }
 
-fn category_name(category: DoctorCategory) -> &'static str {
-    match category {
-        DoctorCategory::Workspace => "workspace",
-        DoctorCategory::MembersActive => "members_active",
-        DoctorCategory::MembersIncoming => "members_incoming",
-        DoctorCategory::LocalState => "local_state",
-        DoctorCategory::LocalKeystore => "local_keystore",
-        DoctorCategory::LocalTrustStore => "local_trust_store",
-        DoctorCategory::Artifacts => "artifacts",
-        DoctorCategory::CiReadiness => "ci_readiness",
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::MustFix => "must_fix",
+        Severity::ToDo => "to_do",
+        Severity::Waiting => "waiting",
+    }
+}
+
+fn area_name(area: DoctorArea) -> &'static str {
+    match area {
+        DoctorArea::Key => "key",
+        DoctorArea::Members => "members",
+        DoctorArea::Secrets => "secrets",
+        DoctorArea::Device => "device",
+        DoctorArea::Workspace => "workspace",
     }
 }

@@ -23,6 +23,9 @@ set -euo pipefail
 
 EXPORT_PASSWORD="doctor-scenarios-export-password"
 PROMPT_PAUSE=3
+# Where each HOME keeps its local state: kapsaro's default place, apart from
+# the global workspace HOME/.kapsaro, which must not share a tree with it.
+LOCAL_STATE=".config/kapsaro"
 
 log() {
   printf '==> %s\n' "$*" >&2
@@ -42,10 +45,11 @@ new_world() {
   git -C "$W/repo" init -q
 }
 
-# Creates a member's empty HOME and throwaway SSH key, outside that HOME so
-# the key file does not show up in doctor's local state checks.
+# Creates a member's empty HOME and local state root and a throwaway SSH
+# key, outside that HOME so the key file does not show up in doctor's local
+# state checks.
 add_member() {
-  mkdir -p "$W/home/$1"
+  mkdir -p "$W/home/$1/$LOCAL_STATE"
   ssh-keygen -q -t ed25519 -N '' -C "$1" -f "$W/ssh/$1"
 }
 
@@ -55,7 +59,8 @@ run_as() {
   local mode=$1 handle=$2
   shift 2
   local home="$W/home/$handle"
-  local cmd=("$KAPSARO" "$@" --home "$home" -m "$handle" --ssh-keygen -i "$W/ssh/$handle")
+  local cmd=("$KAPSARO" "$@" --home "$home/$LOCAL_STATE" -m "$handle")
+  cmd+=(--ssh-keygen -i "$W/ssh/$handle")
   if [[ $mode == tty ]]; then
     cmd=(script -q /dev/null "${cmd[@]}")
   fi
@@ -160,7 +165,7 @@ capture() {
 doctor_in() {
   local dir=$1 home=$2
   shift 2
-  (cd "$dir" && HOME="$home" NO_COLOR=1 "$KAPSARO" doctor --home "$home" "$@")
+  (cd "$dir" && HOME="$home" NO_COLOR=1 "$KAPSARO" doctor --home "$home/$LOCAL_STATE" "$@")
 }
 
 capture_member() {
@@ -204,14 +209,14 @@ state_damaged() {
   new_world damaged
   base_workspace
   corrupt_entry DB_PASS
-  chmod 0755 "$W/home/alice/keys"
+  chmod 0755 "$W/home/alice/$LOCAL_STATE/keys"
   capture_member damaged alice
 }
 
 state_no_key() {
   new_world no-key
   base_workspace
-  mkdir -p "$W/home/newcomer"
+  mkdir -p "$W/home/newcomer/$LOCAL_STATE"
   capture no-key "$W/repo" "$W/home/newcomer"
 }
 
@@ -243,7 +248,7 @@ state_ci() {
   feed y | kap_tty bob set -n deploy DEPLOY_TOKEN from-bob
   local key
   key=$(export_private_key bob)
-  mkdir -p "$W/home/runner"
+  mkdir -p "$W/home/runner/$LOCAL_STATE"
   KAPSARO_PRIVATE_KEY=$key KAPSARO_KEY_PASSWORD=$EXPORT_PASSWORD \
     capture ci "$W/repo" "$W/home/runner"
 }

@@ -602,10 +602,13 @@ fn test_env_key_mode_allows_doctor() {
         .arg(workspace_dir.path())
         .arg("--home")
         .arg(home_dir.path())
-        .arg("--json")
+        .env("NO_COLOR", "1")
         .assert()
         .success()
-        .stdout(predicate::str::contains("\"checks\""));
+        .stdout(predicate::str::starts_with("\u{2713} CI ready   "))
+        .stdout(predicate::str::contains(
+            "  \u{2713} CI key        test@example.com \u{b7} from KAPSARO_PRIVATE_KEY \u{b7} ",
+        ));
 }
 
 /// The read path treats the value case-insensitively, so the diagnosis has to
@@ -614,56 +617,37 @@ fn test_env_key_mode_allows_doctor() {
 fn test_env_key_doctor_warns_when_strict_key_checking_is_disabled_in_upper_case() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv, exported_key) = setup_env_key_workspace();
 
-    let output = env_key_cmd(&home_dir, &exported_key, TEST_PASSWORD)
+    env_key_cmd(&home_dir, &exported_key, TEST_PASSWORD)
         .arg("doctor")
         .arg("--workspace")
         .arg(workspace_dir.path())
         .arg("--home")
         .arg(home_dir.path())
-        .arg("--json")
         .env("KAPSARO_STRICT_KEY_CHECKING", "NO")
+        .env("NO_COLOR", "1")
         .assert()
         .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(
-        report["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|check| { check["id"] == "ci.strict_key_checking" && check["status"] == "warn" }),
-        "{report}"
-    );
+        .stdout(predicate::str::contains(
+            "  \u{b7} Strict  KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.\n",
+        ));
 }
 
 #[test]
 fn test_env_key_doctor_fails_when_strict_key_checking_is_neither_yes_nor_no() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv, exported_key) = setup_env_key_workspace();
 
-    let output = env_key_cmd(&home_dir, &exported_key, TEST_PASSWORD)
+    env_key_cmd(&home_dir, &exported_key, TEST_PASSWORD)
         .arg("doctor")
         .arg("--workspace")
         .arg(workspace_dir.path())
         .arg("--home")
         .arg(home_dir.path())
-        .arg("--json")
         .env("KAPSARO_STRICT_KEY_CHECKING", "maybe")
+        .env("NO_COLOR", "1")
         .assert()
         .code(1)
-        .get_output()
-        .stdout
-        .clone();
-
-    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(
-        report["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|check| { check["id"] == "ci.strict_key_checking" && check["status"] == "fail" }),
-        "{report}"
-    );
+        .stdout(predicate::str::starts_with("\u{2717} CI not ready   1 problem must be fixed"))
+        .stdout(predicate::str::contains(
+            "  Must fix\n  1  KAPSARO_STRICT_KEY_CHECKING has an invalid value\n     Set it to yes or no.\n",
+        ));
 }

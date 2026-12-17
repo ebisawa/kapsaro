@@ -8,6 +8,7 @@ pub(crate) mod artifact;
 pub(crate) mod artifact_text;
 pub(crate) mod config;
 pub(crate) mod diagnostics;
+pub(crate) mod display;
 pub(crate) mod doctor;
 pub(crate) mod errors;
 pub(crate) mod file;

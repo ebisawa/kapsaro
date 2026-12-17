@@ -136,7 +136,7 @@ GitHub を使ったオンライン検証では、証明情報内の SSH 公開�
 Kapsaro はハイブリッド耐量子暗号を使い、将来の量子計算機による復号と署名の偽造に備えます。コンテンツ鍵の暗号化には X-Wing（ML-KEM-768 と X25519）を、署名には ML-DSA-65 と Ed25519 の複合署名を使います。方式の詳細、保護が成り立つ条件、残る弱点は[耐量子暗号](post_quantum_ja.md)を参照してください。
 
 - `key new`、`init`、`join` は既定でハイブリッド耐量子暗号の鍵を作ります。`--no-pqc` を付けると、X25519 と Ed25519 の従来の鍵を作ります。
-- 保護が成り立つのは、全受信者の鍵と、読み手が受け付ける署名者の鍵が、すべてハイブリッド耐量子暗号の鍵であるときだけです。状態は `kapsaro inspect`、`kapsaro member show`、`kapsaro doctor --json` で確認してください。
+- 保護が成り立つのは、全受信者の鍵と、読み手が受け付ける署名者の鍵が、すべてハイブリッド耐量子暗号の鍵であるときだけです。状態は `kapsaro inspect`、`kapsaro member show`、`kapsaro doctor -v` または `kapsaro doctor --json` で確認してください。
 - この機能に対応する前の Kapsaro は、ハイブリッド耐量子暗号の鍵と、その鍵で暗号化・署名したファイルを読めません。誰かが新しい鍵を作る前に、全メンバーと CI の実行環境を更新してください。
 
 既存の鍵から移る手順は [ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。
@@ -210,7 +210,7 @@ SSH エージェントの代わりに `ssh-keygen` で署名する設定は、[S
 
 ### 複数のプロジェクトで使うグローバルワークスペース
 
---global（短縮形 -g）は、コマンド開始時の HOME 直下にある .kapsaro/ を選択します。同じ HOME なら、別の Git リポジトリや Git 管理外からも同じストアを利用できます。HOME には空でない絶対パスを設定してください。--home と KAPSARO_HOME は鍵・設定・承認履歴の保存先を切り替えるもので、グローバルの保存先は変えません。
+--global（短縮形 -g）は、コマンド開始時の HOME 直下にある .kapsaro/ を選択します。同じ HOME なら、別の Git リポジトリや Git 管理外からも同じストアを利用できます。HOME には空でない絶対パスを設定してください。--home と KAPSARO_HOME は鍵・設定・承認履歴の保存先を切り替えるもので、グローバルの保存先は変えません。この 2 つは別々の場所に置いてください。一方が他方の中にあると、外側のディレクトリを共有やバックアップに出したときに、内側も一緒に出ます。ローカル状態が内側にある場合は、秘密鍵も含まれます。doctor はどちらの配置も必須の指摘とし、そのグローバルワークスペースは診断しません。
 
 Ed25519 SSH 鍵を準備してから初期化します。次の例では、秘密値を表示せずに、値を保存して実際に読み出せることを確認します。
 
@@ -804,7 +804,7 @@ file-enc は、鍵を交換しても MK を維持します。file-enc の平文�
 4. 耐量子の保護が必要な file-enc は、案内に示されたコマンド `kapsaro rewrap --rotate-key --target <file>` で、そのファイルのコンテンツ鍵を作り直します。実行するかどうかは利用者が判断します。
 5. 各メンバーが `kapsaro trust resign` を実行し、ローカルの信頼ストアの署名を新しい鍵に付け替えます。信頼ストアの次の更新でも自動で付け替わります。
 6. 旧鍵を取り除きます。`members/active/` に旧鍵が残っていないことを確認し、不要になった自分の旧鍵を `kapsaro key remove <old_kid>` でローカルキーストアから削除します。
-7. `kapsaro doctor --json` と、ファイルごとの `kapsaro inspect <file>` で、X25519 の鍵または Ed25519 の署名鍵を持つメンバー、X25519 の wrap、Ed25519 で署名したファイルが残っていないことを確認します。
+7. `kapsaro doctor -v` または `kapsaro doctor --json` と、ファイルごとの `kapsaro inspect <file>` で、X25519 の鍵または Ed25519 の署名鍵を持つメンバー、X25519 の wrap、Ed25519 で署名したファイルが残っていないことを確認します。旧鍵が残っていても、doctor は鍵の種類と署名方式の結果を問題なし（✓）として示すため、各結果のメッセージを読んでください。メッセージには X25519 や Ed25519 の鍵を使い続けているメンバーと受信者、ファイルごとの署名方式が示されます。
 
 移行の途中でも書き込みは止まりません。Ed25519 で署名したファイルと複合署名のファイルはどちらも受け付けられ、署名鍵の種類についての警告は出ません。この間のファイルには両方の wrap が入り、`encrypt`、`set`、`unset`、`import`、`rewrap` は、X25519 の鍵を持つ受信者を示す警告を表示します。
 
@@ -1011,13 +1011,14 @@ jobs:
 
 ## 9. 診断
 
-kapsaro doctor は、通常ワークスペース、HOME/.kapsaro/、手元の鍵・設定・承認履歴を一括して読み取り専用で診断します。--workspace は通常側の対象を、--home はローカル状態の対象を変更します。同じディレクトリを別名で選んだ場合は一度だけ検査し、両方の選択元を表示します。
+kapsaro doctor は、通常ワークスペース、HOME/.kapsaro/、手元の鍵・設定・承認履歴を一括して読み取り専用で診断し、いま秘密情報を読み書きできるかと、残っている作業を示します。--workspace は通常側の対象を、--home はローカル状態の対象を変更します。同じディレクトリを別名で選んだ場合は一度だけ検査し、-v の Paths に両方の選択元を表示します。
 
-通常ワークスペースの候補がない場合と、グローバルワークスペースが未作成の場合は SKIP です。明示した対象が存在しない場合、構造が不正な場合、HOME が不正な場合は FAIL です。一方が失敗しても、取得できる他の診断を続けます。グローバルワークスペースが Git の管理外にある配置は正常です。JSON の targets は対象の種別・選択元・保存先を持ち、各 checks の target が対応する対象を参照します。
+通常ワークスペースの候補がない場合と、グローバルワークスペースが未作成の場合、その対象は診断しません。どちらもない場合は全体の状態を No workspace とし、kapsaro init、kapsaro join、kapsaro init --global を案内します。明示した対象が存在しない場合、構造が不正な場合、HOME が不正な場合は必須の指摘です。一方が失敗しても、取得できる他の診断を続けます。グローバルワークスペースが Git の管理外にある配置は正常です。
 
 ```bash
 kapsaro doctor
 kapsaro doctor --verbose
+kapsaro doctor --json
 kapsaro doctor --workspace .kapsaro --home ~/.config/kapsaro
 ```
 
@@ -1027,24 +1028,110 @@ kapsaro doctor --workspace .kapsaro --home ~/.config/kapsaro
 
 - ワークスペース構造と Git との対応
 - active と incoming のメンバー情報、鍵の有効期限、重複する `kid`、GitHub 検証状態
-- active メンバーの KEM 鍵と署名鍵の種類、暗号化ファイルの署名方式、全 wrap ハイブリッドかどうか。結果は `doctor --json` で確認できます。X25519 の鍵を持つ受信者と Ed25519 の署名鍵を持つメンバーは参考情報として報告し、WARN や FAIL にはしません。これらについて `doctor` はコンテンツ鍵のローテーションを勧めません
+- active メンバーの KEM 鍵と署名鍵の種類、暗号化ファイルの署名方式、全 wrap ハイブリッドかどうか。結果は `doctor -v` と `doctor --json` だけに表示します。X25519 の鍵を持つ受信者や Ed25519 の署名鍵を持つメンバーがいても結果は問題なし（✓）で、該当するメンバーをメッセージに挙げます。これらについて `doctor` はコンテンツ鍵のローテーションを勧めません
 - ローカルキーストアの利用可否と有効な秘密鍵の読み取り
 - ローカル信頼ストアの承認状態
-- `<KAPSARO_HOME>` 配下の権限と所有者
+- `<KAPSARO_HOME>` 配下とグローバルワークスペースの権限と所有者
+- ローカル状態とグローバルワークスペースの一方が、他方の中にあるかどうか
 - 中断された書き込みで残った一時ファイル
 - `.kapsaro/secrets/` 配下の暗号化ファイルの完全性と署名
-- `KAPSARO_PRIVATE_KEY` に設定した環境変数鍵
+- `KAPSARO_PRIVATE_KEY` に設定した環境変数鍵と `KAPSARO_STRICT_KEY_CHECKING` の値
 
 ### 診断ステータスの見方
 
-| ステータス | 意味 | 対応 |
-| :--- | :--- | :--- |
-| OK | 検査に合格 | この検査については対応不要 |
-| WARN | 確認・承認・鍵更新が必要な可能性あり | 指摘内容と推奨対応を確認 |
-| FAIL | 解消が必要な問題あり | 続行前に `Next` の手順で解消 |
-| SKIP | 前提条件の不足 | ネットワーク接続などの条件を満たして再実行 |
+既定の出力は先頭行、領域の一覧、指摘、参考の順に並びます。初期化した直後で、メンバーが本人だけの場合の例を示します。
 
-診断結果に FAIL が含まれると、`doctor` は終了ステータス `1` を返します。検査の成功が示すのは、その検査で確認した範囲です。
+```
+$ kapsaro doctor
+✓ Ready   You can read and write secrets in ./.kapsaro
+
+  ✓ Your key      alice · expires 2027-12-16, in 364 days
+  ✓ Members       1 active
+  ✓ Secrets       1 store · every member can read it
+  ✓ This device   ~/.config/kapsaro · owner-only access
+
+  · GitHub  Keys are not bound to GitHub accounts. Compare SSH
+            fingerprints in person before you approve a new member.
+
+  kapsaro doctor -v lists every check
+```
+
+先頭行は秘密情報を使えるかどうかを示します。複数の状態に当てはまる場合は、表の上にある状態を表示します。
+
+| 先頭行 | 意味 |
+| :--- | :--- |
+| Not ready | 必須の指摘が 1 件以上ある |
+| No workspace | 診断するワークスペースがない |
+| Waiting for approval | すべてのワークスペースで、参加の承認を待っている |
+| Partly ready | メンバーかどうかにかかわらず読めないストアがある。または、一部のワークスペースでだけ承認を待っている |
+| Ready · N to do | 読み書きできるが、推奨の指摘が N 件ある |
+| Ready | 読み書きでき、残っている作業もない |
+
+環境変数鍵モードでは Ready を CI ready、Not ready を CI not ready と表示します。
+
+doctor は、メンバーかどうかと、各ストアを読めるかどうかを別々に判定します。再暗号化しないままメンバーから外された人は、外される前に暗号化されたストアを引き続き読めます。この場合、先頭行は Ready · N to do となり、読み書きではなく読み取りだけができることを示します。メンバーでないことは推奨の指摘として示します。
+
+終了ステータスは、必須の指摘が 1 件以上あれば `1`、それ以外は `0` です。推奨、待ち、参考、確認できなかったチェックは終了ステータスに影響しません。--json を付けた場合も同じです。問題なしが示すのは、そのチェックで確認した範囲です。
+
+領域の一覧は Your key（自分の鍵）、Members（メンバー）、Secrets（暗号化したストア）、This device（この端末のローカル状態）の状態を 1 行ずつ示します。ワークスペース自体に指摘がある場合と -v を付けた場合は、Workspace の行も加わります。行末の → に続く数字はその行の状態の元になった指摘の番号です。その領域のチェックが出した指摘に加えて、前提のチェックが指摘を出したためにその領域のチェックを実行しなかった場合は、前提のチェックの指摘の番号も示します。前提のチェックも実行されなかった場合は、前提をたどり、実行しなかった原因になった指摘の番号を示します。まだ受信者に含まれていないために読めないストアがあって Secrets の行が ○ の場合は、メンバーとしての自分の立場についての指摘の番号も示します。待ちの指摘は ○ で示すため、行には番号を付けません。各チェックは 1 つの対象の 1 つの性質を判定するので、1 つの状態は 1 件の指摘になります。たとえば他人が読める秘密鍵ファイルは This device の指摘 1 件になります。doctor は安全でない鍵ファイルを読み込まないため、Your key の行も同じ番号を示します。通常ワークスペースとグローバルワークスペースの両方が対象の場合は、Members と Secrets をワークスペースごとに示します。環境変数鍵モードでは Your key の代わりに CI key を示し、This device は示しません。
+
+記号と指摘の段階は次のとおりです。
+
+| 記号 | 意味 | 指摘の見出し |
+| :--- | :--- | :--- |
+| ✗ | 必須。誰かの読み書きを妨げている、または完全性・機密性が損なわれている。続行する前に解消してください | Must fix |
+| ! | 推奨。放置すると問題になる、または手順が途中で止まっている | To do |
+| ○ | 待ち。自分では進められず、ほかのメンバーの操作を待っている。先頭行の No workspace にも使う | Next |
+| ✓ | 問題なし | |
+| · | 参考、または確認できなかったチェック | |
+| – | 該当なし。-v だけに表示 | |
+
+指摘には通し番号を振り、題、説明、操作の行を並べます。操作の行には次のラベルが付きます。
+
+| ラベル | 内容 |
+| :--- | :--- |
+| Run | 自分で実行するコマンド。実行すれば指摘が解消する |
+| Ask | ほかのメンバーへの依頼。依頼先と、その人が実行するコマンドを示す |
+| Verify | 実行前に照合する値。新しいメンバーの SSH 指紋など |
+| Share | 相手に渡す値。自分の SSH 指紋など |
+| Find | 原因を調べるコマンド。実行しただけでは解消しない |
+| Detail | 原因の詳細 |
+
+暗号化ファイルが改変され、鍵ディレクトリをほかのユーザーが読める場合の例を示します。終了ステータスは `1` です。
+
+```
+$ kapsaro doctor
+✗ Not ready   1 problem must be fixed in ./.kapsaro
+
+  ✓ Your key      alice · expires 2027-12-16, in 364 days
+  ✓ Members       1 active
+  ✗ Secrets       1 store · default is damaged            → 1
+  ! This device   keys/ can be read by other users        → 2
+
+  Must fix
+  1  secrets/default.kvenc is damaged or was changed outside kapsaro
+     kapsaro refuses to read it until it is restored.
+     Detail  Signature verification failed
+     Find    git log --oneline -- .kapsaro/secrets/default.kvenc
+             then restore the last version you trust
+
+  To do
+  2  Your key directory can be read by other users
+     Run     chmod -- go-rwx ~/.config/kapsaro/keys
+
+  · GitHub  Keys are not bound to GitHub accounts. Compare SSH
+            fingerprints in person before you approve a new member.
+```
+
+Run、Ask、Find のコマンドはコピーしてそのまま実行できる形で示し、各引数を POSIX シェル向けに引用します。doctor に --home、-m、-w を指定した場合は、Run で示す kapsaro のコマンドにも同じ指定を付けます。ストア名、メンバーハンドル、パスに表示できない文字が含まれる場合と、パスが UTF-8 として読めない場合は、コマンドを示さず、Detail でその旨を伝えます。
+
+参考は運用方針として知っておくとよい情報と、オフラインでの GitHub 照合のように確認できなかったチェックを、1 件につき 1〜2 行で示します。前提のチェックが問題を見つけたために実行しなかったチェックは参考に含めず、その領域の行がその指摘を示します。指摘がない場合は、最後に -v ですべてのチェックを表示できることを示します。
+
+### 詳細表示と JSON 出力
+
+-v（--verbose）は各領域の下に、属するチェックを 1 行ずつ、記号、内容、チェック ID の順に示します。該当なしと確認できなかったチェックも含めます。前提のチェックが問題を見つけたために実行しなかったチェックには – を付けます。最後の Paths にはワークスペース、ローカル状態、グローバルワークスペースの絶対パスと選択元を示します。
+
+--json は kapsaro-doctor/2 形式の JSON オブジェクトを 1 つ出力します。トップレベルのフィールドは format、status、exit_code、reader、workspaces、areas、issues、notes、checks です。status は先頭行の状態を ready、ready_with_actions、partly_ready、waiting、not_ready、no_workspace のいずれかで示し、exit_code は終了ステータスを示します。workspaces の各要素は id、kind（project または global）、path（絶対パス）、source（選択元）、role（読み手の立場）を持ち、areas、issues、notes、checks の workspace がその id を参照します。issues の番号は text 出力の番号と同じで、areas の各要素の issues は、その領域の行が示す番号を並べます。領域が読み手の立場を待っている場合は、待っている指摘の番号も加えます。前提のチェックが問題を見つけたために実行しなかったチェックの result は not_checked です。--json の出力は -v の有無にかかわらず、すべてのチェックを含みます。機械処理では title や message の文言を使わず、指摘と参考は code、チェックは id で識別してください。
 
 ### ローカル状態のパーミッション設定
 

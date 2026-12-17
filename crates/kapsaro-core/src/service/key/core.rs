@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::crypto::sign::SigPublicKey;
 use crate::feature::context::crypto::{
     load_crypto_context_from_keystore, load_crypto_context_from_keystore_with_selected_kid,
     CryptoContext,
@@ -29,10 +30,33 @@ pub fn save_private_export_text(path: impl AsRef<std::path::Path>, content: &str
     save_text_restricted(path.as_ref(), content)
 }
 
-/// Validate an encoded password-protected key without constructing a context.
-pub fn load_environment_key(encoded: SecretString, password: SecretString) -> Result<()> {
-    crate::feature::context::env_key::parse_env_key(encoded.into_inner(), password.into_inner())
-        .map(|_| ())
+/// Whose key an environment-supplied private key is; carries no secret material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentKeyIdentity {
+    pub member_handle: String,
+    pub kid: String,
+    pub expires_at: String,
+    /// The key's public signing key, by which a read knows a signature as
+    /// the key's own.
+    pub(crate) signing_public_key: SigPublicKey,
+}
+
+/// Validate an encoded password-protected key without constructing a context,
+/// and name the key it holds.
+pub fn load_environment_key(
+    encoded: SecretString,
+    password: SecretString,
+) -> Result<EnvironmentKeyIdentity> {
+    let parsed = crate::feature::context::env_key::parse_env_key(
+        encoded.into_inner(),
+        password.into_inner(),
+    )?;
+    Ok(EnvironmentKeyIdentity {
+        member_handle: parsed.member_handle.as_str().to_string(),
+        kid: parsed.verified_key.proof().kid().to_string(),
+        expires_at: parsed.expires_at.as_str().to_string(),
+        signing_public_key: parsed.signing_key.public_key().clone(),
+    })
 }
 
 use crate::service::operation::OperationOptions;

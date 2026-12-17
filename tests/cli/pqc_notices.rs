@@ -219,15 +219,12 @@ fn test_inspect_and_doctor_report_the_suite_state_e2e() {
         .contains("Post-quantum: no (X25519 recipients: bob@example.com)"));
 
     let report = fixture.doctor_report();
-    let kem = find_doctor_check(&report, "members.active.kem", None);
-    assert_eq!(kem["status"], "ok");
-    assert!(kem["message"].as_str().unwrap().contains(BOB_MEMBER_HANDLE));
-    let suite = find_doctor_check(&report, "artifact.hpke_suite", None);
-    assert_eq!(suite["status"], "ok");
-    assert!(suite["message"]
-        .as_str()
-        .unwrap()
-        .contains(BOB_MEMBER_HANDLE));
+    let kem_message = format!("Verified active members with X25519 keys: {BOB_MEMBER_HANDLE}");
+    let kem = find_doctor_check(&report, "members.key_kinds", &kem_message);
+    assert_eq!(kem["result"], "ok");
+    let suite_message = format!("Not fully hybrid; X25519 recipients: {BOB_MEMBER_HANDLE}");
+    let suite = find_doctor_check(&report, "store.algorithms", &suite_message);
+    assert_eq!(suite["result"], "ok");
 }
 
 #[test]
@@ -252,10 +249,18 @@ fn test_inspect_and_doctor_report_a_fully_hybrid_workspace_e2e() {
         .any(|line| line == "  Post-quantum: yes"));
 
     let report = fixture.doctor_report();
-    for id in ["members.active.kem", "artifact.hpke_suite"] {
-        let check = find_doctor_check(&report, id, None);
-        assert_eq!(check["status"], "ok");
-        assert!(check["message"].as_str().unwrap().contains("hybrid"));
+    for (id, message) in [
+        (
+            "members.key_kinds",
+            "All verified active members use hybrid post-quantum (X-Wing) keys",
+        ),
+        (
+            "store.algorithms",
+            "All recipients use hybrid post-quantum (X-Wing) wraps",
+        ),
+    ] {
+        let check = find_doctor_check(&report, id, message);
+        assert_eq!(check["result"], "ok");
     }
 }
 

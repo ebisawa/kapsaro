@@ -1,8 +1,8 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Doctor checks for active and incoming member files in the workspace.
-//! Validates each member file, its key expiry and GitHub binding, and checks kid uniqueness across members.
+//! members.* checks over one workspace's member files, read once by members.files.
+//! Every later member and store check uses that one reading of members/active and members/incoming.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,123 +13,628 @@ use crate::feature::context::expiry::{check_key_expiry, KeyExpiryStatus};
 use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::member::signing_kinds::SigKindSet;
 use crate::feature::member::verification::{
-    derive_member_handle_from_path, verify_member_public_key_file, VerifiedMemberFile,
+    derive_member_handle_from_path, verify_member_public_key_file,
 };
+use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::io::verify_online::github::verify_github_account;
 use crate::io::verify_online::{VerificationResult, VerificationStatus};
-use crate::io::workspace::members::{
-    open_member_documents_at, MemberDocuments, MemberStatus, MEMBERS_DIR_NAME,
-};
+use crate::io::workspace::members::{open_member_documents_at, MemberDocuments, MemberStatus};
 use crate::model::public_key::PublicKey;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::path::format_path_relative_to_cwd;
 use crate::support::runtime::block_on_result;
-use crate::Result;
+use crate::{Error, Result};
 
-use super::types::{DoctorCategory, DoctorCheck, DoctorSubject};
+use super::catalog::CheckId;
+use super::files::find_unusable_blockers;
+use super::finding::{DoctorMemberFile, DoctorMemberKey, DoctorNoteKind, MemberIssue};
+use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, RosterMember};
+use super::types::{
+    Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS, MEMBERS_ACTIVE,
+    MEMBERS_INCOMING,
+};
 
-/// Diagnose the member documents the workspace holds.
-///
-/// Both status directories are listed through the descriptor this run bound to,
-/// and every document is read relative to the directory its listing came from,
-/// so the whole report describes one workspace even if the path that reached it
-/// is repointed while the diagnosis runs.
-pub fn check_members(workspace: &AnchoredDir) -> Result<Vec<DoctorCheck>> {
-    let active = open_member_documents_at(workspace, MemberStatus::Active)?;
-    let incoming = open_member_documents_at(workspace, MemberStatus::Incoming)?;
-
-    let mut checks = check_active_members(&active);
-    checks.extend(check_incoming_members(&incoming));
-    checks.push(check_kid_uniqueness(&active, &incoming));
-    Ok(checks)
+/// What members.files read: every member file that verified, and whether the
+/// sets the later checks judge as a whole are complete.
+pub(super) struct MemberFiles {
+    /// Where members/active stands, for a finding that names it.
+    pub(super) active_dir: PathBuf,
+    pub(super) active: Vec<MemberFile>,
+    pub(super) incoming: Vec<MemberFile>,
+    /// Complete when every active file verified; the blockers otherwise.
+    pub(super) active_set: Gate<()>,
+    /// Complete when every active and incoming file verified.
+    pub(super) all_set: Gate<()>,
 }
 
-fn check_active_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
-    if documents.names().is_empty() {
-        return vec![check_missing_active_members(documents.dir_path())];
+/// One member file that verified, where its directory's listing found it.
+pub(super) struct MemberFile {
+    pub(super) path: PathBuf,
+    pub(super) key: PublicKey,
+}
+
+impl MemberFiles {
+    pub(super) fn roster(&self) -> MemberRoster {
+        MemberRoster {
+            active: self.active_keys().map(build_roster_member).collect(),
+            incoming: self.incoming_keys().map(build_roster_member).collect(),
+        }
     }
 
-    let mut checks = vec![check_present_active_members(documents.names().len())];
-    let verified_keys = extend_member_document_checks(
-        &mut checks,
-        documents,
-        "members.active.file",
-        DoctorCategory::MembersActive,
-    );
-    let member_count = documents.names().len();
-    checks.extend(check_active_member_kem(&verified_keys, member_count));
-    checks.extend(check_active_member_sig(&verified_keys, member_count));
-    checks
+    pub(super) fn active_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.active.iter().map(|file| &file.key)
+    }
+
+    pub(super) fn incoming_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.incoming.iter().map(|file| &file.key)
+    }
+
+    fn verified(&self) -> impl Iterator<Item = &MemberFile> {
+        self.active.iter().chain(&self.incoming)
+    }
+
+    fn verified_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.verified().map(|file| &file.key)
+    }
 }
 
-/// Report which verified active members still hold X25519 keys; the answer is information only.
+/// Name a verified member and the fingerprint `kapsaro member show` prints for them.
+fn build_roster_member(public_key: &PublicKey) -> RosterMember {
+    RosterMember {
+        key: member_key(public_key),
+        fingerprint: build_sha256_fingerprint(&public_key.protected.attestation.pub_).ok(),
+    }
+}
+
+pub(super) fn member_key(public_key: &PublicKey) -> DoctorMemberKey {
+    DoctorMemberKey {
+        member_handle: public_key.protected.subject_handle.clone(),
+        kid: public_key.protected.kid.clone(),
+    }
+}
+
+/// members.files: list both member directories once and verify every file.
 ///
-/// Hybrid is claimed for the whole team only when every member file verified.
-/// The keys were validated while their documents were verified, so the suites
-/// can be read off them; nothing is reported when nothing can be confirmed.
-fn check_active_member_kem(
-    verified_keys: &[PublicKey],
-    member_count: usize,
-) -> Option<DoctorCheck> {
-    let suites = WrapSuiteSet::from_public_keys(verified_keys.iter()).ok()?;
-    build_member_key_kind_check(
-        MEMBER_KEM_REPORT,
-        KeyKindCensus {
-            fully_hybrid: suites.is_fully_hybrid(),
-            traditional_members: suites.x25519_recipients(),
+/// Both directories are listed through the descriptor this run bound to, and
+/// every document is read relative to its listing, so the whole report speaks
+/// about one workspace even if its path is repointed while the run goes on.
+pub(super) fn check_members_files(
+    log: &mut DoctorCheckLog,
+    layout: &Gate<AnchoredDir>,
+) -> Gate<MemberFiles> {
+    let workspace = match layout {
+        Ok(workspace) => workspace,
+        Err(blockers) => {
+            let subject = DoctorSubject::General(MEMBERS.to_string());
+            return log.record_blocked(CheckId::MembersFiles, subject, blockers.clone());
+        }
+    };
+    let listed = open_member_documents_at(workspace, MemberStatus::Active).and_then(|active| {
+        Ok((
+            active,
+            open_member_documents_at(workspace, MemberStatus::Incoming)?,
+        ))
+    });
+    let (active, incoming) = match listed {
+        Ok(listed) => listed,
+        Err(error) => return log.record_gate(build_uninspectable_members_check(&error), None),
+    };
+    let active_dir = active.dir_path().to_path_buf();
+    if active.names().is_empty() && incoming.names().is_empty() {
+        let subject = DoctorSubject::General(MEMBERS.to_string());
+        let message = "members/active and members/incoming hold no member file";
+        log.record(DoctorCheck::ok(CheckId::MembersFiles, subject, message));
+    }
+    let active = verify_member_documents(log, &active, MemberStatus::Active);
+    let incoming = verify_member_documents(log, &incoming, MemberStatus::Incoming);
+    let mut all_failures = active.failures.clone();
+    all_failures.extend(incoming.failures.iter().cloned());
+    Ok(MemberFiles {
+        active_dir,
+        active_set: completeness(active.failures),
+        all_set: completeness(all_failures),
+        active: active.verified,
+        incoming: incoming.verified,
+    })
+}
+
+fn completeness(failures: Vec<Blockers>) -> Gate<()> {
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(Blockers::merge(failures))
+}
+
+pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::MembersFiles,
+        MemberIssue::MembersUninspectable,
+        DoctorSubject::General(MEMBERS.to_string()),
+        "Member directories could not be listed",
+    )
+    .with_reason(error.format_user_message())
+    .with_error_rule(error)
+}
+
+/// The documents of one status directory that verified, and for each that did
+/// not, the issue that stopped it: its own, or the file finding another check
+/// made about it.
+struct DocumentReading {
+    verified: Vec<MemberFile>,
+    failures: Vec<Blockers>,
+}
+
+fn verify_member_documents(
+    log: &mut DoctorCheckLog,
+    documents: &MemberDocuments,
+    status: MemberStatus,
+) -> DocumentReading {
+    let mut reading = DocumentReading {
+        verified: Vec::new(),
+        failures: Vec::new(),
+    };
+    for name in documents.names() {
+        let path = documents.document_path(name);
+        if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
+            let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
+            log.record_blocked_check(CheckId::MembersFiles, subject, blockers.clone());
+            reading.failures.push(blockers);
+            continue;
+        }
+        match verify_member_document(documents, name, &path) {
+            Ok(key) => {
+                log.record(build_valid_member_file_check(&path, &key));
+                reading.verified.push(MemberFile { path, key });
+            }
+            Err((message, error)) => {
+                let check = build_invalid_member_file_check(
+                    status,
+                    &path,
+                    message,
+                    error.format_user_message(),
+                );
+                reading.failures.push(Blockers::by(log.record(check)));
+            }
+        }
+    }
+    reading
+}
+
+/// Load and verify one member document; the verification also requires the
+/// file stem to be the handle the document carries.
+fn verify_member_document(
+    documents: &MemberDocuments,
+    name: &str,
+    path: &Path,
+) -> std::result::Result<PublicKey, (&'static str, Error)> {
+    let member_handle = derive_member_handle_from_path(path);
+    let public_key =
+        (documents.load(name)).map_err(|error| ("Member file could not be loaded", error))?;
+    let shown = format_path_relative_to_cwd(path);
+    verify_member_public_key_file(&public_key, Some(&member_handle), &shown)
+        .map(|verified| verified.public_key)
+        .map_err(|error| ("Member file verification failed", error))
+}
+
+/// Report a member document that does not load or verify, under its status.
+pub(super) fn build_invalid_member_file_check(
+    status: MemberStatus,
+    path: &Path,
+    message: &str,
+    reason: &str,
+) -> DoctorCheck {
+    let member = derive_member_handle_from_path(path);
+    let path = format_path_relative_to_cwd(path);
+    let kind = match status {
+        MemberStatus::Active => MemberIssue::ActiveMemberFileInvalid {
+            member,
+            path: path.clone(),
         },
-        verified_keys.len() == member_count,
+        MemberStatus::Incoming => MemberIssue::IncomingMemberFileInvalid {
+            member,
+            path: path.clone(),
+        },
+    };
+    DoctorCheck::issue(
+        CheckId::MembersFiles,
+        kind,
+        DoctorSubject::Path(path),
+        message,
+    )
+    .with_reason(reason)
+}
+
+fn build_valid_member_file_check(path: &Path, public_key: &PublicKey) -> DoctorCheck {
+    DoctorCheck::ok(
+        CheckId::MembersFiles,
+        DoctorSubject::Member(public_key.protected.subject_handle.clone()),
+        format!("{} is valid", format_path_relative_to_cwd(path)),
     )
 }
 
-/// Report which verified active members still hold Ed25519 signing keys; the answer is information only.
-///
-/// It follows the same rule as the KEM report: the whole team is called hybrid
-/// only when every member file verified, and nothing is reported when nothing
-/// can be confirmed.
-fn check_active_member_sig(
-    verified_keys: &[PublicKey],
-    member_count: usize,
-) -> Option<DoctorCheck> {
-    let kinds = SigKindSet::from_public_keys(verified_keys.iter()).ok()?;
-    build_member_key_kind_check(
-        MEMBER_SIG_REPORT,
-        KeyKindCensus {
-            fully_hybrid: kinds.is_fully_hybrid(),
-            traditional_members: kinds.ed25519_members(),
-        },
-        verified_keys.len() == member_count,
+/// members.unique: whether every kid in members/active and members/incoming
+/// is carried by one file.
+pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles) -> Gate<()> {
+    let subject = DoctorSubject::General(MEMBERS.to_string());
+    if let Err(blockers) = &files.all_set {
+        return log.record_blocked(CheckId::MembersUnique, subject, blockers.clone());
+    }
+    let mut seen: BTreeMap<&str, &MemberFile> = BTreeMap::new();
+    for file in files.verified() {
+        let kid = file.key.protected.kid.as_str();
+        if let Some(previous) = seen.insert(kid, file) {
+            let check = build_duplicate_kid_check(kid, previous, file);
+            return log.record_gate(check, None);
+        }
+    }
+    let message = "Active and incoming member kids are unique";
+    log.record_gate(
+        DoctorCheck::ok(CheckId::MembersUnique, subject, message),
+        Some(()),
     )
+}
+
+/// Two files carrying one kid, named by handle and path: the handles alone
+/// cannot tell a member's active file from the same member's incoming one.
+pub(super) fn build_duplicate_kid_check(
+    kid: &str,
+    first: &MemberFile,
+    second: &MemberFile,
+) -> DoctorCheck {
+    let (first, second) = (describe_member_file(first), describe_member_file(second));
+    let reason = format!("{} conflicts with {}", first.path, second.path);
+    DoctorCheck::issue(
+        CheckId::MembersUnique,
+        MemberIssue::DuplicateKid {
+            kid: kid.to_string(),
+            first,
+            second,
+        },
+        DoctorSubject::General(kid.to_string()),
+        "Two member files carry the same kid",
+    )
+    .with_reason(reason)
+}
+
+fn describe_member_file(file: &MemberFile) -> DoctorMemberFile {
+    DoctorMemberFile {
+        member_handle: file.key.protected.subject_handle.clone(),
+        path: format_path_relative_to_cwd(&file.path),
+    }
+}
+
+/// members.present: whether members/active holds anybody.
+pub(super) fn check_members_present(log: &mut DoctorCheckLog, files: &MemberFiles) -> Gate<()> {
+    let shown = format_path_relative_to_cwd(&files.active_dir);
+    if let Err(blockers) = &files.active_set {
+        let subject = DoctorSubject::Path(shown);
+        return log.record_blocked(CheckId::MembersPresent, subject, blockers.clone());
+    }
+    if files.active.is_empty() {
+        let check = DoctorCheck::issue(
+            CheckId::MembersPresent,
+            MemberIssue::NoActiveMembers {
+                path: shown.clone(),
+            },
+            DoctorSubject::Path(shown),
+            "No active members found",
+        );
+        return log.record_gate(check, None);
+    }
+    let message = format!("{} active member file(s) found", files.active.len());
+    log.record_gate(
+        DoctorCheck::ok(CheckId::MembersPresent, DoctorSubject::Path(shown), message),
+        Some(()),
+    )
+}
+
+/// The reader as the member checks see them.
+pub(super) struct ReaderKey<'a> {
+    pub(super) source: DoctorKeySource,
+    pub(super) kid: &'a Gate<String>,
+}
+
+/// members.reader: the reader's standing in this workspace.
+///
+/// Membership alone is judged here; whether the reader can read a store is
+/// store.reader's, so a reader removed from the members whom an older store
+/// still lists is told both. With no active member at all there is nobody to
+/// stand among, so the standing waits for members.present.
+pub(super) fn check_members_reader(
+    log: &mut DoctorCheckLog,
+    files: &MemberFiles,
+    present: &Gate<()>,
+    reader: &ReaderKey<'_>,
+) -> ReaderRole {
+    let subject = DoctorSubject::General("reader".to_string());
+    // An empty member set leaves nobody to stand among; a set that is only
+    // partly read still tells where the reader stands among what verified.
+    let present = if files.active.is_empty() {
+        present.clone()
+    } else {
+        Ok(())
+    };
+    let kid = match (reader.kid, &present) {
+        (Ok(kid), Ok(())) => kid,
+        (Err(blockers), _) | (_, Err(blockers)) => {
+            log.record_blocked_check(CheckId::MembersReader, subject, blockers.clone());
+            return derive_unknown_role(reader.source);
+        }
+    };
+    if reader.source == DoctorKeySource::Environment {
+        let message = "The reader reads with KAPSARO_PRIVATE_KEY";
+        log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
+        return ReaderRole::Ci;
+    }
+    evaluate_keystore_standing(log, files, kid)
+}
+
+/// Where a reader with their own key stands: listed as active, waiting in
+/// members/incoming, or in neither list once every file was read.
+fn evaluate_keystore_standing(
+    log: &mut DoctorCheckLog,
+    files: &MemberFiles,
+    kid: &str,
+) -> ReaderRole {
+    let subject = DoctorSubject::General("reader".to_string());
+    let listed = |file: &&MemberFile| file.key.protected.kid == kid;
+    let (kind, role) = if files.active.iter().any(|file| listed(&file)) {
+        let message = "The reader is an active member";
+        log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
+        return ReaderRole::Active;
+    } else if let Some(waiting) = files.incoming.iter().find(listed) {
+        let member = waiting.key.protected.subject_handle.clone();
+        (
+            MemberIssue::AwaitingApproval { member },
+            ReaderRole::Incoming,
+        )
+    } else if let Err(blockers) = &files.all_set {
+        log.record_blocked_check(CheckId::MembersReader, subject, blockers.clone());
+        return ReaderRole::NonMember;
+    } else {
+        (MemberIssue::NotAMember, ReaderRole::NonMember)
+    };
+    let message = match role {
+        ReaderRole::Incoming => "The reader is waiting to join",
+        _ => "The reader is not a member",
+    };
+    log.record(DoctorCheck::issue(
+        CheckId::MembersReader,
+        kind,
+        subject,
+        message,
+    ));
+    role
+}
+
+/// The standing of a reader whose key could not be read: without a key the
+/// reader is in neither list.
+pub(super) fn derive_unknown_role(source: DoctorKeySource) -> ReaderRole {
+    match source {
+        DoctorKeySource::Environment => ReaderRole::Ci,
+        DoctorKeySource::Keystore => ReaderRole::NonMember,
+    }
+}
+
+/// members.incoming: members besides the reader waiting to be accepted.
+/// Who waits is decided only once every kid names one member.
+pub(super) fn check_members_incoming(
+    log: &mut DoctorCheckLog,
+    files: &MemberFiles,
+    unique: &Gate<()>,
+    reader_kid: Option<&str>,
+) {
+    if let Err(blockers) = unique {
+        let subject = DoctorSubject::General(MEMBERS_INCOMING.to_string());
+        log.record_blocked_check(CheckId::MembersIncoming, subject, blockers.clone());
+        return;
+    }
+    let pending: Vec<String> = (files.incoming_keys())
+        .filter(|key| Some(key.protected.kid.as_str()) != reader_kid)
+        .map(|key| key.protected.subject_handle.clone())
+        .collect();
+    let subject = DoctorSubject::General(MEMBERS_INCOMING.to_string());
+    if pending.is_empty() {
+        log.record(DoctorCheck::ok(
+            CheckId::MembersIncoming,
+            subject,
+            "No other member is waiting to join",
+        ));
+        return;
+    }
+    let message = format!("{} member(s) waiting to join", pending.len());
+    log.record(DoctorCheck::issue(
+        CheckId::MembersIncoming,
+        MemberIssue::IncomingMembersPending { members: pending },
+        subject,
+        message,
+    ));
+}
+
+/// members.expiry: when the other members' keys stop working. The reader's
+/// own key is key.expiry's.
+pub(super) fn check_members_expiry(
+    log: &mut DoctorCheckLog,
+    files: &MemberFiles,
+    reader_kid: Option<&str>,
+) {
+    let now = OffsetDateTime::now_utc();
+    let others =
+        (files.verified_keys()).filter(|key| Some(key.protected.kid.as_str()) != reader_kid);
+    for public_key in others {
+        let handle = &public_key.protected.subject_handle;
+        let status = check_key_expiry(&public_key.protected.expires_at, now);
+        log.record(build_member_expiry_check(handle, status));
+    }
+}
+
+/// Grade a member key's expiry; an expiry that cannot be read is as unusable
+/// as an expired one.
+pub(super) fn build_member_expiry_check(
+    member: &str,
+    status: Result<KeyExpiryStatus>,
+) -> DoctorCheck {
+    let subject = DoctorSubject::Member(member.to_string());
+    let member = member.to_string();
+    let (kind, message, reason) = match status {
+        Ok(KeyExpiryStatus::Valid) => {
+            return DoctorCheck::ok(
+                CheckId::MembersExpiry,
+                subject,
+                "Key has sufficient validity",
+            )
+        }
+        Ok(KeyExpiryStatus::ExpiringSoon {
+            expires_at,
+            days_remaining,
+        }) => (
+            MemberIssue::KeyExpiring {
+                member,
+                expires_at: expires_at.clone(),
+                days_remaining,
+            },
+            "Key expiry is near",
+            format!("expires_at: {expires_at}; days remaining: {days_remaining}"),
+        ),
+        Ok(KeyExpiryStatus::Expired { expires_at }) => (
+            MemberIssue::KeyExpired {
+                member,
+                expires_at: expires_at.clone(),
+            },
+            "Key is expired",
+            format!("expires_at: {expires_at}"),
+        ),
+        Err(error) => (
+            MemberIssue::KeyExpiryUnknown { member },
+            "Key expiry could not be checked",
+            error.format_user_message().to_string(),
+        ),
+    };
+    DoctorCheck::issue(CheckId::MembersExpiry, kind, subject, message).with_reason(reason)
+}
+
+/// members.github: whether each member's GitHub binding matches the account.
+pub(super) fn check_members_github(log: &mut DoctorCheckLog, files: &MemberFiles) {
+    for public_key in files.verified_keys() {
+        let handle = &public_key.protected.subject_handle;
+        let check = match has_github_binding(public_key) {
+            false => build_missing_github_binding_check(handle),
+            true => build_github_check(handle, block_on_result(verify_github_account(public_key))),
+        };
+        log.record(check);
+    }
+}
+
+fn has_github_binding(public_key: &PublicKey) -> bool {
+    (public_key.protected.binding_claims.as_ref())
+        .and_then(|claims| claims.github_account.as_ref())
+        .is_some()
+}
+
+pub(super) fn build_missing_github_binding_check(member: &str) -> DoctorCheck {
+    DoctorCheck::note(
+        CheckId::MembersGithub,
+        DoctorNoteKind::GithubUnbound {
+            members: vec![member.to_string()],
+        },
+        DoctorSubject::Member(member.to_string()),
+        "GitHub binding is not configured",
+    )
+}
+
+/// Grade one online verification; one that could not reach GitHub says
+/// nothing about the binding, so it is left unchecked.
+pub(super) fn build_github_check(
+    member: &str,
+    verification: Result<VerificationResult>,
+) -> DoctorCheck {
+    let subject = DoctorSubject::Member(member.to_string());
+    let result = match verification {
+        Ok(result) => result,
+        Err(error) => {
+            return DoctorCheck::not_checked(
+                CheckId::MembersGithub,
+                subject,
+                "GitHub verification was not completed",
+            )
+            .with_reason(error.format_user_message())
+        }
+    };
+    match result.status {
+        VerificationStatus::Verified => DoctorCheck::ok(
+            CheckId::MembersGithub,
+            subject,
+            "GitHub account and SSH key match",
+        ),
+        VerificationStatus::Failed => DoctorCheck::issue(
+            CheckId::MembersGithub,
+            MemberIssue::GithubVerificationFailed {
+                member: member.to_string(),
+            },
+            subject,
+            "GitHub verification failed",
+        )
+        .with_reason(result.message),
+        VerificationStatus::NotConfigured => {
+            build_missing_github_binding_check(member).with_reason(result.message)
+        }
+    }
 }
 
 /// How the active members split between the hybrid and the traditional key kind.
-struct KeyKindCensus {
-    fully_hybrid: bool,
+pub(super) struct KeyKindCensus {
+    pub(super) fully_hybrid: bool,
     /// Handles of the members holding the traditional key, in member order.
-    traditional_members: Vec<String>,
+    pub(super) traditional_members: Vec<String>,
 }
 
 /// The wording of one informational member key report.
-struct MemberKeyKindReport {
-    id: &'static str,
+pub(super) struct MemberKeyKindReport {
     all_hybrid_message: &'static str,
     traditional_message_prefix: &'static str,
 }
 
-const MEMBER_KEM_REPORT: MemberKeyKindReport = MemberKeyKindReport {
-    id: "members.active.kem",
+pub(super) const MEMBER_KEM_REPORT: MemberKeyKindReport = MemberKeyKindReport {
     all_hybrid_message: "All verified active members use hybrid post-quantum (X-Wing) keys",
     traditional_message_prefix: "Verified active members with X25519 keys",
 };
 
-const MEMBER_SIG_REPORT: MemberKeyKindReport = MemberKeyKindReport {
-    id: "members.active.sig",
+pub(super) const MEMBER_SIG_REPORT: MemberKeyKindReport = MemberKeyKindReport {
     all_hybrid_message:
         "All verified active members use hybrid post-quantum (ML-DSA-65 + Ed25519) signing keys",
     traditional_message_prefix: "Verified active members with Ed25519 signing keys",
 };
 
-fn build_member_key_kind_check(
+/// members.key_kinds: which verified active members still hold X25519 KEM
+/// keys or Ed25519 signing keys. The answer is information only, and the
+/// whole team is called hybrid only when every active file verified.
+pub(super) fn check_members_key_kinds(log: &mut DoctorCheckLog, files: &MemberFiles) {
+    let all_verified = files.active_set.is_ok();
+    if let Ok(suites) = WrapSuiteSet::from_public_keys(files.active_keys()) {
+        let census = KeyKindCensus {
+            fully_hybrid: suites.is_fully_hybrid(),
+            traditional_members: suites.x25519_recipients(),
+        };
+        log.extend(build_member_key_kind_check(
+            MEMBER_KEM_REPORT,
+            census,
+            all_verified,
+        ));
+    }
+    if let Ok(kinds) = SigKindSet::from_public_keys(files.active_keys()) {
+        let census = KeyKindCensus {
+            fully_hybrid: kinds.is_fully_hybrid(),
+            traditional_members: kinds.ed25519_members(),
+        };
+        log.extend(build_member_key_kind_check(
+            MEMBER_SIG_REPORT,
+            census,
+            all_verified,
+        ));
+    }
+}
+
+pub(super) fn build_member_key_kind_check(
     report: MemberKeyKindReport,
     census: KeyKindCensus,
     all_verified: bool,
@@ -137,401 +642,34 @@ fn build_member_key_kind_check(
     let message = if all_verified && census.fully_hybrid {
         report.all_hybrid_message.to_string()
     } else if !census.traditional_members.is_empty() {
-        format!(
-            "{}: {}",
-            report.traditional_message_prefix,
-            census.traditional_members.join(", ")
-        )
+        let handles = census.traditional_members.join(", ");
+        format!("{}: {handles}", report.traditional_message_prefix)
     } else {
         return None;
     };
-    Some(DoctorCheck::ok(
-        report.id,
-        DoctorCategory::MembersActive,
-        DoctorSubject::General("members/active".to_string()),
-        message,
-    ))
+    let subject = DoctorSubject::General(MEMBERS_ACTIVE.to_string());
+    Some(DoctorCheck::ok(CheckId::MembersKeyKinds, subject, message))
 }
 
-fn check_missing_active_members(active_dir: &Path) -> DoctorCheck {
-    DoctorCheck::fail(
-        "members.active.present",
-        DoctorCategory::MembersActive,
-        DoctorSubject::Path(format_path_relative_to_cwd(active_dir)),
-        "No active members found",
-    )
-    .with_next_action("run kapsaro init or restore members/active")
-}
-
-fn check_present_active_members(count: usize) -> DoctorCheck {
-    DoctorCheck::ok(
-        "members.active.present",
-        DoctorCategory::MembersActive,
-        DoctorSubject::General("members/active".to_string()),
-        format!("{} active member file(s) found", count),
-    )
-}
-
-fn check_incoming_members(documents: &MemberDocuments) -> Vec<DoctorCheck> {
-    if documents.names().is_empty() {
-        return vec![check_empty_incoming_members(documents.dir_path())];
+/// The active members by kid, for judging signers and recipients, once the
+/// set is complete, unique and not empty.
+pub(super) fn index_active_members(
+    files: &Gate<MemberFiles>,
+    unique: &Gate<()>,
+    present: &Gate<()>,
+) -> Gate<BTreeMap<String, PublicKey>> {
+    let files = files.as_ref().map_err(Clone::clone)?;
+    let stopped: Vec<Blockers> = [&files.active_set, unique, present]
+        .into_iter()
+        .filter_map(|gate| gate.as_ref().err().cloned())
+        .collect();
+    if !stopped.is_empty() {
+        return Err(Blockers::merge(stopped));
     }
-
-    let mut checks = vec![check_pending_incoming_members(documents.names().len())];
-    extend_member_document_checks(
-        &mut checks,
-        documents,
-        "members.incoming.file",
-        DoctorCategory::MembersIncoming,
-    );
-    checks
-}
-
-fn check_empty_incoming_members(incoming_dir: &Path) -> DoctorCheck {
-    DoctorCheck::ok(
-        "members.incoming.empty",
-        DoctorCategory::MembersIncoming,
-        DoctorSubject::Path(format_path_relative_to_cwd(incoming_dir)),
-        "No incoming members",
-    )
-}
-
-fn check_pending_incoming_members(count: usize) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
-        "members.incoming.pending",
-        DoctorCategory::MembersIncoming,
-        DoctorSubject::General("members/incoming".to_string()),
-        format!("{} incoming member file(s) pending", count),
-        "review the PR and run kapsaro rewrap",
-    )
-}
-
-fn extend_member_document_checks(
-    checks: &mut Vec<DoctorCheck>,
-    documents: &MemberDocuments,
-    id: &'static str,
-    category: DoctorCategory,
-) -> Vec<PublicKey> {
-    let mut verified_keys = Vec::new();
-    for name in documents.names() {
-        let verified = verify_member_document(id, category, documents, name);
-        checks.extend(verified.checks);
-        verified_keys.extend(verified.public_key);
-    }
-    verified_keys
-}
-
-/// The findings for one member document, with its key when it verified.
-struct MemberDocumentChecks {
-    checks: Vec<DoctorCheck>,
-    public_key: Option<PublicKey>,
-}
-
-impl MemberDocumentChecks {
-    fn failed(check: DoctorCheck) -> Self {
-        Self {
-            checks: vec![check],
-            public_key: None,
-        }
-    }
-}
-
-fn verify_member_document(
-    id: &'static str,
-    category: DoctorCategory,
-    documents: &MemberDocuments,
-    name: &str,
-) -> MemberDocumentChecks {
-    let path = documents.document_path(name);
-    let member_handle = derive_member_handle_from_path(&path);
-    let public_key = match documents.load(name) {
-        Ok(public_key) => public_key,
-        Err(error) => {
-            return MemberDocumentChecks::failed(build_unloadable_member_check(
-                id,
-                category,
-                &path,
-                &member_handle,
-                error.format_user_message(),
-            ))
-        }
-    };
-
-    match verify_member_public_key_file(
-        &public_key,
-        Some(&member_handle),
-        &format_path_relative_to_cwd(&path),
-    ) {
-        Ok(verified) => MemberDocumentChecks {
-            public_key: Some(verified.public_key.clone()),
-            checks: build_verified_member_checks(id, category, &path, verified),
-        },
-        Err(error) => MemberDocumentChecks::failed(check_failed_member_verification(
-            id,
-            category,
-            &path,
-            error.format_user_message(),
-        )),
-    }
-}
-
-fn build_unloadable_member_check(
-    id: &'static str,
-    category: DoctorCategory,
-    path: &Path,
-    member_handle: &str,
-    reason: &str,
-) -> DoctorCheck {
-    DoctorCheck::fail(
-        id,
-        category,
-        DoctorSubject::Member(member_handle.to_string()),
-        format!(
-            "{} failed validation: {}",
-            format_path_relative_to_cwd(path),
-            reason
-        ),
-    )
-}
-
-fn build_verified_member_checks(
-    id: &'static str,
-    category: DoctorCategory,
-    path: &Path,
-    verified: VerifiedMemberFile,
-) -> Vec<DoctorCheck> {
-    let mut checks = vec![DoctorCheck::ok(
-        id,
-        category,
-        DoctorSubject::Member(verified.member_handle.clone()),
-        format!("{} is valid", format_path_relative_to_cwd(path)),
-    )];
-    checks.push(check_member_expiry(
-        category,
-        &verified.member_handle,
-        path,
-        &verified.public_key,
-    ));
-    checks.push(check_github_verification(
-        category,
-        &verified.member_handle,
-        &verified.public_key,
-    ));
-    checks
-}
-
-fn check_failed_member_verification(
-    id: &'static str,
-    category: DoctorCategory,
-    path: &Path,
-    reason: impl Into<String>,
-) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
-        id,
-        category,
-        DoctorSubject::Path(format_path_relative_to_cwd(path)),
-        "Member file verification failed",
-        reason,
-        "fix the member file and review the PR",
-    )
-}
-
-fn check_github_verification(
-    category: DoctorCategory,
-    member_handle: &str,
-    public_key: &PublicKey,
-) -> DoctorCheck {
-    if !has_github_binding(public_key) {
-        return check_missing_github_binding(category, member_handle);
-    }
-
-    match block_on_result(verify_github_account(public_key)) {
-        Ok(result) => check_github_result(category, member_handle, result),
-        Err(error) => DoctorCheck::skip(
-            "github.verify",
-            category,
-            DoctorSubject::Member(member_handle.to_string()),
-            "GitHub verification was not completed",
-        )
-        .with_reason(error.format_user_message())
-        .with_next_action("retry doctor later if online verification is required"),
-    }
-}
-
-fn has_github_binding(public_key: &PublicKey) -> bool {
-    public_key
-        .protected
-        .binding_claims
-        .as_ref()
-        .and_then(|claims| claims.github_account.as_ref())
-        .is_some()
-}
-
-fn check_missing_github_binding(category: DoctorCategory, member_handle: &str) -> DoctorCheck {
-    DoctorCheck::build_warning_with_next_action(
-        "github.verify",
-        category,
-        DoctorSubject::Member(member_handle.to_string()),
-        "GitHub binding is not configured",
-        "run kapsaro member verify if manual review is needed",
-    )
-}
-
-fn check_github_result(
-    category: DoctorCategory,
-    member_handle: &str,
-    result: VerificationResult,
-) -> DoctorCheck {
-    match result.status {
-        VerificationStatus::Verified => DoctorCheck::ok(
-            "github.verify",
-            category,
-            DoctorSubject::Member(member_handle.to_string()),
-            "GitHub account and SSH key match",
-        ),
-        VerificationStatus::Failed => DoctorCheck::fail_with_reason_and_next_action(
-            "github.verify",
-            category,
-            DoctorSubject::Member(member_handle.to_string()),
-            "GitHub verification failed",
-            result.message,
-            "check the key owner and GitHub SSH keys",
-        ),
-        VerificationStatus::NotConfigured => DoctorCheck::warn(
-            "github.verify",
-            category,
-            DoctorSubject::Member(member_handle.to_string()),
-            "GitHub verification is not configured",
-        )
-        .with_reason(result.message),
-    }
-}
-
-/// Judge the expiry on the document the validation above already read, so the
-/// finding describes the same document rather than whatever a second read of
-/// the name would reach.
-fn check_member_expiry(
-    category: DoctorCategory,
-    member_handle: &str,
-    path: &Path,
-    public_key: &PublicKey,
-) -> DoctorCheck {
-    let result = check_key_expiry(&public_key.protected.expires_at, OffsetDateTime::now_utc());
-    build_member_expiry_check(category, member_handle, path, result)
-}
-
-fn build_member_expiry_check(
-    category: DoctorCategory,
-    member_handle: &str,
-    path: &Path,
-    result: Result<KeyExpiryStatus>,
-) -> DoctorCheck {
-    match result {
-        Ok(KeyExpiryStatus::Valid) => build_valid_member_expiry_check(category, member_handle),
-        Ok(KeyExpiryStatus::ExpiringSoon {
-            expires_at,
-            days_remaining,
-        }) => build_expiring_member_check(category, member_handle, expires_at, days_remaining),
-        Ok(KeyExpiryStatus::Expired { expires_at }) => {
-            build_expired_member_check(category, member_handle, expires_at)
-        }
-        Err(error) => DoctorCheck::fail_with_reason(
-            "key.expiry",
-            category,
-            DoctorSubject::Path(format_path_relative_to_cwd(path)),
-            "Key expiry could not be checked",
-            error.format_user_message(),
-        ),
-    }
-}
-
-fn build_valid_member_expiry_check(category: DoctorCategory, member_handle: &str) -> DoctorCheck {
-    DoctorCheck::ok(
-        "key.expiry",
-        category,
-        DoctorSubject::Member(member_handle.to_string()),
-        "Key has sufficient validity",
-    )
-}
-
-fn build_expiring_member_check(
-    category: DoctorCategory,
-    member_handle: &str,
-    expires_at: String,
-    days_remaining: i64,
-) -> DoctorCheck {
-    DoctorCheck::build_warning_with_reason_and_next_action(
-        "key.expiry",
-        category,
-        DoctorSubject::Member(member_handle.to_string()),
-        "Key expiry is near",
-        format!(
-            "expires_at: {}; days remaining: {}",
-            expires_at, days_remaining
-        ),
-        "plan key new, join, and rewrap",
-    )
-}
-
-fn build_expired_member_check(
-    category: DoctorCategory,
-    member_handle: &str,
-    expires_at: String,
-) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
-        "key.expiry",
-        category,
-        DoctorSubject::Member(member_handle.to_string()),
-        "Key is expired",
-        format!("expires_at: {}", expires_at),
-        "rotate the key and run kapsaro rewrap",
-    )
-}
-
-/// A document that will not load is left to the per-document checks above,
-/// which report it under its own member: a kid that cannot be read conflicts
-/// with nothing, and naming it twice would say the same failure twice.
-fn check_kid_uniqueness(active: &MemberDocuments, incoming: &MemberDocuments) -> DoctorCheck {
-    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for documents in [active, incoming] {
-        for name in documents.names() {
-            let Ok(public_key) = documents.load(name) else {
-                continue;
-            };
-            let path = documents.document_path(name);
-            let kid = public_key.protected.kid;
-            if let Some(previous) = seen.insert(kid.clone(), path.clone()) {
-                return check_duplicate_kid(kid, &previous, &path);
-            }
-        }
-    }
-    DoctorCheck::ok(
-        "members.kid_unique",
-        DoctorCategory::MembersActive,
-        DoctorSubject::General(MEMBERS_DIR_NAME.to_string()),
-        "Active and incoming member kids are unique",
-    )
-}
-
-fn check_duplicate_kid(kid: String, previous: &Path, path: &Path) -> DoctorCheck {
-    DoctorCheck::fail_with_reason_and_next_action(
-        "members.kid_unique",
-        DoctorCategory::MembersActive,
-        DoctorSubject::General(kid),
-        "Duplicate kid found in workspace members",
-        format!(
-            "{} conflicts with {}",
-            format_path_relative_to_cwd(previous),
-            format_path_relative_to_cwd(path)
-        ),
-        "remove or reissue the conflicting member file",
-    )
+    let index = (files.active_keys()).map(|key| (key.protected.kid.clone(), key.clone()));
+    Ok(index.collect())
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/internal/service_doctor_members_kem_test.rs"]
-mod service_doctor_members_kem_test;
-
-#[cfg(test)]
-#[path = "../../../tests/unit/internal/service_doctor_members_sig_test.rs"]
-mod service_doctor_members_sig_test;
+#[path = "../../../tests/unit/internal/service_doctor_members_key_kinds_test.rs"]
+mod service_doctor_members_key_kinds_test;

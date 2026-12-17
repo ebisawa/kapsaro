@@ -34,6 +34,17 @@ const ENV_GITHUB_USER: &str = "KAPSARO_GITHUB_USER";
 const ENV_SSH_IDENTITY: &str = "KAPSARO_SSH_IDENTITY";
 const ENV_SSH_SIGNING_METHOD: &str = "KAPSARO_SSH_SIGNING_METHOD";
 
+/// Which input chooses the local state root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalStateSource {
+    /// --home
+    Cli,
+    /// KAPSARO_HOME
+    Environment,
+    /// Below the home directory.
+    Default,
+}
+
 /// Inputs selected once by the CLI for one command invocation.
 pub(crate) struct CliContext {
     common: CommonOptions,
@@ -464,15 +475,26 @@ impl CliContext {
         }
     }
 
+    /// Which input chooses the local state root: --home, then KAPSARO_HOME,
+    /// then the directory below the home directory.
+    pub(crate) fn local_state_source(&self) -> LocalStateSource {
+        if self.common.home.is_some() {
+            LocalStateSource::Cli
+        } else if std::env::var_os(ENV_HOME).is_some() {
+            LocalStateSource::Environment
+        } else {
+            LocalStateSource::Default
+        }
+    }
+
     fn optional_base_dir(&self) -> Result<Option<&Path>> {
         if self.base_dir.get().is_none() {
-            let base_dir = if let Some(path) = &self.common.home {
-                Some(path.clone())
-            } else if let Some(path) = optional_env_path(ENV_HOME)? {
-                Some(path)
-            } else {
-                self.resolve_home()?
-                    .map(|path| path.join(".config").join("kapsaro"))
+            let base_dir = match self.local_state_source() {
+                LocalStateSource::Cli => self.common.home.clone(),
+                LocalStateSource::Environment => optional_env_path(ENV_HOME)?,
+                LocalStateSource::Default => self
+                    .resolve_home()?
+                    .map(|path| path.join(".config").join("kapsaro")),
             };
             let _ = self.base_dir.set(base_dir);
         }
@@ -492,7 +514,8 @@ impl CliContext {
             .map_err(Error::build_config_error)
     }
 
-    fn current_dir(&self) -> Result<&Path> {
+    /// The working directory the command started in.
+    pub(crate) fn current_dir(&self) -> Result<&Path> {
         self.current_dir.as_deref().map_err(|error| {
             Error::build_config_error(format!("Failed to get current directory: {error}"))
         })

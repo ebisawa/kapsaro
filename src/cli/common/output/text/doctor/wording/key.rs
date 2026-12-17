@@ -1,0 +1,108 @@
+// Copyright 2026 Satoshi Ebisawa
+// SPDX-License-Identifier: Apache-2.0
+
+//! Wording of the issues with the reader's own key.
+//! Each title says what is wrong with the key; the area row keeps the member handle in front.
+
+use kapsaro_core::api::doctor::types::KeyIssue;
+
+use super::{format_date, format_days, FixedWording, IssueWording, WordingContext};
+
+const KEY_NEEDED: &str = "kapsaro needs your key to read or write secrets.";
+
+const NO_KEY: FixedWording = FixedWording::new("You have no key on this device")
+    .explain(KEY_NEEDED)
+    .phrase("no key on this device");
+const OWNER_UNKNOWN: FixedWording = FixedWording::new("kapsaro can't tell which member you are")
+    .explain("Run doctor again with -m and your member handle.")
+    .phrase("member unknown");
+const KEYSTORE_UNUSABLE: FixedWording = FixedWording::new("Your keystore can't be opened")
+    .explain(KEY_NEEDED)
+    .phrase("keystore can't be opened");
+const KEY_DIRECTORY_UNSAFE: FixedWording =
+    FixedWording::new("Your key directory can't be inspected safely")
+        .explain("kapsaro won't load a key from it until it is repaired.")
+        .phrase("key directory can't be inspected");
+const UNKNOWN_ENTRIES: FixedWording =
+    FixedWording::new("Your keystore holds entries kapsaro doesn't use")
+        .explain("Check what they are and remove the ones you don't need.")
+        .phrase("unknown entries in the keystore");
+const KEY_PAIR_UNLOADABLE: FixedWording = FixedWording::new("Your key can't be loaded")
+    .explain("Restore it from your backup, or create a new key.")
+    .phrase("key can't be loaded");
+const KEY_EXPIRY_UNKNOWN: FixedWording = FixedWording::new("Your key's expiry date can't be read")
+    .explain("kapsaro refuses to use a key whose expiry it can't read.")
+    .phrase("key expiry unknown");
+const ENV_KEY_UNLOADABLE: FixedWording =
+    FixedWording::new("The key in KAPSARO_PRIVATE_KEY can't be loaded")
+        .explain("Check the key and KAPSARO_KEY_PASSWORD.")
+        .phrase("key can't be loaded");
+
+/// The match names every kind, so a kind added to the report does not
+/// compile until it is worded.
+pub(super) fn build_key_wording(issue: &KeyIssue, context: &WordingContext<'_>) -> IssueWording {
+    match issue {
+        KeyIssue::NoKeystore { .. } | KeyIssue::EmptyKeystore { .. } => NO_KEY.build(),
+        KeyIssue::NoMemberKey { member } => build_member_key_wording(context, member),
+        KeyIssue::NoActiveKey { member } => build_active_key_wording(context, member),
+        KeyIssue::OwnerUnresolvable => OWNER_UNKNOWN.build(),
+        KeyIssue::KeystoreUnusable { .. } => KEYSTORE_UNUSABLE.build(),
+        KeyIssue::KeystoreMemberUninspectable { .. } => KEY_DIRECTORY_UNSAFE.build(),
+        KeyIssue::UnexpectedKeystoreEntries { .. } => UNKNOWN_ENTRIES.build(),
+        KeyIssue::ActiveKeySettingUnreadable { member } => {
+            build_active_setting_wording(context, member)
+        }
+        KeyIssue::KeyPairUnloadable { .. } => KEY_PAIR_UNLOADABLE.build(),
+        KeyIssue::ActiveKeyExpiring {
+            expires_at,
+            days_remaining,
+        } => build_expiring_wording(expires_at, *days_remaining),
+        KeyIssue::ActiveKeyExpired { expires_at } => build_expired_wording(expires_at),
+        KeyIssue::ActiveKeyExpiryUnknown => KEY_EXPIRY_UNKNOWN.build(),
+        KeyIssue::EnvKeyUnloadable => ENV_KEY_UNLOADABLE.build(),
+    }
+}
+
+fn build_member_key_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    let title = format!(
+        "There is no key for {} on this device",
+        context.name(member)
+    );
+    IssueWording::new(title)
+        .explain(KEY_NEEDED)
+        .phrase("no key on this device")
+}
+
+fn build_active_key_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    IssueWording::new(format!("{} has no active key", context.name(member)))
+        .explain("Activate one of your keys to read or write secrets.")
+        .phrase("no active key")
+}
+
+fn build_active_setting_wording(context: &WordingContext<'_>, member: &str) -> IssueWording {
+    let title = format!(
+        "The active key setting of {} can't be read",
+        context.name(member)
+    );
+    IssueWording::new(title)
+        .explain("kapsaro can't tell which of your keys to use.")
+        .phrase("active key unknown")
+}
+
+/// The key row already shows the expiry, so the issue adds no phrase to it.
+fn build_expiring_wording(expires_at: &str, days_remaining: i64) -> IssueWording {
+    IssueWording::new(format!(
+        "Your key expires in {}",
+        format_days(days_remaining)
+    ))
+    .explain(format!(
+        "Create a new key before {}, when signing stops working.",
+        format_date(expires_at)
+    ))
+}
+
+/// The key row already shows the expiry, so the issue adds no phrase to it.
+fn build_expired_wording(expires_at: &str) -> IssueWording {
+    IssueWording::new(format!("Your key expired on {}", format_date(expires_at)))
+        .explain("kapsaro refuses to use an expired key unless you allow it explicitly.")
+}

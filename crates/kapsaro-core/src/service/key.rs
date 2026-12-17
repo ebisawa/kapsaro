@@ -12,8 +12,8 @@ pub use crate::support::kid::{format_kid_display, format_kid_display_lossy};
 pub use crate::support::time::parse_relative_duration_days;
 pub use crate::support::validation::validate_github_login;
 pub use core::{
-    load_environment_key, save_private_export_text, KeyContext, KeyContextOptions, Kid,
-    LocalKeyContextRequest, LocalKeyStore, MemberHandle, RecipientKeys,
+    load_environment_key, save_private_export_text, EnvironmentKeyIdentity, KeyContext,
+    KeyContextOptions, Kid, LocalKeyContextRequest, LocalKeyStore, MemberHandle, RecipientKeys,
 };
 
 pub mod export;

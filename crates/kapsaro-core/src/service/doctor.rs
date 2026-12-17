@@ -4,29 +4,74 @@
 //! Read-only diagnostics for independently resolved workspace and local state targets.
 //! Preserves partial failures and reuses the caller's opened workspace capabilities.
 
-pub mod artifacts;
+pub mod action;
+mod approval;
+pub mod catalog;
 pub mod ci;
-pub mod local_state;
-pub mod members;
+mod device;
+mod diagnosis;
+mod files;
+pub mod finding;
+pub mod issues;
+mod key;
+mod keyring;
+mod local;
+mod members;
+pub mod reader;
+mod remedy;
+mod secrets;
+mod store;
+pub mod summary;
 pub mod types;
-pub mod workspace;
+mod workspace;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use self::types::{
-    DoctorCategory, DoctorCheck, DoctorReport, DoctorSubject, DoctorTarget, DoctorTargetKind,
-};
-use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
+use self::action::CommandOptions;
+use self::diagnosis::{collect_workspace, WorkspaceContext};
+use self::issues::{assemble_issues, derive_overall_state, AssemblyInput};
+use self::local::{collect_local_state, LocalInput, LocalReading};
+use self::reader::WorkspaceView;
+use self::summary::{build_key_summary, summarize_device, summarize_workspace};
+use self::types::{DoctorCheckLog, DoctorReport, DoctorTarget, DoctorTargetKind};
+use self::workspace::build_identity_unknown_check;
 use crate::service::config::LocalStateSession;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::warning::clear_local_state_warnings;
-use crate::{Error, ErrorKind, Result};
+use crate::{Error, Result};
 
 pub struct DoctorRequest {
     pub local_state: Result<LocalStateSession>,
     pub workspaces: Vec<DoctorWorkspaceResolution>,
     pub member_handle: Result<Option<String>>,
     pub ci: ci::DoctorCiReadiness,
+    /// KAPSARO_STRICT_KEY_CHECKING as the caller read it, in either key mode.
+    pub strict_key_checking: ci::DoctorStrictKeyChecking,
+    pub selection: DoctorSelection,
+    /// Whether `kapsaro init`, run from the same place with the same
+    /// options, would find where to create the workspace.
+    ///
+    /// The caller answers it by resolving init's target the way init does:
+    /// the workspace named by option, environment or configuration when one
+    /// is, and otherwise the place init picks from the working directory,
+    /// which outside a Git repository there is none of. `kapsaro init` is
+    /// offered only when the answer is yes.
+    pub workspace_creatable: bool,
+    /// The working directory the caller started in. Paths in the offered
+    /// commands are spelled against it, and in full when it is absent.
+    pub current_dir: Option<PathBuf>,
+}
+
+/// The targets the caller named on its command line.
+///
+/// Every kapsaro command the report offers repeats them, so that the command,
+/// copied and run, acts on what was diagnosed. Targets taken from the
+/// environment are left out: a copied command runs in that same environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoctorSelection {
+    pub home: Option<PathBuf>,
+    pub member_handle: Option<String>,
+    pub workspace: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for DoctorRequest {
@@ -40,6 +85,10 @@ impl std::fmt::Debug for DoctorRequest {
             .field("workspaces", &self.workspaces)
             .field("member_handle", &self.member_handle)
             .field("ci", &self.ci)
+            .field("strict_key_checking", &self.strict_key_checking)
+            .field("selection", &self.selection)
+            .field("workspace_creatable", &self.workspace_creatable)
+            .field("current_dir", &self.current_dir)
             .finish()
     }
 }
@@ -115,44 +164,138 @@ fn build_doctor_report(request: DoctorRequest) -> Result<DoctorReport> {
         local_state,
         member_handle,
         ci,
+        strict_key_checking,
+        selection,
+        workspace_creatable,
+        current_dir,
     } = request;
-    let WorkspaceTargets {
-        resolutions: workspaces,
-        mut targets,
-        failures,
-    } = merge_workspace_targets(workspaces);
-    let local_target = targets.len();
-    targets.push(DoctorTarget {
+    let mut merged = merge_workspace_targets(workspaces);
+    let local_target = merged.targets.len();
+    merged.targets.push(build_local_state_target(&local_state));
+    let mut log = DoctorCheckLog::new();
+    log.select_target(local_target);
+    let local = collect_local_state(
+        &mut log,
+        LocalInput {
+            local_state: &local_state,
+            member_handle: &member_handle,
+            ci: &ci,
+            strict: &strict_key_checking,
+            global_roots: merged.collect_global_roots(),
+        },
+    );
+    let views = collect_workspaces(&mut log, &merged, &local);
+    let parts = ReportParts {
+        workspaces_opened: count_opened_workspaces(&merged.resolutions),
+        targets: merged.targets,
+        local_target,
+        options: CommandOptions::derive(&selection, current_dir.as_deref()),
+        workspace_creatable,
+    };
+    Ok(assemble_report(log, parts, views, &local))
+}
+
+/// Diagnose every workspace target, filing each target's checks under it.
+fn collect_workspaces(
+    log: &mut DoctorCheckLog,
+    merged: &WorkspaceTargets,
+    local: &LocalReading,
+) -> Vec<WorkspaceView> {
+    let context = WorkspaceContext::new(local);
+    let mut views = Vec::new();
+    for (index, resolution) in merged.resolutions.iter().enumerate() {
+        log.select_target(index);
+        let identity_failures = (merged.failures.iter()).filter(|(target, _)| *target == index);
+        log.extend(identity_failures.map(|(_, error)| build_identity_unknown_check(error)));
+        let global = merged.targets[index].kind == DoctorTargetKind::GlobalWorkspace;
+        views.extend(collect_workspace(
+            log,
+            resolution,
+            (index, global),
+            &context,
+        ));
+    }
+    views
+}
+
+/// Everything about the run the report needs besides its checks and readings.
+struct ReportParts {
+    targets: Vec<DoctorTarget>,
+    local_target: usize,
+    workspaces_opened: usize,
+    options: CommandOptions,
+    workspace_creatable: bool,
+}
+
+/// Read the collected checks for this reader and sum them up.
+fn assemble_report(
+    log: DoctorCheckLog,
+    parts: ReportParts,
+    views: Vec<WorkspaceView>,
+    local: &LocalReading,
+) -> DoctorReport {
+    let checks = log.into_checks();
+    let reader = build_key_summary(local);
+    let (issues, notes) = assemble_issues(&AssemblyInput {
+        checks: &checks,
+        local_target: parts.local_target,
+        reader: &reader,
+        views: &views,
+        options: &parts.options,
+        workspace_creatable: parts.workspace_creatable,
+        key_usable: local.key_pair.is_ok(),
+    });
+    let state = derive_overall_state(&issues, parts.workspaces_opened, &views, &reader);
+    DoctorReport {
+        targets: parts.targets,
+        device: summarize_device(local.home.clone(), &checks),
+        workspaces: views.iter().map(summarize_workspace).collect(),
+        checks,
+        issues,
+        notes,
+        key: reader,
+        state,
+    }
+}
+
+fn build_local_state_target(local_state: &Result<LocalStateSession>) -> DoctorTarget {
+    DoctorTarget {
         kind: DoctorTargetKind::LocalState,
         sources: Vec::new(),
         path: local_state
             .as_ref()
             .ok()
             .map(|state| state.base_dir().to_string_lossy().into_owned()),
-    });
-    let mut report = DoctorReport::new(targets);
-    report.select_target(local_target);
-    let local = collect_local_state(&mut report, &local_state, &member_handle, &ci);
-    for (index, resolution) in workspaces.iter().enumerate() {
-        report.select_target(index);
-        for (_, error) in failures.iter().filter(|(target, _)| *target == index) {
-            report.extend([diagnostic_failure(
-                "workspace.identity",
-                DoctorCategory::Workspace,
-                error,
-            )]);
-        }
-        collect_workspace(&mut report, resolution, local.as_ref());
     }
-    report.select_target(local_target);
-    report.extend(ci::check_ci_readiness(ci));
-    Ok(report)
+}
+
+fn count_opened_workspaces(workspaces: &[DoctorWorkspaceResolution]) -> usize {
+    workspaces
+        .iter()
+        .filter(|resolution| matches!(resolution, DoctorWorkspaceResolution::Selection { .. }))
+        .count()
 }
 
 struct WorkspaceTargets {
     resolutions: Vec<DoctorWorkspaceResolution>,
     targets: Vec<DoctorTarget>,
     failures: Vec<(usize, Error)>,
+}
+
+impl WorkspaceTargets {
+    /// The global workspaces that opened, whose trees workspace.files judges.
+    fn collect_global_roots(&self) -> Vec<&Path> {
+        (self.resolutions.iter())
+            .filter_map(|resolution| match resolution {
+                DoctorWorkspaceResolution::Selection { access, .. }
+                    if access.kind() == WorkspaceKind::Global =>
+                {
+                    Some(access.path())
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 fn find_duplicate_workspace(
@@ -203,120 +346,42 @@ fn merge_workspace_targets(inputs: Vec<DoctorWorkspaceResolution>) -> WorkspaceT
     }
 }
 
-fn collect_local_state(
-    report: &mut DoctorReport,
-    local_state: &Result<LocalStateSession>,
-    member_handle: &Result<Option<String>>,
-    ci: &ci::DoctorCiReadiness,
-) -> Option<local_state::LocalStateDiagnostics> {
-    if let Err(error) = member_handle {
-        report.extend([diagnostic_failure(
-            "local_state.owner.resolve",
-            DoctorCategory::LocalState,
-            error,
-        )]);
-    }
-    let session = match local_state {
-        Ok(session) => session,
-        Err(error) => {
-            let mut check =
-                diagnostic_failure("local_state.resolve", DoctorCategory::LocalState, error);
-            if matches!(error.kind(), ErrorKind::Io | ErrorKind::InvalidOperation) {
-                check = check
-                    .with_rule(
-                        error
-                            .recovery()
-                            .or_else(|| error.rule())
-                            .or(Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY)),
-                    )
-                    .with_next_action("inspect the local state path and permissions");
-            }
-            report.extend([check]);
-            return None;
-        }
-    };
-    let owner = member_handle
-        .as_ref()
-        .ok()
-        .and_then(|value| value.as_deref());
-    let fallback = member_handle.is_ok() && matches!(ci, ci::DoctorCiReadiness::Inactive);
-    match local_state::check_local_state(session, owner, fallback) {
-        Ok(mut local) => {
-            report.extend(std::mem::take(&mut local.checks));
-            report.extend(local_state::check_trust_store(
-                session.base_dir(),
-                &mut local,
-            ));
-            Some(local)
-        }
-        Err(error) => {
-            report.extend([diagnostic_failure(
-                "local_state.inspect",
-                DoctorCategory::LocalState,
-                &error,
-            )]);
-            None
-        }
-    }
+/// Join the lines of an error message into clauses of the one line a detail
+/// is shown on, leaving out the source excerpt a parse error quotes.
+fn format_one_line(message: &str) -> String {
+    let clauses: Vec<&str> = (message.lines())
+        .filter(|line| !is_source_excerpt(line))
+        .map(|line| line.trim().trim_end_matches('.'))
+        .filter(|line| !line.is_empty())
+        .collect();
+    clauses.join("; ")
 }
 
-fn collect_workspace(
-    report: &mut DoctorReport,
-    resolution: &DoctorWorkspaceResolution,
-    local: Option<&local_state::LocalStateDiagnostics>,
-) {
-    let mut state = workspace::check_workspace(resolution);
-    report.extend(std::mem::take(&mut state.checks));
-    let Some(directory) = state.scoped_workspace() else {
-        return;
-    };
-    extend_diagnostic_result(
-        report,
-        "members.inspect",
-        DoctorCategory::MembersActive,
-        members::check_members(directory),
-    );
-    if let Some(local) = local {
-        if let (Some(owner), Some(known_keys)) = (local.owner.as_ref(), local.known_keys.as_ref()) {
-            extend_diagnostic_result(
-                report,
-                "trust.inspect",
-                DoctorCategory::LocalTrustStore,
-                local_state::check_active_member_approvals(directory, owner.as_str(), known_keys),
-            );
-        }
-    }
-    extend_diagnostic_result(
-        report,
-        "artifacts.inspect",
-        DoctorCategory::Artifacts,
-        artifacts::check_artifacts(directory),
-    );
+/// A line of the quoted source a parse error points into, such as `2 | foo`
+/// or the `|    ^` beneath it.
+fn is_source_excerpt(line: &str) -> bool {
+    let rest = line
+        .trim_start()
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    rest.trim_start().starts_with('|')
 }
 
-fn extend_diagnostic_result(
-    report: &mut DoctorReport,
-    id: &'static str,
-    category: DoctorCategory,
-    checks: Result<Vec<DoctorCheck>>,
-) {
-    match checks {
-        Ok(checks) => report.extend(checks),
-        Err(error) => report.extend([diagnostic_failure(id, category, &error)]),
-    }
-}
+#[cfg(test)]
+#[path = "../../tests/unit/internal/service_doctor_fixtures.rs"]
+pub(crate) mod service_doctor_fixtures;
 
-fn diagnostic_failure(id: &'static str, category: DoctorCategory, error: &Error) -> DoctorCheck {
-    DoctorCheck::fail(
-        id,
-        category,
-        DoctorSubject::General(category.title().to_string()),
-        "Diagnostic input or inspection failed",
-    )
-    .with_reason(error.format_user_message())
-    .with_rule(error.recovery().or_else(|| error.rule()))
-}
+#[cfg(test)]
+#[path = "../../tests/unit/internal/service_doctor_scenario_test.rs"]
+mod service_doctor_scenario_test;
 
 #[cfg(test)]
 #[path = "../../tests/unit/internal/service_doctor_test.rs"]
 mod service_doctor_test;
+
+#[cfg(test)]
+#[path = "../../tests/unit/internal/service_doctor_classification_test.rs"]
+mod service_doctor_classification_test;
+
+#[cfg(test)]
+#[path = "../../tests/unit/internal/service_doctor_report_test.rs"]
+mod service_doctor_report_test;

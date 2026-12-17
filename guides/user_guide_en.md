@@ -136,7 +136,7 @@ GitHub-backed online verification checks whether `attestation.pub`, the SSH publ
 Kapsaro uses hybrid post-quantum cryptography to prepare for decryption and signature forgery by future quantum computers. Content keys are encrypted with X-Wing (ML-KEM-768 and X25519), and signatures use a composite of ML-DSA-65 and Ed25519. For the algorithms, the conditions for protection, and the remaining weak points, see [Post-Quantum Cryptography](post_quantum_en.md).
 
 - `key new`, `init`, and `join` create a hybrid post-quantum key by default. Add `--no-pqc` to create a traditional key with X25519 and Ed25519.
-- Protection holds only when every recipient's key and every signer key that a reader accepts is a hybrid post-quantum key. Check the status with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor --json`.
+- Protection holds only when every recipient's key and every signer key that a reader accepts is a hybrid post-quantum key. Check the status with `kapsaro inspect`, `kapsaro member show`, and `kapsaro doctor -v` or `kapsaro doctor --json`.
 - Kapsaro versions that predate this feature cannot read hybrid post-quantum keys or the files encrypted and signed with them. Upgrade every member and CI runner before anyone creates a new key.
 
 See [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) for moving from existing keys.
@@ -210,7 +210,7 @@ If you prefer not to use an SSH agent, Kapsaro can sign directly using `ssh-keyg
 
 ### Use a Global Workspace Across Projects
 
---global (short form -g) selects .kapsaro/ directly under HOME as captured when the command starts. The same HOME selects the same store from different Git repositories and outside Git. Set HOME to a non-empty absolute path. --home and KAPSARO_HOME select the local keys, configuration, and approval records; they do not change the global workspace location.
+--global (short form -g) selects .kapsaro/ directly under HOME as captured when the command starts. The same HOME selects the same store from different Git repositories and outside Git. Set HOME to a non-empty absolute path. --home and KAPSARO_HOME select the local keys, configuration, and approval records; they do not change the global workspace location. Keep the two apart. If one lies inside the other, sharing or backing up the outer directory carries the inner one with it, and with the local state inside, that includes your private keys. doctor reports either layout as a must-fix issue and does not check that global workspace.
 
 Prepare an Ed25519 SSH key before initialization. This example saves a value and checks decryption without printing secrets.
 
@@ -803,7 +803,7 @@ Migration is optional. X25519 and Ed25519 keys and the files encrypted and signe
 4. For file-enc files that need post-quantum protection, run the command from the note, `kapsaro rewrap --rotate-key --target <file>`, to generate a new content key for that file. Whether to run it is your decision.
 5. Have each member run `kapsaro trust resign` to re-sign the local trust store with the new key. Kapsaro also re-signs it at the next update of the trust store.
 6. Remove the old keys. Confirm that no old key remains in `members/active/`, then delete your own old keys from the local keystore with `kapsaro key remove <old_kid>`.
-7. Run `kapsaro doctor --json`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key or an Ed25519 signing key, no X25519 wrap, and no file signed with Ed25519 remains.
+7. Run `kapsaro doctor -v` or `kapsaro doctor --json`, and `kapsaro inspect <file>` for each file, to confirm that no member with an X25519 key or an Ed25519 signing key, no X25519 wrap, and no file signed with Ed25519 remains. doctor reports key types and signature algorithms as ok (✓) results even while old keys remain, so read the message of each result. The messages name the members and recipients that still use X25519 or Ed25519 keys, and give each file's signature algorithm.
 
 Writes keep working while members are mid-migration. Files signed with Ed25519 and with the composite signature are both accepted, and Kapsaro prints no warning for the signing key type. A file then holds both kinds of wraps, and `encrypt`, `set`, `unset`, `import`, and `rewrap` print a warning that names the recipients with X25519 keys:
 
@@ -1010,13 +1010,14 @@ jobs:
 
 ## 9. Diagnostics
 
-kapsaro doctor inspects the regular workspace, HOME/.kapsaro/, and local keys, configuration, and approval records together without modifying them. --workspace changes the regular target; --home changes the local state target. Aliases for the same directory are checked once with both selection sources recorded.
+kapsaro doctor inspects the regular workspace, HOME/.kapsaro/, and local keys, configuration, and approval records together without modifying them. It answers whether you can use the secrets now and what is left to do. --workspace changes the regular target; --home changes the local state target. Aliases for the same directory are checked once, and the Paths list of -v shows both selection sources.
 
-A missing automatic regular candidate or an uncreated global workspace is SKIP. A missing explicit target, malformed structure, or invalid HOME is FAIL. A failure in one target still allows other available checks to run. A global workspace without Git is a normal layout. In JSON, targets records each target's kind, sources, and path; each checks entry refers to its target through target.
+When there is no automatic regular candidate, or the global workspace has not been created, that target is not diagnosed. When neither exists, the overall status is No workspace, and doctor suggests kapsaro init, kapsaro join, and kapsaro init --global. A missing explicit target, malformed structure, or invalid HOME is a must-fix issue. A failure in one target still allows other available checks to run. A global workspace without Git is a normal layout.
 
 ```bash
 kapsaro doctor
 kapsaro doctor --verbose
+kapsaro doctor --json
 kapsaro doctor --workspace .kapsaro --home ~/.config/kapsaro
 ```
 
@@ -1026,24 +1027,110 @@ The checks cover:
 
 - Workspace structure and Git association
 - Active and incoming member records, key expiration, duplicate `kid` values, and GitHub verification
-- The KEM key type and the signing key type of active members, the signature method of each encrypted file, and whether each file is fully hybrid. `doctor --json` shows these results. The checks report the recipients that still use X25519 keys and the members with Ed25519 signing keys as information, never as WARN or FAIL, and `doctor` does not suggest content key rotation for them
+- The KEM key type and the signing key type of active members, the signature method of each encrypted file, and whether each file is fully hybrid. Only `doctor -v` and `doctor --json` show these results. Recipients that still use X25519 keys and members with Ed25519 signing keys leave the result ok (✓), and the message names them. `doctor` does not suggest content key rotation for them
 - Local keystore readiness and active private key access
 - Local trust store approvals
-- Permissions and ownership under `<KAPSARO_HOME>`
+- Permissions and ownership under `<KAPSARO_HOME>` and in the global workspace
+- Whether the local state and the global workspace lie one inside the other
 - Temporary files left by interrupted writes
 - Integrity and signatures of encrypted files under `.kapsaro/secrets/`
-- The environment key when `KAPSARO_PRIVATE_KEY` is configured
+- The environment key when `KAPSARO_PRIVATE_KEY` is configured, and the value of `KAPSARO_STRICT_KEY_CHECKING`
 
 ### Diagnostic Status Meanings
 
-| Status | Meaning | Action |
-| :--- | :--- | :--- |
-| OK | The check passed | No action needed for this check |
-| WARN | Review, approval, or key rotation may be needed | Review the finding and its recommended action |
-| FAIL | A problem requires resolution | Follow the displayed `Next` action before continuing |
-| SKIP | A prerequisite was missing | Supply it, such as network access, and rerun |
+The default output shows the first line, the area list, the issues, and the notes, in that order. This example comes from a workspace just after initialization, with yourself as the only member.
 
-For a completed diagnostic report, `doctor` returns status `1` if it contains a FAIL finding. A successful check covers only what that check examined.
+```
+$ kapsaro doctor
+✓ Ready   You can read and write secrets in ./.kapsaro
+
+  ✓ Your key      alice · expires 2027-12-16, in 364 days
+  ✓ Members       1 active
+  ✓ Secrets       1 store · every member can read it
+  ✓ This device   ~/.config/kapsaro · owner-only access
+
+  · GitHub  Keys are not bound to GitHub accounts. Compare SSH
+            fingerprints in person before you approve a new member.
+
+  kapsaro doctor -v lists every check
+```
+
+The first line tells you whether you can use the secrets. When more than one status applies, doctor shows the one higher in this table.
+
+| First Line | Meaning |
+| :--- | :--- |
+| Not ready | At least one must-fix issue exists |
+| No workspace | There is no workspace to diagnose |
+| Waiting for approval | You are waiting for approval to join in every workspace |
+| Partly ready | You cannot read some stores, whether or not you are a member, or you are waiting for approval in only some workspaces |
+| Ready · N to do | You can read and write, and N to-do issues remain |
+| Ready | You can read and write, and nothing is left to do |
+
+In environment-key mode, Ready appears as CI ready and Not ready as CI not ready.
+
+doctor judges whether you are a member apart from whether you can read each store. A member who was removed without re-encryption can still read the stores encrypted for them before. For such a reader, the first line shows Ready · N to do and says they can read secrets, without writing, and a to-do issue says they are not a member.
+
+The exit status is `1` when at least one must-fix issue exists and `0` otherwise. To-do and waiting issues, notes, and checks that could not run do not affect it. The same holds with --json. An ok result covers only what that check examined.
+
+The area list shows one line each for Your key, Members, Secrets (the encrypted stores), and This device (the local state on this device). A Workspace row is added when the workspace itself has an issue, and with -v. The numbers after → on a line are the issues behind it: the area's own issues, and the issue that kept one of the area's checks from running. When the check it depends on did not run either, the line follows the chain back to the issue that stopped it. When Secrets shows ○ because a store is not yet encrypted for you, the line also points at the issue about your standing among the members. Waiting issues get no number on a line, since the ○ shows them. Each check judges one property of one thing, so one state is one issue. For example, a private key file that other users can read is one issue under This device, and the Your key line points at the same number because doctor does not load a key file it found unsafe. When both a regular workspace and the global workspace are diagnosed, Members and Secrets appear for each workspace. In environment-key mode, CI key replaces Your key, and This device is not shown.
+
+The symbols and the issue levels are:
+
+| Symbol | Meaning | Issue Heading |
+| :--- | :--- | :--- |
+| ✗ | Must fix: something blocks someone from reading or writing, or integrity or confidentiality is lost. Fix it before you continue | Must fix |
+| ! | To do: it becomes a problem if left alone, or a procedure stopped halfway | To do |
+| ○ | Waiting: you cannot proceed yourself and are waiting for another member. It also marks No workspace on the first line | Next |
+| ✓ | No problem found | |
+| · | A note, or a check that could not be confirmed | |
+| – | Not applicable; shown only with -v | |
+
+Each issue has a number, a title, an explanation, and action lines with these labels:
+
+| Label | Content |
+| :--- | :--- |
+| Run | A command you run; running it resolves the issue |
+| Ask | A request to another member, naming who and the command they run |
+| Verify | A value to compare before you act, such as a new member's SSH fingerprint |
+| Share | A value to give to someone else, such as your SSH fingerprint |
+| Find | A command that helps you find the cause; running it alone does not resolve the issue |
+| Detail | The cause in detail |
+
+This example shows an encrypted file that was changed and a key directory that other users can read. The exit status is `1`.
+
+```
+$ kapsaro doctor
+✗ Not ready   1 problem must be fixed in ./.kapsaro
+
+  ✓ Your key      alice · expires 2027-12-16, in 364 days
+  ✓ Members       1 active
+  ✗ Secrets       1 store · default is damaged            → 1
+  ! This device   keys/ can be read by other users        → 2
+
+  Must fix
+  1  secrets/default.kvenc is damaged or was changed outside kapsaro
+     kapsaro refuses to read it until it is restored.
+     Detail  Signature verification failed
+     Find    git log --oneline -- .kapsaro/secrets/default.kvenc
+             then restore the last version you trust
+
+  To do
+  2  Your key directory can be read by other users
+     Run     chmod -- go-rwx ~/.config/kapsaro/keys
+
+  · GitHub  Keys are not bound to GitHub accounts. Compare SSH
+            fingerprints in person before you approve a new member.
+```
+
+Run, Ask, and Find commands are shown complete, ready to copy and run, with each argument quoted for a POSIX shell. When you pass --home, -m, or -w to doctor, the kapsaro commands under Run repeat them. When a store name, member handle, or path holds characters that cannot be displayed, or a path is not valid UTF-8, doctor does not show the command and says so on the Detail line.
+
+Notes take one or two lines each and cover operational information worth knowing and checks that could not be confirmed, such as a GitHub check while offline. A check that did not run because another check found a problem is not repeated as a note; its area line points at that problem. When there are no issues, the last line says that -v lists every check.
+
+### Verbose and JSON Output
+
+-v (--verbose) lists the checks under each area, one per line, with the symbol, the description, and the check ID. Not applicable checks and checks that could not run are included; a check that did not run because a check it depends on found a problem is marked –. The final Paths list shows the absolute paths and selection sources of the workspace, the local state, and the global workspace.
+
+--json prints one JSON object in the kapsaro-doctor/2 format. Its top-level fields are format, status, exit_code, reader, workspaces, areas, issues, notes, and checks. status gives the first-line status as ready, ready_with_actions, partly_ready, waiting, not_ready, or no_workspace, and exit_code gives the exit status. Each workspaces entry has id, kind (project or global), path (absolute path), source (selection source), and role (your role in that workspace); the workspace field of areas, issues, notes, and checks refers to that id. Issue numbers match those in the text output, and the issues field of each areas entry lists the numbers its line points at, plus, when the area is waiting on your standing, the number of the issue it waits on. A check that did not run because a check it depends on found a problem has the result not_checked. The JSON output includes every check, with or without -v. For automation, identify issues and notes by code and checks by id, not by the wording of title or message.
 
 ### Local State Permissions
 

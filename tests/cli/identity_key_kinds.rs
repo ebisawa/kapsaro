@@ -245,24 +245,16 @@ fn test_inspect_member_show_and_doctor_report_the_signature_algorithms_e2e() {
     assert!(member_show_text(&fixture, BOB_MEMBER_HANDLE).contains("X25519 + Ed25519"));
 
     let report = fixture.doctor_report();
-    let members = find_doctor_check(&report, "members.active.sig", None);
-    assert_eq!(members["status"], "ok");
-    assert_eq!(
-        members["message"],
-        format!("Verified active members with Ed25519 signing keys: {BOB_MEMBER_HANDLE}")
-    );
-    let composite = find_doctor_check(&report, "artifact.signature_alg", Some("default.kvenc"));
-    assert_eq!(composite["status"], "ok");
-    assert_eq!(
-        composite["message"],
-        "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)"
-    );
-    let traditional =
-        find_doctor_check(&report, "artifact.signature_alg", Some("bob.txt.encrypted"));
-    assert_eq!(traditional["status"], "ok");
-    assert_eq!(
-        traditional["message"],
-        "Signed with Ed25519 (eddsa-ed25519)"
-    );
-    assert_ne!(report["status"], "fail", "{report}");
+    let ed25519_members =
+        format!("Verified active members with Ed25519 signing keys: {BOB_MEMBER_HANDLE}");
+    let members = find_doctor_check(&report, "members.key_kinds", &ed25519_members);
+    assert_eq!(members["result"], "ok");
+    for message in [
+        "Signed with the hybrid post-quantum signature (mldsa65-ed25519-sha512)",
+        "Signed with Ed25519 (eddsa-ed25519)",
+    ] {
+        let check = find_doctor_check(&report, "store.algorithms", message);
+        assert_eq!(check["result"], "ok");
+    }
+    assert_ne!(report["status"], "not_ready", "{report}");
 }

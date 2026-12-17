@@ -1,91 +1,19 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
 use crate::cli::common::{
-    cmd, setup_secret_home, setup_workspace, BOB_MEMBER_HANDLE, TEST_MEMBER_HANDLE,
+    add_bob_to_incoming, approve_member_key, approve_rewrap_with_new_member,
+    set_value_with_member_set_review, setup_workspace_with_kv_entries, tamper_kv_signature,
+    BOB_MEMBER_HANDLE,
 };
-use kapsaro_core::test_support::storage::keystore::active::load_active_kid;
+use crate::cli::common::{cmd, setup_secret_home, setup_workspace, TEST_MEMBER_HANDLE};
 use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
 #[test]
-fn test_doctor_json_groups_regular_global_and_local_targets() {
-    let (workspace, local, _ssh, _key) = setup_workspace();
-    let user_home = TempDir::new().unwrap();
-    let global = user_home.path().join(".kapsaro");
-    for name in ["members/active", "members/incoming", "secrets"] {
-        fs::create_dir_all(global.join(name)).unwrap();
-    }
-    let output = cmd()
-        .args(["doctor", "--json"])
-        .env("HOME", user_home.path())
-        .env("KAPSARO_HOME", local.path())
-        .env("KAPSARO_WORKSPACE", workspace.path())
-        .output()
-        .unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let targets = value["targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 3);
-    for kind in ["workspace", "global_workspace", "local_state"] {
-        let target = targets
-            .iter()
-            .find(|target| target["kind"] == kind)
-            .unwrap();
-        assert!(target["path"].is_string());
-        assert!(value["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|check| check["target"] == target["id"]));
-    }
-    let target = targets
-        .iter()
-        .find(|target| target["kind"] == "global_workspace")
-        .unwrap();
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| check["target"] == target["id"]
-            && check["id"] == "workspace.gitless"
-            && check["status"] == "ok"));
-}
-
-#[test]
-fn test_doctor_invalid_home_preserves_regular_and_local_results() {
-    let (workspace, local, _ssh, _key) = setup_workspace();
-    for home in [None, Some(""), Some("relative-home")] {
-        let mut command = cmd();
-        command
-            .args(["doctor", "--json", "--workspace"])
-            .arg(workspace.path())
-            .arg("--home")
-            .arg(local.path());
-        match home {
-            Some(home) => {
-                command.env("HOME", home);
-            }
-            None => {
-                command.env_remove("HOME");
-            }
-        }
-        let output = command.assert().code(1).get_output().stdout.clone();
-        let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(value["targets"].as_array().unwrap().len(), 3);
-        let checks = value["checks"].as_array().unwrap();
-        assert!(checks
-            .iter()
-            .any(|check| check["id"] == "workspace.resolve" && check["status"] == "fail"));
-        assert!(checks
-            .iter()
-            .any(|check| check["id"] == "members.incoming.empty"));
-        assert!(checks.iter().any(|check| check["id"] == "keystore.root"));
-    }
-}
-
-#[test]
-fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
+fn test_doctor_unused_workspaces_are_not_applicable_in_json_and_text() {
     let user_home = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
     let local = TempDir::new().unwrap();
@@ -101,7 +29,8 @@ fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
         if json {
             command.arg("--json");
         }
-        let output = command.assert().success().get_output().stdout.clone();
+        // The local state home holds no keystore, which must be fixed.
+        let output = command.assert().code(1).get_output().stdout.clone();
         if json {
             let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
             assert_eq!(
@@ -109,174 +38,33 @@ fn test_doctor_unused_workspaces_report_skip_in_json_and_text() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .filter(|check| check["id"] == "workspace.resolve" && check["status"] == "skip")
+                    .filter(|check| check["id"] == "workspace.target"
+                        && check["result"] == "not_applicable")
                     .count(),
                 2
             );
         } else {
+            // Neither workspace is named: the answer covers the device alone.
             let output = String::from_utf8(output).unwrap();
-            assert!(output.contains("SKIP"));
-            assert!(output.contains("global_workspace:"));
-            assert!(output.contains("kapsaro init --global"));
+            assert!(
+                output.starts_with("\u{2717} Not ready   1 problem must be fixed\n"),
+                "{output}"
+            );
         }
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn test_doctor_alias_of_global_has_one_target_with_both_sources() {
-    let (workspace, local, _ssh, _key) = setup_workspace();
-    let user_home = TempDir::new().unwrap();
-    std::os::unix::fs::symlink(workspace.path(), user_home.path().join(".kapsaro")).unwrap();
-    let output = cmd()
-        .args(["doctor", "--json", "--workspace"])
-        .arg(workspace.path())
-        .arg("--home")
-        .arg(local.path())
-        .env("HOME", user_home.path())
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let targets = value["targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 2);
-    let target = targets
-        .iter()
-        .find(|target| target["kind"] == "global_workspace")
-        .unwrap();
-    assert_eq!(target["sources"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        value["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|check| check["id"] == "workspace.structure")
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn test_doctor_global_path_failure_preserves_explicit_regular_diagnostics() {
-    let (workspace, local, _ssh, _key) = setup_workspace();
-    let user_home = TempDir::new().unwrap();
-    fs::write(user_home.path().join(".kapsaro"), "unexpected file").unwrap();
-    let output = cmd()
-        .args(["doctor", "--json", "--workspace"])
-        .arg(workspace.path())
-        .arg("--home")
-        .arg(local.path())
-        .env("HOME", user_home.path())
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let checks = value["checks"].as_array().unwrap();
-    assert!(checks.iter().any(|check| check["target"] == 0
-        && check["id"] == "workspace.structure"
-        && check["status"] == "ok"));
-    assert!(checks.iter().any(|check| check["target"] == 1
-        && check["id"] == "workspace.resolve"
-        && check["status"] == "fail"));
-}
-
-#[test]
-fn test_doctor_missing_explicit_workspace_fails_and_keeps_global_skip() {
-    let local = TempDir::new().unwrap();
-    let user_home = TempDir::new().unwrap();
-    let output = cmd()
-        .args(["doctor", "--json", "--workspace"])
-        .arg(local.path().join("missing"))
-        .arg("--home")
-        .arg(local.path())
-        .env("HOME", user_home.path())
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let checks = value["checks"].as_array().unwrap();
-    assert!(checks.iter().any(|check| check["target"] == 0
-        && check["id"] == "workspace.resolve"
-        && check["status"] == "fail"));
-    assert!(checks.iter().any(|check| check["target"] == 1
-        && check["id"] == "workspace.resolve"
-        && check["status"] == "skip"));
-}
-
-#[test]
-fn test_doctor_auto_detected_incomplete_workspace_is_a_failure() {
-    let local = TempDir::new().unwrap();
-    let user_home = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    fs::create_dir_all(cwd.path().join(".kapsaro/members/active")).unwrap();
-    let output = cmd()
-        .args(["doctor", "--json", "--home"])
-        .arg(local.path())
-        .current_dir(cwd.path())
-        .env("HOME", user_home.path())
-        .env_remove("KAPSARO_WORKSPACE")
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| check["id"] == "workspace.structure" && check["status"] == "fail"));
-}
-
-#[test]
-fn test_doctor_explicit_inputs_report_invalid_common_configuration() {
-    let (workspace, local, _ssh, _key) = setup_workspace();
-    fs::write(local.path().join("config.toml"), "workspace = [\n").unwrap();
-    let output = cmd()
-        .args(["doctor", "--json", "--workspace"])
-        .arg(workspace.path())
-        .arg("--home")
-        .arg(local.path())
-        .args(["--member-handle", TEST_MEMBER_HANDLE])
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let checks = value["checks"].as_array().unwrap();
-    assert_eq!(
-        checks
-            .iter()
-            .filter(|check| check["id"] == "config.validation")
-            .count(),
-        1
-    );
-    assert!(checks
-        .iter()
-        .any(|check| check["id"] == "config.validation" && check["status"] == "fail"));
-    assert!(checks
-        .iter()
-        .any(|check| check["id"] == "members.incoming.empty"));
 }
 
 fn assert_doctor_workspace_source(mut command: assert_cmd::Command, source: &str, exit_code: i32) {
     let output = command.assert().code(exit_code).get_output().stdout.clone();
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "workspace.resolve"
+        check["id"] == "workspace.target"
             && check["message"] == format!("Workspace resolved from {source}")
     }));
 }
 
 #[test]
-fn test_doctor_missing_trust_store_warns_but_exits_zero() {
+fn test_doctor_missing_trust_store_does_not_fail() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     cmd()
@@ -289,8 +77,9 @@ fn test_doctor_missing_trust_store_warns_but_exits_zero() {
         .arg(TEST_MEMBER_HANDLE)
         .assert()
         .success()
-        .stdout(predicate::str::contains("Status: WARN"))
-        .stdout(predicate::str::contains("kapsaro member verify --approve"));
+        .stdout(predicate::str::starts_with(
+            "\u{2713} Ready   You can read and write secrets in ",
+        ));
 }
 
 #[test]
@@ -310,17 +99,16 @@ fn test_doctor_debug_logs_local_state_without_password_env_name() {
         .env("RUST_LOG", "warn")
         .assert()
         .success()
-        .stderr(predicate::str::contains("[DOCTOR] local state: start"))
-        .stderr(predicate::str::contains(
-            "[DOCTOR] local state: inspect active key",
-        ))
+        .stderr(predicate::str::contains(format!(
+            "[DOCTOR] key: owner={TEST_MEMBER_HANDLE} has an active key"
+        )))
         .stderr(predicate::str::contains("KAPSARO_KEY_PASSWORD").not());
     let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
     assert_eq!(report["exit_code"], 0);
 }
 
 #[test]
-fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
+fn test_doctor_json_missing_trust_store_approves_nobody() {
     let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
 
     let output = cmd()
@@ -339,14 +127,14 @@ fn test_doctor_json_missing_trust_store_warns_but_exits_zero() {
         .clone();
 
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "warn");
     assert_eq!(value["exit_code"], 0);
-    assert!(value["summary"]["warn"].as_u64().unwrap() > 0);
     assert!(value["checks"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|check| { check["id"] == "trust_store.present" && check["next_action"].is_string() }));
+        .any(|check| check["id"] == "device.trust_store"
+            && check["result"] == "ok"
+            && check["message"] == "No local trust store yet, so no member is approved"));
 }
 
 #[test]
@@ -419,41 +207,6 @@ fn test_doctor_resolves_workspace_in_cli_environment_config_auto_order() {
 }
 
 #[test]
-fn test_doctor_reports_workspace_resolution_failure_and_continues() {
-    let (_workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    fs::write(home_dir.path().join("config.toml"), "workspace = [\n").unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--home")
-        .arg(home_dir.path())
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .env_remove("KAPSARO_WORKSPACE")
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["targets"][0]["sources"][0], "global configuration");
-    assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "workspace.resolve"
-            && check["status"] == "fail"
-            && check["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("Invalid TOML"))
-    }));
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| check["id"] == "keystore.root"));
-}
-
-#[test]
 fn test_doctor_incomplete_workspace_fails() {
     let workspace = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
@@ -470,206 +223,38 @@ fn test_doctor_incomplete_workspace_fails() {
         .arg("--verbose")
         .assert()
         .failure()
-        .stdout(predicate::str::contains("Status: FAIL"))
-        .stdout(predicate::str::contains("workspace.structure"));
+        .stdout(predicate::str::starts_with("\u{2717} Not ready"))
+        .stdout(predicate::str::contains("workspace.layout"));
 }
 
+/// A suggested command repeats the home, member and workspace named on the
+/// command line, so that copying it acts on what was diagnosed.
 #[test]
-fn test_doctor_json_incomplete_workspace_fails_with_json() {
-    let workspace = TempDir::new().unwrap();
-    let home = TempDir::new().unwrap();
-    fs::create_dir_all(workspace.path().join("members/active")).unwrap();
+fn test_doctor_suggests_commands_for_the_selected_home_member_and_workspace() {
+    let (workspace_dir, _home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+    let empty_home = setup_secret_home();
 
     let output = cmd()
         .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace.path())
-        .arg("--home")
-        .arg(home.path())
-        .arg("--member-handle")
-        .arg("alice@example.com")
-        .assert()
-        .failure()
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "fail");
-    assert_eq!(value["exit_code"], 1);
-    assert!(value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|check| { check["id"] == "workspace.structure" && check["status"] == "fail" }));
-}
-
-/// Configuration and owner failures remain local diagnostics while the selected
-/// workspace's independent member inspection completes.
-#[test]
-fn test_doctor_reports_an_unreadable_owner_configuration() {
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    fs::write(home_dir.path().join("config.toml"), "member_handle = [\n").unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
         .arg("--workspace")
         .arg(workspace_dir.path())
         .arg("--home")
-        .arg(home_dir.path())
-        .env_remove("KAPSARO_MEMBER_HANDLE")
+        .arg(empty_home.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
         .assert()
         .code(1)
         .get_output()
         .stdout
         .clone();
-    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(report["status"], "fail");
-    assert_eq!(report["exit_code"], 1);
-    let targets = report["targets"].as_array().unwrap();
-    let local = targets
-        .iter()
-        .find(|target| target["kind"] == "local_state")
-        .unwrap();
-    let workspace = targets
-        .iter()
-        .find(|target| target["kind"] == "workspace")
-        .unwrap();
-    let checks = report["checks"].as_array().unwrap();
-    for id in ["config.validation", "local_state.owner.resolve"] {
-        let check = checks.iter().find(|check| check["id"] == id).unwrap();
-        assert_eq!(check["target"], local["id"]);
-        assert_eq!(check["status"], "fail");
-        assert!(check["reason"]
-            .as_str()
-            .unwrap()
-            .contains("Invalid TOML in config file"));
-    }
-    assert!(checks.iter().any(|check| check["target"] == workspace["id"]
-        && check["id"] == "members.incoming.empty"
-        && check["status"] == "ok"));
-}
 
-#[test]
-fn test_doctor_env_key_without_explicit_member_keeps_local_owner_unresolved() {
-    const PASSWORD: &str = "doctor-env-key-password-42";
-
-    let (workspace_dir, key_home, _ssh_temp, ssh_priv) = setup_workspace();
-    let exported_key = cmd()
-        .arg("key")
-        .arg("export")
-        .arg("--private")
-        .arg("--stdout")
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .arg("--home")
-        .arg(key_home.path())
-        .env("KAPSARO_SSH_IDENTITY", &ssh_priv)
-        .write_stdin(format!("{PASSWORD}\n{PASSWORD}\n"))
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let exported_key = String::from_utf8(exported_key).unwrap();
-    let diagnostic_home = setup_secret_home();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(diagnostic_home.path())
-        .env("KAPSARO_PRIVATE_KEY", exported_key.trim())
-        .env("KAPSARO_KEY_PASSWORD", PASSWORD)
-        .env("KAPSARO_MEMBER_HANDLE", BOB_MEMBER_HANDLE)
-        .env_remove("SSH_AUTH_SOCK")
-        .env_remove("KAPSARO_SSH_IDENTITY")
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(report["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "keystore.member"
-            && check["status"] == "warn"
-            && check["message"] == "Member handle could not be resolved"
-    }));
-    assert!(report["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "trust_store.present"
-            && check["status"] == "warn"
-            && check["message"] == "Local trust store owner could not be resolved"
-    }));
-}
-
-/// Local state entries other users can reach are reported one finding per path,
-/// so the operator sees every entry to repair and the diagnosis still finishes.
-///
-/// The exposed entry here is the public half. The private half is the one entry
-/// a read refuses outright, which the key command tests pin, and a diagnosis run
-/// against it reports a key that cannot be loaded rather than the warnings this
-/// test is about.
-#[cfg(unix)]
-#[test]
-fn test_doctor_reports_each_insecure_local_state_entry_as_a_warning() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let keystore_root = home_dir.path().join("keys");
-    let active_kid = load_active_kid(TEST_MEMBER_HANDLE, &keystore_root)
-        .unwrap()
-        .unwrap();
-    let public_path = keystore_root
-        .join(TEST_MEMBER_HANDLE)
-        .join(active_kid)
-        .join("public.json");
-    fs::set_permissions(&public_path, fs::Permissions::from_mode(0o644)).unwrap();
-    fs::set_permissions(home_dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(home_dir.path())
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(0)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let findings: Vec<_> = value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|check| check["id"] == "local_state.permissions")
-        .collect();
-
-    assert_eq!(value["status"], "warn");
-    assert_eq!(value["exit_code"], 0);
-    assert_eq!(findings.len(), 2, "{findings:#?}");
-    assert!(findings.iter().all(|check| {
-        check["status"] == "warn"
-            && check["category"] == "local_state"
-            && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
-            && check["message"] == "Local state entry is reachable by other users"
-            && check["next_action"] == "restrict local state permissions to owner only"
-    }));
-    assert!(findings
-        .iter()
-        .any(|check| { check["subject"] == home_dir.path().display().to_string() }));
-    assert!(findings
-        .iter()
-        .any(|check| { check["subject"] == public_path.display().to_string() }));
+    let text = String::from_utf8(output).unwrap();
+    let join = format!(
+        "     Run     kapsaro join --home {} -m {TEST_MEMBER_HANDLE} -w {}\n",
+        empty_home.path().display(),
+        workspace_dir.path().display()
+    );
+    assert!(text.contains(&join), "{text}");
 }
 
 /// The permissions the command names as findings stay out of the warning
@@ -697,7 +282,7 @@ fn test_doctor_keeps_the_permission_findings_out_of_stderr() {
         .arg("--verbose")
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("local_state.permissions"))
+        .stdout(predicate::str::contains("device.files"))
         .stderr(predicate::str::is_empty());
 }
 
@@ -730,212 +315,8 @@ fn test_doctor_diagnoses_a_symlinked_home() {
         .stderr(predicate::str::is_empty());
 }
 
-/// A private key others can reach is refused rather than handed out, so every
-/// command stops until it is repaired and the diagnosis says so in its exit
-/// code. The key is present and intact, so the repair named is the one `chmod`
-/// that fixes it rather than a restore from backup.
-///
-/// The exposure carries a rule of its own. A link standing where the key
-/// document belongs fails under the unsafe-path rule and keeps the restore
-/// route, which the test below pins.
-#[cfg(unix)]
-#[test]
-fn test_doctor_fails_on_an_exposed_private_key_and_names_the_chmod() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let keystore_root = home_dir.path().join("keys");
-    let active_kid = load_active_kid(TEST_MEMBER_HANDLE, &keystore_root)
-        .unwrap()
-        .unwrap();
-    let private_path = keystore_root
-        .join(TEST_MEMBER_HANDLE)
-        .join(active_kid)
-        .join("private.json");
-    fs::set_permissions(&private_path, fs::Permissions::from_mode(0o644)).unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(home_dir.path())
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "fail");
-    assert_eq!(value["exit_code"], 1);
-    let check = value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|check| check["id"] == "keystore.private_key")
-        .unwrap_or_else(|| panic!("{value:#}"));
-
-    assert_eq!(check["status"], "fail");
-    assert_eq!(check["rule"], "E_LOCAL_STATE_PRIVATE_KEY_EXPOSED");
-    assert_eq!(
-        check["message"],
-        "Active private key is reachable by other users and was not read"
-    );
-    assert!(
-        check["next_action"]
-            .as_str()
-            .is_some_and(|action| action.contains("chmod 0600")),
-        "{check:#}"
-    );
-    assert!(
-        check["subject"]
-            .as_str()
-            .is_some_and(|subject| subject.ends_with("private.json")),
-        "{check:#}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn test_doctor_json_preserves_unsafe_rule_for_active_private_key() {
-    use std::os::unix::fs::symlink;
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let keystore_root = home_dir.path().join("keys");
-    let active_kid = load_active_kid(TEST_MEMBER_HANDLE, &keystore_root)
-        .unwrap()
-        .unwrap();
-    let private_path = keystore_root
-        .join(TEST_MEMBER_HANDLE)
-        .join(active_kid)
-        .join("private.json");
-    let outside = home_dir.path().join("outside-private.json");
-    fs::copy(&private_path, &outside).unwrap();
-    fs::remove_file(&private_path).unwrap();
-    symlink(&outside, &private_path).unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(home_dir.path())
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(1)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "keystore.private_key"
-            && check["status"] == "fail"
-            && check["rule"] == "E_LOCAL_STATE_PATH_UNSAFE"
-    }));
-}
-
-/// A local state root under a directory another user can write is named as a
-/// finding of its own, and the diagnosis says which directory to repair.
-#[cfg(unix)]
-#[test]
-fn test_doctor_reports_a_group_writable_home_ancestor() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let shared = home_dir.path().join("shared");
-    fs::create_dir(&shared).unwrap();
-    let nested_home = shared.join("home");
-    fs::create_dir(&nested_home).unwrap();
-    fs::set_permissions(&nested_home, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(&nested_home)
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(0)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(value["status"], "warn");
-    assert!(value["checks"].as_array().unwrap().iter().any(|check| {
-        check["id"] == "local_state.permissions"
-            && check["status"] == "warn"
-            && check["rule"] == "W_LOCAL_STATE_PERMISSIONS"
-            && check["message"] == "Local state ancestor directory is writable by other users"
-            && check["next_action"]
-                == "remove group and other write access from the local state ancestor directory"
-            && check["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("chmod go-w"))
-    }));
-}
-
-/// Selecting the local state root through a symlink is a supported layout, so
-/// the chain that has to be safe is the one leading to the directory the link
-/// resolves to. A writable directory there lets another user swap the tree the
-/// next run opens, whatever the link is named.
-#[cfg(unix)]
-#[test]
-fn test_doctor_reports_a_group_writable_ancestor_behind_a_symlinked_home() {
-    use std::os::unix::fs::{symlink, PermissionsExt};
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let shared = home_dir.path().join("shared");
-    fs::create_dir(&shared).unwrap();
-    let real_home = shared.join("real-home");
-    fs::create_dir(&real_home).unwrap();
-    fs::set_permissions(&real_home, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
-    let links = TempDir::new().unwrap();
-    let selected_home = links.path().join("selected-home");
-    symlink(&real_home, &selected_home).unwrap();
-
-    let output = cmd()
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg(&selected_home)
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(0)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let resolved_shared = fs::canonicalize(&shared).unwrap().display().to_string();
-    assert!(
-        value["checks"].as_array().unwrap().iter().any(|check| {
-            check["id"] == "local_state.permissions"
-                && check["status"] == "warn"
-                && check["message"] == "Local state ancestor directory is writable by other users"
-                && check["subject"] == resolved_shared
-        }),
-        "{value:#}"
-    );
-}
-
-/// A root that never opened leaves the tree uninspected, so the check reports
-/// that it did not run instead of passing an unscanned tree as owner-only.
+/// A root that does not exist holds no entry to judge, so the check says so
+/// instead of passing an unscanned tree as owner-only.
 #[cfg(unix)]
 #[test]
 fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
@@ -959,58 +340,11 @@ fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
     let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
     assert!(
         value["checks"].as_array().unwrap().iter().any(|check| {
-            check["id"] == "local_state.permissions"
-                && check["status"] == "skip"
-                && check["message"] == "Local state permissions were not checked"
+            check["id"] == "device.files"
+                && check["result"] == "not_applicable"
+                && check["message"] == "Local state root does not exist yet, so it holds no entry"
         }),
         "{value:#}"
-    );
-}
-
-/// A finding has to name a path the operator can act on. An ancestor that
-/// happens to be the working directory would otherwise render as nothing.
-#[cfg(unix)]
-#[test]
-fn test_doctor_names_an_ancestor_that_equals_the_working_directory() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
-    let shared = home_dir.path().join("shared");
-    fs::create_dir(&shared).unwrap();
-    let nested_home = shared.join("home");
-    fs::create_dir(&nested_home).unwrap();
-    fs::set_permissions(&nested_home, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
-
-    let output = cmd()
-        .current_dir(&shared)
-        .arg("doctor")
-        .arg("--json")
-        .arg("--workspace")
-        .arg(workspace_dir.path())
-        .arg("--home")
-        .arg("home")
-        .arg("--member-handle")
-        .arg(TEST_MEMBER_HANDLE)
-        .assert()
-        .code(0)
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let ancestor = value["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|check| {
-            check["id"] == "local_state.permissions"
-                && check["message"] == "Local state ancestor directory is writable by other users"
-        })
-        .unwrap_or_else(|| panic!("{value:#}"));
-    assert_eq!(
-        ancestor["subject"],
-        fs::canonicalize(&shared).unwrap().display().to_string()
     );
 }
 
@@ -1044,7 +378,7 @@ fn test_doctor_json_lists_ignored_keystore_entries_as_separate_names() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|check| check["message"] == "Unexpected entries in the keystore directory")
+        .find(|check| check["message"] == "Keystore holds entries no member is read from")
         .unwrap_or_else(|| panic!("{value:#}"));
     let mut names = check["reason_entries"]
         .as_array()
@@ -1058,4 +392,394 @@ fn test_doctor_json_lists_ignored_keystore_entries_as_separate_names() {
         vec!["first, second".to_string(), "third".to_string()]
     );
     assert!(check["reason"].is_null(), "{check:#}");
+}
+
+/// Runs `doctor` for one member of the workspace with a HOME of its own, and
+/// returns the exit code and the text output with the key's expiry, which
+/// moves with the clock, and SSH fingerprints, which differ per run, masked.
+#[cfg(unix)]
+fn run_doctor_text(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    member: &str,
+) -> (i32, String) {
+    let user_home = TempDir::new().unwrap();
+    let output = cmd()
+        .arg("doctor")
+        .arg("--workspace")
+        .arg(workspace)
+        .arg("--home")
+        .arg(home)
+        .arg("--member-handle")
+        .arg(member)
+        .env("HOME", user_home.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let masked: Vec<String> = text
+        .lines()
+        .map(|line| match line.find(" \u{b7} expires ") {
+            Some(at) => format!("{} \u{b7} expires <date>", &line[..at]),
+            None if line.trim_start().starts_with("SHA256:") => {
+                format!(
+                    "{}SHA256:<fingerprint>",
+                    &line[..line.len() - line.trim_start().len()]
+                )
+            }
+            None => line.to_string(),
+        })
+        .collect();
+    (output.status.code().unwrap(), masked.join("\n") + "\n")
+}
+
+#[cfg(unix)]
+fn text_lines(lines: &[&str]) -> String {
+    lines.join("\n") + "\n"
+}
+
+/// The notes a workspace set up outside Git, with no GitHub bindings, carries.
+#[cfg(unix)]
+fn format_workspace_notes(workspace: &std::path::Path) -> [String; 3] {
+    [
+        format!(
+            "  \u{b7} Git     {} is not in a Git repository.",
+            workspace.display()
+        ),
+        "  \u{b7} GitHub  Keys are not bound to GitHub accounts. Compare SSH".to_string(),
+        "            fingerprints in person before you approve a new member.".to_string(),
+    ]
+}
+
+/// A workspace just set up with one store answers Ready in its first line.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_reports_a_fresh_workspace_as_ready() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let (workspace, home) = (workspace_dir.path().display(), home_dir.path().display());
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+
+    assert_eq!(code, 0);
+    let status = format!("\u{2713} Ready   You can read and write secrets in {workspace}");
+    let device = format!("  \u{2713} This device   {home} \u{b7} owner-only access");
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      test@example.com \u{b7} expires <date>",
+            "  \u{2713} Members       1 active",
+            "  \u{2713} Secrets       1 store \u{b7} every member can read it",
+            &device,
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+            "",
+            "  kapsaro doctor -v lists every check",
+        ])
+    );
+}
+
+/// The member who asked to join waits on an active member and is told what to
+/// hand over; the wait alone does not fail the run, and is the one issue they
+/// are shown until they have joined.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+    let (workspace, home) = (workspace_dir.path().display(), home_dir.path().display());
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    assert_eq!(code, 0);
+    let status =
+        format!("\u{25cb} Waiting for approval   You can't read secrets in {workspace} yet");
+    let device = format!("  \u{2713} This device   {home} \u{b7} owner-only access");
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      bob@example.com \u{b7} expires <date>",
+            "  \u{25cb} Members       waiting to join \u{b7} 1 active (test@example.com)",
+            "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
+            &device,
+            "",
+            "  Next",
+            "  1  Ask an active member to approve you",
+            "     Push members/incoming/bob@example.com.json and open a pull request.",
+            "     Ask     test@example.com to run kapsaro rewrap",
+            "     Share   your SSH fingerprint so test@example.com can verify it:",
+            "             SHA256:<fingerprint>",
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+        ])
+    );
+}
+
+/// Runs `doctor --json` for one member of the workspace with a HOME of its
+/// own, and returns the report.
+#[cfg(unix)]
+fn run_doctor_json(
+    workspace: &std::path::Path,
+    home: &std::path::Path,
+    member: &str,
+) -> serde_json::Value {
+    let user_home = TempDir::new().unwrap();
+    let output = cmd()
+        .arg("doctor")
+        .arg("--json")
+        .arg("--workspace")
+        .arg(workspace)
+        .arg("--home")
+        .arg(home)
+        .arg("--member-handle")
+        .arg(member)
+        .env("HOME", user_home.path())
+        .output()
+        .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The status and issue numbers of the report's first secrets area.
+#[cfg(unix)]
+fn find_secrets_area(report: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    let secrets = (report["areas"].as_array().unwrap().iter())
+        .find(|area| area["area"] == "secrets")
+        .unwrap_or_else(|| panic!("no secrets area: {report:#}"));
+    (secrets["status"].clone(), secrets["issues"].clone())
+}
+
+/// The number of the report's issue with `code`.
+#[cfg(unix)]
+fn find_issue_number(report: &serde_json::Value, code: &str) -> serde_json::Value {
+    let issue = (report["issues"].as_array().unwrap().iter())
+        .find(|issue| issue["code"] == code)
+        .unwrap_or_else(|| panic!("no {code} issue: {report:#}"));
+    issue["number"].clone()
+}
+
+/// The JSON secrets area of the member waiting to join waits, as the text
+/// row does, and points at their wait for approval.
+#[cfg(unix)]
+#[test]
+fn test_doctor_json_secrets_of_an_incoming_member_wait_on_their_approval() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+
+    let report = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    let awaiting = find_issue_number(&report, "awaiting_approval");
+    assert_eq!(
+        find_secrets_area(&report),
+        ("waiting".into(), serde_json::json!([awaiting]))
+    );
+}
+
+/// A removed member whom every store still lists reads them all, so the JSON
+/// secrets area is ok; once a store leaves them out, it waits on their
+/// standing and points at their not being a member.
+#[cfg(unix)]
+#[test]
+fn test_doctor_json_secrets_of_a_removed_member_wait_once_a_store_leaves_them_out() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+    approve_rewrap_with_new_member(&workspace_dir, &home_dir, &ssh_priv, &[]);
+    approve_member_key(
+        &workspace_dir,
+        &home_dir,
+        &ssh_priv,
+        BOB_MEMBER_HANDLE,
+        TEST_MEMBER_HANDLE,
+    );
+    let bob_file = format!("members/active/{BOB_MEMBER_HANDLE}.json");
+    fs::remove_file(workspace_dir.path().join(bob_file)).unwrap();
+
+    let reads_all = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+    set_value_with_member_set_review(
+        workspace_dir.path(),
+        home_dir.path(),
+        &ssh_priv,
+        "API_KEY",
+        "s3cret",
+        Some(TEST_MEMBER_HANDLE),
+        Some("later"),
+    );
+    let reads_one = run_doctor_json(workspace_dir.path(), home_dir.path(), BOB_MEMBER_HANDLE);
+
+    assert_eq!(
+        find_secrets_area(&reads_all),
+        ("ok".into(), serde_json::json!([]))
+    );
+    let standing = find_issue_number(&reads_one, "not_a_member");
+    assert_eq!(
+        find_secrets_area(&reads_one),
+        ("waiting".into(), serde_json::json!([standing]))
+    );
+}
+
+/// A store changed outside kapsaro must be fixed and fails the run; a key
+/// directory others can read is to be done, with the chmod that repairs it.
+#[cfg(unix)]
+#[test]
+fn test_doctor_text_reports_a_damaged_store_and_exposed_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let store = workspace_dir.path().join("secrets/default.kvenc");
+    tamper_kv_signature(&store);
+    let keys = home_dir.path().join("keys");
+    fs::set_permissions(&keys, fs::Permissions::from_mode(0o755)).unwrap();
+    let workspace = workspace_dir.path().display();
+
+    let (code, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+
+    assert_eq!(code, 1);
+    let status = format!("\u{2717} Not ready   1 problem must be fixed in {workspace}");
+    let find = format!("     Find    git log --oneline -- {}", store.display());
+    let run = format!("     Run     chmod -- go-rwx {}", keys.display());
+    let notes = format_workspace_notes(workspace_dir.path());
+    assert_eq!(
+        text,
+        text_lines(&[
+            &status,
+            "",
+            "  \u{2713} Your key      test@example.com \u{b7} expires <date>",
+            "  \u{2713} Members       1 active",
+            "  \u{2717} Secrets       1 store \u{b7} default is damaged            \u{2192} 1",
+            "  ! This device   keys/ can be read by other users        \u{2192} 2",
+            "",
+            "  Must fix",
+            "  1  secrets/default.kvenc is damaged or was changed outside kapsaro",
+            "     kapsaro refuses to read it until it is restored.",
+            "     Detail  Signature verification failed",
+            &find,
+            "             then restore the last version you trust",
+            "",
+            "  To do",
+            "  2  Your key directory can be read by other users",
+            &run,
+            "",
+            &notes[0],
+            &notes[1],
+            &notes[2],
+        ])
+    );
+}
+
+/// Removing staged write residue is safe only while no other kapsaro command
+/// runs, since a running write stages under the same kind of name; the text
+/// and the JSON both say so beside the removal.
+#[cfg(unix)]
+#[test]
+fn test_doctor_states_when_write_residue_is_safe_to_remove() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+    let staged = home_dir
+        .path()
+        .join(".config.toml.tmp.6f1b5b8e-2b7c-4c39-9a52-3f0f2c6d7e10");
+    fs::write(&staged, "partial").unwrap();
+    let precondition = "no other kapsaro command is running";
+
+    let (_, text) = run_doctor_text(workspace_dir.path(), home_dir.path(), TEST_MEMBER_HANDLE);
+    let output = cmd()
+        .arg("doctor")
+        .arg("--json")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(home_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .output()
+        .unwrap();
+
+    assert!(text.contains(precondition), "{text}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let residue = (report["issues"].as_array().unwrap().iter())
+        .find(|issue| issue["code"] == "local_state_write_residue")
+        .unwrap_or_else(|| panic!("no residue issue: {report:#}"));
+    let explanation = residue["explanation"].as_str().unwrap();
+    assert!(explanation.contains(precondition), "{explanation}");
+}
+
+/// The local state line of the -v paths that a doctor run printed.
+#[cfg(unix)]
+fn find_local_state_path_line(output: &[u8]) -> String {
+    let text = String::from_utf8(output.to_vec()).unwrap();
+    let line = text.lines().find(|line| line.starts_with("  local state "));
+    line.unwrap_or_else(|| panic!("no local state path:\n{text}"))
+        .to_string()
+}
+
+/// -v names where the local state root was chosen from: the --home option
+/// when one was given.
+#[cfg(unix)]
+#[test]
+fn test_doctor_verbose_names_home_option_as_the_local_state_source() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("-v")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(home_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env_remove("KAPSARO_HOME")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+
+    let line = find_local_state_path_line(&output.stdout);
+    assert!(
+        line.contains(&home_dir.path().display().to_string()),
+        "{line}"
+    );
+    assert!(line.ends_with("   --home"), "{line}");
+}
+
+/// -v names KAPSARO_HOME as the source when the root came from it.
+#[cfg(unix)]
+#[test]
+fn test_doctor_verbose_names_kapsaro_home_as_the_local_state_source() {
+    let (workspace_dir, home_dir, _ssh_temp, _ssh_priv) = setup_workspace();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("-v")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--member-handle")
+        .arg(TEST_MEMBER_HANDLE)
+        .env("KAPSARO_HOME", home_dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+
+    let line = find_local_state_path_line(&output.stdout);
+    assert!(
+        line.contains(&home_dir.path().display().to_string()),
+        "{line}"
+    );
+    assert!(line.ends_with("   KAPSARO_HOME"), "{line}");
 }

@@ -1,184 +1,347 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Workspace diagnostics through the descriptor selected by the caller.
-//! Distinguishes unused targets, invalid structures, and global permission findings.
+//! workspace.* checks: which targets were selected, the global tree's files, the layout, and Git.
+//! The workspace's own files and layout are read through the descriptor the caller selected;
+//! only the nesting judgment resolves paths.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::types::{DoctorCategory, DoctorCheck, DoctorStatus, DoctorSubject};
+use super::catalog::CheckId;
+use super::files::{build_global_file_check, find_unusable_blockers};
+use super::finding::{DoctorNoteKind, TreeNesting, WorkspaceIssue};
+use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
-use crate::error::codes::GLOBAL_WORKSPACE_PERMISSIONS_RULE;
+use crate::io::workspace::members::{ACTIVE_DIR_NAME, INCOMING_DIR_NAME, MEMBERS_DIR_NAME};
+use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
+use crate::support::fs::permission::collect_local_state_tree_violations;
 use crate::support::path::format_path_relative_to_cwd;
-use crate::Error;
+use crate::{Error, ErrorKind};
 
-pub struct DoctorWorkspaceState {
-    workspace_dir: Option<AnchoredDir>,
-    pub checks: Vec<DoctorCheck>,
+/// What workspace.target found about one selection.
+pub(super) enum TargetReading<'r> {
+    /// The workspace opened, and its checks read it.
+    Open(&'r WorkspaceAccess),
+    /// There is no workspace to read: nobody asked for one, or the one asked
+    /// for is missing or could not be resolved.
+    Absent,
+    /// The workspace opened but is not read; its checks point at why.
+    Withheld(Blockers),
 }
 
-impl DoctorWorkspaceState {
-    pub(crate) fn scoped_workspace(&self) -> Option<&AnchoredDir> {
-        self.workspace_dir.as_ref()
-    }
-}
-
-pub fn check_workspace(resolution: &DoctorWorkspaceResolution) -> DoctorWorkspaceState {
+/// workspace.target: whether this selection names a workspace to diagnose.
+///
+/// A workspace nobody asked for is simply not in use; one that was asked for
+/// and is not there stops the reader. A selection read from config.toml that
+/// failed because the file could not be read is that file's issue.
+pub(super) fn check_workspace_target<'r>(
+    log: &mut DoctorCheckLog,
+    resolution: &'r DoctorWorkspaceResolution,
+    local_root: Option<&Path>,
+    config: &Gate<()>,
+) -> TargetReading<'r> {
     match resolution {
         DoctorWorkspaceResolution::Selection { access, source } => {
-            inspect_workspace(access, *source)
+            check_selected_workspace(log, access, *source, local_root)
         }
-        DoctorWorkspaceResolution::Missing { path, kind, source } => DoctorWorkspaceState {
-            workspace_dir: None,
-            checks: vec![DoctorCheck::new(
-                "workspace.resolve",
-                DoctorCategory::Workspace,
-                if matches!(
-                    source,
-                    DoctorWorkspaceSource::AutoDetect | DoctorWorkspaceSource::Global
-                ) {
-                    DoctorStatus::Skip
-                } else {
-                    DoctorStatus::Fail
-                },
-                DoctorSubject::Path(
-                    path.as_ref()
-                        .map(|path| format_path_relative_to_cwd(path))
-                        .unwrap_or_else(|| "(unresolved)".to_string()),
-                ),
-                if matches!(
-                    source,
-                    DoctorWorkspaceSource::AutoDetect | DoctorWorkspaceSource::Global
-                ) {
-                    "Workspace is not in use"
-                } else {
-                    "Selected workspace does not exist"
-                },
-            )
-            .with_next_action(if *kind == WorkspaceKind::Global {
-                "optionally run kapsaro init --global"
-            } else {
-                "optionally select a workspace with --workspace"
-            })],
-        },
-        DoctorWorkspaceResolution::Failure { error, .. } => DoctorWorkspaceState {
-            workspace_dir: None,
-            checks: vec![resolution_failure(error)],
-        },
+        DoctorWorkspaceResolution::Missing { path, source, .. } => {
+            log.record(build_missing_workspace_check(path.as_deref(), *source));
+            TargetReading::Absent
+        }
+        DoctorWorkspaceResolution::Failure { error, source, .. } => {
+            match (source, config) {
+                (DoctorWorkspaceSource::Config, Err(blockers)) => {
+                    let subject = DoctorSubject::General("workspace".to_string());
+                    log.record_blocked_check(CheckId::WorkspaceTarget, subject, blockers.clone());
+                }
+                _ => {
+                    log.record(build_unresolvable_workspace_check(error));
+                }
+            }
+            TargetReading::Absent
+        }
     }
 }
 
-fn inspect_workspace(
-    access: &WorkspaceAccess,
+/// A selection that opened is read, unless it is a global workspace that
+/// lies inside the local state root or holds it. kapsaro does not expect that
+/// layout: sharing or backing up the outer directory carries the inner one
+/// along, private keys and approvals included.
+fn check_selected_workspace<'r>(
+    log: &mut DoctorCheckLog,
+    access: &'r WorkspaceAccess,
     source: DoctorWorkspaceSource,
-) -> DoctorWorkspaceState {
-    let mut checks = vec![DoctorCheck::ok(
-        "workspace.resolve",
-        DoctorCategory::Workspace,
-        DoctorSubject::Path(format_path_relative_to_cwd(access.path())),
-        format!("Workspace resolved from {}", source.as_str()),
-    )];
-    let directory = access.directory();
-    let structure = check_structure(directory, access.path());
-    let structure_ok = structure.status == DoctorStatus::Ok;
-    checks.push(structure);
-    if access.kind() == WorkspaceKind::Global {
-        checks.push(DoctorCheck::ok(
-            "workspace.gitless",
-            DoctorCategory::Workspace,
-            DoctorSubject::Path(format_path_relative_to_cwd(access.path())),
-            "Global workspace does not require a git checkout",
-        ));
-        checks.extend(check_global_permissions(directory));
-    } else if is_gitless_layout(access.path()) {
-        checks.push(
-            DoctorCheck::warn(
-                "workspace.gitless",
-                DoctorCategory::Workspace,
-                DoctorSubject::Path(format_path_relative_to_cwd(access.path())),
-                "Workspace is not inside a git checkout",
-            )
-            .with_next_action("confirm this production layout is intentional"),
-        );
+    local_root: Option<&Path>,
+) -> TargetReading<'r> {
+    let nested = (local_root.filter(|_| access.kind() == WorkspaceKind::Global))
+        .and_then(|local| Some((local, find_tree_nesting(access.path(), local)?)));
+    if let Some((local, nesting)) = nested {
+        let check = build_nested_workspace_check(access.path(), local, nesting);
+        return TargetReading::Withheld(Blockers::by(log.record(check)));
     }
-    DoctorWorkspaceState {
-        workspace_dir: structure_ok.then(|| directory.clone()),
-        checks,
+    let shown = format_path_relative_to_cwd(access.path());
+    let message = format!("Workspace resolved from {}", source.as_str());
+    let subject = DoctorSubject::Path(shown);
+    log.record(DoctorCheck::ok(CheckId::WorkspaceTarget, subject, message));
+    TargetReading::Open(access)
+}
+
+/// How a global workspace at `global` and the local state root at `local`
+/// nest, judged on the directories the two paths lead to, so that a link or
+/// a `..` in either path does not hide the layout.
+pub(super) fn find_tree_nesting(global: &Path, local: &Path) -> Option<TreeNesting> {
+    let (global, local) = (resolve_path(global), resolve_path(local));
+    if local.starts_with(&global) {
+        Some(TreeNesting::LocalStateInGlobal)
+    } else if global.starts_with(&local) {
+        Some(TreeNesting::GlobalInLocalState)
+    } else {
+        None
     }
 }
 
-fn check_structure(directory: &AnchoredDir, path: &Path) -> DoctorCheck {
-    let mut failures = Vec::new();
-    for components in [
-        &["members", "active"][..],
-        &["members", "incoming"][..],
-        &["secrets"][..],
-    ] {
-        let result = components
-            .iter()
-            .try_fold(directory.clone(), |parent, name| parent.open_child(name));
-        if let Err(error) = result {
-            failures.push(error.format_user_message().to_owned());
+/// Where a global workspace at `global` lies below the local state root at
+/// `local`, spelled below `local` the way the local state walks name the
+/// entries they meet; none unless it lies strictly inside.
+pub(super) fn locate_nested_global(global: &Path, local: &Path) -> Option<PathBuf> {
+    let below = resolve_path(global)
+        .strip_prefix(resolve_path(local))
+        .ok()?
+        .to_path_buf();
+    (!below.as_os_str().is_empty()).then(|| local.join(below))
+}
+
+/// The path with its links and `..` resolved up to its deepest part that
+/// exists, so that a local state root still to be created is placed where it
+/// will be. A path none of whose parts resolves is taken as spelled.
+fn resolve_path(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(resolved) = std::fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(resolved, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
         }
     }
-    let subject = DoctorSubject::Path(format_path_relative_to_cwd(path));
-    if failures.is_empty() {
-        DoctorCheck::ok(
-            "workspace.structure",
-            DoctorCategory::Workspace,
+}
+
+pub(super) fn build_nested_workspace_check(
+    global: &Path,
+    local: &Path,
+    nesting: TreeNesting,
+) -> DoctorCheck {
+    let (global_shown, local_shown) = (
+        format_path_relative_to_cwd(global),
+        format_path_relative_to_cwd(local),
+    );
+    let reason = match nesting {
+        TreeNesting::GlobalInLocalState => {
+            format!("{global_shown} lies inside the local state root {local_shown}")
+        }
+        TreeNesting::LocalStateInGlobal => {
+            format!("the local state root {local_shown} lies inside {global_shown}")
+        }
+    };
+    DoctorCheck::issue(
+        CheckId::WorkspaceTarget,
+        WorkspaceIssue::GlobalNested {
+            path: global.to_path_buf(),
+            local_state: local.to_path_buf(),
+            nesting,
+        },
+        DoctorSubject::Path(global_shown),
+        "Global workspace and local state lie one inside the other",
+    )
+    .with_reason(reason)
+}
+
+/// A workspace nobody asked for is simply not in use; one that was asked for
+/// and is not there stops the reader.
+pub(super) fn build_missing_workspace_check(
+    path: Option<&Path>,
+    source: DoctorWorkspaceSource,
+) -> DoctorCheck {
+    let shown = path.map(format_path_relative_to_cwd);
+    let subject = DoctorSubject::Path(shown.clone().unwrap_or_else(|| "(unresolved)".to_string()));
+    match source {
+        DoctorWorkspaceSource::AutoDetect | DoctorWorkspaceSource::Global => {
+            DoctorCheck::not_applicable(
+                CheckId::WorkspaceTarget,
+                subject,
+                "Workspace is not in use",
+            )
+        }
+        DoctorWorkspaceSource::Cli
+        | DoctorWorkspaceSource::Environment
+        | DoctorWorkspaceSource::Config => DoctorCheck::issue(
+            CheckId::WorkspaceTarget,
+            WorkspaceIssue::SelectedWorkspaceMissing { path: shown },
             subject,
-            "Workspace has members/active, members/incoming, and secrets",
-        )
-    } else {
-        DoctorCheck::fail(
-            "workspace.structure",
-            DoctorCategory::Workspace,
-            subject,
-            "Workspace directories are missing or could not be inspected",
-        )
-        .with_reason_names(failures)
-        .with_next_action("run kapsaro init or repair the workspace")
+            "Selected workspace does not exist",
+        ),
     }
 }
 
-fn resolution_failure(error: &Error) -> DoctorCheck {
-    DoctorCheck::fail(
-        "workspace.resolve",
-        DoctorCategory::Workspace,
+pub(super) fn build_unresolvable_workspace_check(error: &Error) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::WorkspaceTarget,
+        WorkspaceIssue::Unresolvable,
         DoctorSubject::General("workspace".to_string()),
         "Workspace could not be resolved",
     )
     .with_reason(error.format_user_message())
-    .with_next_action("fix HOME or the workspace configuration, then run the diagnosis again")
-    .with_rule(error.recovery().or_else(|| error.rule()))
+    .with_error_rule(error)
 }
 
-#[cfg(unix)]
-fn check_global_permissions(directory: &AnchoredDir) -> Vec<DoctorCheck> {
-    use crate::support::fs::permission::{
-        collect_local_state_tree_violations, PermissionViolationKind,
+/// Two selections that could not be compared might be one directory checked twice.
+pub(super) fn build_identity_unknown_check(error: &Error) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::WorkspaceTarget,
+        WorkspaceIssue::IdentityUnknown,
+        DoctorSubject::General("workspace".to_string()),
+        "Workspace selections could not be compared",
+    )
+    .with_reason(error.format_user_message())
+    .with_error_rule(error)
+}
+
+/// The workspace workspace.target opened, or the check `id` filed as not run
+/// because workspace.target withheld it.
+fn require_target<'a>(
+    log: &mut DoctorCheckLog,
+    target: &Gate<&'a WorkspaceAccess>,
+    id: CheckId,
+) -> Gate<&'a WorkspaceAccess> {
+    match target {
+        Ok(access) => Ok(*access),
+        Err(blockers) => {
+            let subject = DoctorSubject::General("workspace".to_string());
+            log.record_blocked(id, subject, blockers.clone())
+        }
+    }
+}
+
+/// workspace.files: judge the global workspace tree as device.files judges
+/// local state. Git keeps a regular workspace, so its tree is not judged.
+pub(super) fn check_workspace_files(log: &mut DoctorCheckLog, target: &Gate<&WorkspaceAccess>) {
+    let Ok(access) = require_target(log, target, CheckId::WorkspaceFiles) else {
+        return;
     };
-    collect_local_state_tree_violations(directory).into_iter().map(|finding| {
-        let status = match finding.kind() {
-            PermissionViolationKind::InsecureMode | PermissionViolationKind::ForeignOwner => DoctorStatus::Warn,
-            _ => DoctorStatus::Fail,
-        };
-        DoctorCheck::new("global_workspace.permissions", DoctorCategory::Workspace, status,
-            DoctorSubject::Path(format_path_relative_to_cwd(finding.path())), finding.message())
-            .with_next_action(if status == DoctorStatus::Warn {
-                "restore ownership to the current user and restrict directories to 0700 and files to 0600"
-            } else {
-                "repair the reported path or I/O failure, then run kapsaro doctor again"
-            })
-            .with_rule((status == DoctorStatus::Warn).then_some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
-    }).collect()
+    if access.kind() != WorkspaceKind::Global {
+        return;
+    }
+    let recorded = log.checks().len();
+    let violations = collect_local_state_tree_violations(access.directory(), &[]);
+    log.extend(violations.iter().map(build_global_file_check));
+    if log.checks().len() == recorded {
+        let subject = DoctorSubject::Path(format_path_relative_to_cwd(access.path()));
+        let message = "Global workspace entries are owner-only";
+        log.record(DoctorCheck::ok(CheckId::WorkspaceFiles, subject, message));
+    }
 }
 
-#[cfg(not(unix))]
-fn check_global_permissions(_directory: &AnchoredDir) -> Vec<DoctorCheck> {
-    Vec::new()
+const LAYOUT: [&[&str]; 3] = [
+    &[MEMBERS_DIR_NAME, ACTIVE_DIR_NAME],
+    &[MEMBERS_DIR_NAME, INCOMING_DIR_NAME],
+    &[SECRETS_DIR_NAME],
+];
+
+/// workspace.layout: whether members/active, members/incoming and secrets/ are there.
+///
+/// A directory that exists but cannot be opened is left to members.files and
+/// secrets.listing, which read it.
+///
+/// A directory workspace.files found unsafe is not opened; that finding is
+/// why the layout cannot be used.
+pub(super) fn check_workspace_layout(
+    log: &mut DoctorCheckLog,
+    target: &Gate<&WorkspaceAccess>,
+) -> Gate<AnchoredDir> {
+    let access = require_target(log, target, CheckId::WorkspaceLayout)?;
+    let root = access.path();
+    let shown = format_path_relative_to_cwd(root);
+    let paths: Vec<PathBuf> = (LAYOUT.iter())
+        .map(|components| {
+            (components.iter()).fold(root.to_path_buf(), |path, name| path.join(name))
+        })
+        .collect();
+    let objects: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &objects) {
+        let subject = DoctorSubject::Path(shown);
+        return log.record_blocked(CheckId::WorkspaceLayout, subject, blockers);
+    }
+    // A directory that is there but cannot be listed is the listing check's
+    // to report; this check only judges what is missing.
+    let failures: Vec<String> = (LAYOUT.iter())
+        .filter_map(|components| {
+            let opened = (components.iter())
+                .try_fold(access.directory().clone(), |parent, name| {
+                    parent.open_child(name)
+                });
+            let error = opened.err()?;
+            (error.kind() == ErrorKind::NotFound).then(|| error.format_user_message().to_owned())
+        })
+        .collect();
+    if failures.is_empty() {
+        let message = "Workspace has members/active, members/incoming, and secrets";
+        let check = DoctorCheck::ok(
+            CheckId::WorkspaceLayout,
+            DoctorSubject::Path(shown),
+            message,
+        );
+        return log.record_gate(check, Some(access.directory().clone()));
+    }
+    log.record_gate(build_incomplete_layout_check(&shown, failures), None)
+}
+
+pub(super) fn build_incomplete_layout_check(shown: &str, failures: Vec<String>) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::WorkspaceLayout,
+        WorkspaceIssue::Incomplete {
+            path: shown.to_string(),
+        },
+        DoctorSubject::Path(shown.to_string()),
+        "Workspace directories are missing or could not be inspected",
+    )
+    .with_reason_names(failures)
+}
+
+/// workspace.gitless: a regular workspace outside Git is worth knowing; the
+/// global workspace needs no Git.
+pub(super) fn check_workspace_gitless(log: &mut DoctorCheckLog, target: &Gate<&WorkspaceAccess>) {
+    if let Ok(access) = require_target(log, target, CheckId::WorkspaceGitless) {
+        log.record(build_gitless_check(access));
+    }
+}
+
+fn build_gitless_check(access: &WorkspaceAccess) -> DoctorCheck {
+    let shown = format_path_relative_to_cwd(access.path());
+    let subject = DoctorSubject::Path(shown.clone());
+    if access.kind() == WorkspaceKind::Global {
+        let message = "Global workspace does not require a git checkout";
+        return DoctorCheck::ok(CheckId::WorkspaceGitless, subject, message);
+    }
+    if !is_gitless_layout(access.path()) {
+        let message = "Workspace is inside a git checkout";
+        return DoctorCheck::ok(CheckId::WorkspaceGitless, subject, message);
+    }
+    DoctorCheck::note(
+        CheckId::WorkspaceGitless,
+        DoctorNoteKind::GitlessWorkspace { path: shown },
+        subject,
+        "Workspace is not inside a git checkout",
+    )
 }
 
 fn is_gitless_layout(workspace_root: &Path) -> bool {

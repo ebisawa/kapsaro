@@ -20,6 +20,9 @@ pub fn open_test_workspace(
 mod constants;
 #[path = "../../../kapsaro-test-support/src/crypto_context.rs"]
 pub mod crypto_context;
+#[path = "doctor_grade.rs"]
+#[allow(dead_code)]
+pub mod doctor_grade;
 #[path = "../../../kapsaro-test-support/src/ed25519_backend.rs"]
 pub mod ed25519_backend;
 #[path = "../../../kapsaro-test-support/src/fixture.rs"]

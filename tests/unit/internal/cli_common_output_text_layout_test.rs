@@ -1,7 +1,16 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{format_diagnostic_lines, format_pair_row};
+use super::{escape_field, format_diagnostic_lines, format_pair_row};
+
+/// Line breaks and tabs are spelled out, and control and format characters
+/// that a terminal would act on, reorder text by, or hide become `?`.
+#[test]
+fn test_escape_field_spells_out_breaks_and_replaces_control_and_format_characters() {
+    let value = "a\nb\rc\td\u{1b}e\u{202e}f\u{2066}g\u{200b}h";
+
+    assert_eq!(escape_field(value), "a\\nb\\rc\\td?e?f?g?h");
+}
 
 #[test]
 fn test_format_pair_row_keeps_short_pair_inline() {

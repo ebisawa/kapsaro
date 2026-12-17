@@ -712,11 +712,11 @@ fn test_env_key_under_strict_checking_cannot_read_a_store_another_member_signed(
     assert_eq!(relaxed.exit_code(), 0);
 }
 
-/// With strict key checking off a read never asks to approve a key, so a
-/// reader with their own key is not asked to approve one either; the store
-/// another member signed reads as it is.
+/// With strict key checking off a read takes the active members' keys as
+/// members/active lists them, so for a reader with their own key the
+/// approval check does not apply and a store another member signed reads.
 #[test]
-fn test_keystore_reader_without_strict_checking_is_not_asked_to_approve() {
+fn test_keystore_reader_with_strict_checking_off_reads_a_store_an_unapproved_member_signed() {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("shared", ALICE, &[ALICE, BOB]);
 

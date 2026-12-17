@@ -249,7 +249,7 @@ pub(super) fn check_device_residue(
     };
     if let Some(blockers) = find_unusable_blockers(log.checks(), &[session.base_dir()]) {
         let subject = DoctorSubject::Path(format_path_relative_to_cwd(session.base_dir()));
-        let _: Gate<()> = log.record_blocked(CheckId::DeviceResidue, subject, blockers);
+        log.record_blocked_check(CheckId::DeviceResidue, subject, blockers);
         return;
     }
     match session.home() {

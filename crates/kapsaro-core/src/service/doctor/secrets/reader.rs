@@ -53,8 +53,7 @@ pub(in crate::service::doctor) fn check_store_reader(
         | (_, _, Err(blockers), _, _)
         | (_, _, _, Err(blockers), _)
         | (_, _, _, _, Err(blockers)) => {
-            let _: Gate<()> =
-                log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
+            log.record_blocked_check(CheckId::StoreReader, store.subject(), blockers.clone());
             return match signer.refused || (signer.gate.is_ok() && recipients.refused) {
                 true => StoreReach::Refused,
                 false => StoreReach::Unjudged,
@@ -114,7 +113,7 @@ fn record_approval_hold(
         ));
         return StoreReach::Readable;
     };
-    let _: Gate<()> = log.record_blocked(CheckId::StoreReader, store.subject(), hold.blockers);
+    log.record_blocked_check(CheckId::StoreReader, store.subject(), hold.blockers);
     match hold.readable {
         true => StoreReach::Readable,
         false => StoreReach::Unreadable,

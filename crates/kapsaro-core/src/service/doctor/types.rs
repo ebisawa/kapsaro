@@ -361,8 +361,18 @@ impl DoctorCheckLog {
         subject: DoctorSubject,
         blockers: Blockers,
     ) -> Gate<T> {
-        self.record(DoctorCheck::blocked(id, subject, blockers.clone()));
+        self.record_blocked_check(id, subject, blockers.clone());
         Err(blockers)
+    }
+
+    /// File a check that did not run, for a caller that has no gate to hand on.
+    pub(crate) fn record_blocked_check(
+        &mut self,
+        id: CheckId,
+        subject: DoctorSubject,
+        blockers: Blockers,
+    ) {
+        self.record(DoctorCheck::blocked(id, subject, blockers));
     }
 
     pub(crate) fn extend(&mut self, checks: impl IntoIterator<Item = DoctorCheck>) {

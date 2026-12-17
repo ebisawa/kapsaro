@@ -51,8 +51,7 @@ pub(super) fn check_workspace_target<'r>(
             match (source, config) {
                 (DoctorWorkspaceSource::Config, Err(blockers)) => {
                     let subject = DoctorSubject::General("workspace".to_string());
-                    let _: Gate<()> =
-                        log.record_blocked(CheckId::WorkspaceTarget, subject, blockers.clone());
+                    log.record_blocked_check(CheckId::WorkspaceTarget, subject, blockers.clone());
                 }
                 _ => {
                     log.record(build_unresolvable_workspace_check(error));

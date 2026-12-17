@@ -587,7 +587,7 @@ pub(super) fn check_reader_key_expiry(
         Ok(expires_at) => expires_at,
         Err(blockers) => {
             let subject = DoctorSubject::General("key".to_string());
-            let _: Gate<()> = log.record_blocked(CheckId::KeyExpiry, subject, blockers.clone());
+            log.record_blocked_check(CheckId::KeyExpiry, subject, blockers.clone());
             return None;
         }
     };

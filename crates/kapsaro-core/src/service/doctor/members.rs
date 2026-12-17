@@ -174,7 +174,7 @@ fn verify_member_documents(
         let path = documents.document_path(name);
         if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
             let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
-            let _: Gate<()> = log.record_blocked(CheckId::MembersFiles, subject, blockers.clone());
+            log.record_blocked_check(CheckId::MembersFiles, subject, blockers.clone());
             reading.failures.push(blockers);
             continue;
         }
@@ -355,7 +355,7 @@ pub(super) fn check_members_reader(
     let kid = match (reader.kid, &present) {
         (Ok(kid), Ok(())) => kid,
         (Err(blockers), _) | (_, Err(blockers)) => {
-            let _: Gate<()> = log.record_blocked(CheckId::MembersReader, subject, blockers.clone());
+            log.record_blocked_check(CheckId::MembersReader, subject, blockers.clone());
             return derive_unknown_role(reader.source);
         }
     };
@@ -388,7 +388,7 @@ fn evaluate_keystore_standing(
             ReaderRole::Incoming,
         )
     } else if let Err(blockers) = &files.all_set {
-        let _: Gate<()> = log.record_blocked(CheckId::MembersReader, subject, blockers.clone());
+        log.record_blocked_check(CheckId::MembersReader, subject, blockers.clone());
         return ReaderRole::NonMember;
     } else {
         (MemberIssue::NotAMember, ReaderRole::NonMember)
@@ -425,7 +425,7 @@ pub(super) fn check_members_incoming(
 ) {
     if let Err(blockers) = unique {
         let subject = DoctorSubject::General("members/incoming".to_string());
-        let _: Gate<()> = log.record_blocked(CheckId::MembersIncoming, subject, blockers.clone());
+        log.record_blocked_check(CheckId::MembersIncoming, subject, blockers.clone());
         return;
     }
     let pending: Vec<String> = (files.incoming_keys())

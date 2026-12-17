@@ -114,7 +114,7 @@ fn collect_member_checks(
         Err(blockers) => {
             for id in MEMBER_CHECKS {
                 let subject = DoctorSubject::General("members".to_string());
-                let _: Gate<()> = log.record_blocked(id, subject, blockers.clone());
+                log.record_blocked_check(id, subject, blockers.clone());
             }
             return MemberReading {
                 unique: Err(blockers.clone()),

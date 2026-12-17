@@ -90,7 +90,7 @@ pub(super) fn build_unlisted_secrets_check(subject: DoctorSubject, error: &Error
 fn record_skipped_entry(log: &mut DoctorCheckLog, path: &Path, warning: &str) {
     let subject = DoctorSubject::Path(format_path_relative_to_cwd(path));
     if let Some(blockers) = find_unusable_blockers(log.checks(), &[path]) {
-        let _: Gate<()> = log.record_blocked(CheckId::SecretsListing, subject, blockers);
+        log.record_blocked_check(CheckId::SecretsListing, subject, blockers);
         return;
     }
     log.record(build_skipped_entry_check(subject, warning));
@@ -145,7 +145,7 @@ pub(super) fn record_unread_store(log: &mut DoctorCheckLog, store: &str, blocker
         CheckId::StoreAlgorithms,
     ];
     for id in resting {
-        let _: Gate<()> = log.record_blocked(id, subject.clone(), blockers.clone());
+        log.record_blocked_check(id, subject.clone(), blockers.clone());
     }
 }
 

@@ -16,11 +16,9 @@ use crate::model::identity::MemberHandle;
 use crate::model::kv_enc::header::KvWrap;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
 use crate::service::artifact::verified::VerifiedEncArtifact;
-use crate::service::doctor::ci::DoctorCiReadiness;
 use crate::service::doctor::local::{collect_local_state, LocalInput};
 use crate::service::doctor::service_doctor_fixtures::{kid_of, relabel_wrap_suite, Scene};
 use crate::service::doctor::types::DoctorCheckLog;
-use crate::service::doctor::DoctorWorkspaceSource;
 use crate::service::kv::VerifiedKvEncArtifact;
 use crate::service::operation::OperationOptions;
 use crate::service::trust::store::load_verified_local_trust_store;
@@ -40,18 +38,26 @@ const BOB: &str = BOB_MEMBER_HANDLE;
 const CAROL: &str = CAROL_MEMBER_HANDLE;
 const STORE: &str = "default";
 
-/// Who reads, always as bob.
+/// Who reads, always as bob, with strict key checking on or off.
 #[derive(Debug, Clone, Copy)]
 enum Reader {
     /// bob with his own key, who can approve keys at a read's prompt.
-    Keystore,
-    /// A runner reading with bob's key from the environment, with strict key
-    /// checking on or off.
+    Keystore { strict: bool },
+    /// A runner reading with bob's key from the environment.
     Runner { strict: bool },
 }
 
-const READERS: [Reader; 3] = [
-    Reader::Keystore,
+impl Reader {
+    fn strict(self) -> bool {
+        match self {
+            Self::Keystore { strict } | Self::Runner { strict } => strict,
+        }
+    }
+}
+
+const READERS: [Reader; 4] = [
+    Reader::Keystore { strict: true },
+    Reader::Keystore { strict: false },
     Reader::Runner { strict: true },
     Reader::Runner { strict: false },
 ];
@@ -61,10 +67,10 @@ const READERS: [Reader; 3] = [
 struct State {
     name: &'static str,
     scene: Scene,
-    readable: [bool; 3],
+    readable: [bool; 4],
 }
 
-fn state(name: &'static str, scene: Scene, readable: [bool; 3]) -> State {
+fn state(name: &'static str, scene: Scene, readable: [bool; 4]) -> State {
     State {
         name,
         scene,
@@ -75,11 +81,7 @@ fn state(name: &'static str, scene: Scene, readable: [bool; 3]) -> State {
 /// What doctor concluded about each store whose signature verified.
 fn judge_as_doctor(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let request = match reader {
-        Reader::Keystore => scene.build_request(
-            DoctorWorkspaceSource::AutoDetect,
-            Ok(Some(BOB.to_string())),
-            DoctorCiReadiness::Inactive,
-        ),
+        Reader::Keystore { strict } => scene.build_keystore_request(BOB, strict),
         Reader::Runner { strict } => scene.build_env_key_request(BOB, strict),
     };
     let mut log = DoctorCheckLog::new();
@@ -110,9 +112,9 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let evaluator = TrustPolicyEvaluator::new(members, load_approvals(scene, BOB));
     let own = TrustIdentity::from_public_key(&load_fixture_public_key(BOB)).unwrap();
     let self_trust = SelfTrustSet::try_new(BOB, [own.sig_public_key().clone()]).unwrap();
-    let review = match reader {
-        Reader::Runner { strict: false } => KnownKeyReview::Skipped,
-        Reader::Keystore | Reader::Runner { strict: true } => KnownKeyReview::Required,
+    let review = match reader.strict() {
+        false => KnownKeyReview::Skipped,
+        true => KnownKeyReview::Required,
     };
     let exceptions = ReadTrustExceptions::none().with_known_key_review(review);
     let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
@@ -124,7 +126,7 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
             evaluator.evaluate_read_trust(artifact.proof(), &subject, &self_trust, &exceptions);
         let allowed = match verdict {
             Err(_) => false,
-            Ok(requests) => requests.is_empty() || matches!(reader, Reader::Keystore),
+            Ok(requests) => requests.is_empty() || matches!(reader, Reader::Keystore { .. }),
         };
         wrapped && allowed
     };
@@ -205,62 +207,70 @@ fn build_states() -> Vec<State> {
     own_anomaly_read.record_known_key(BOB, CAROL, &kid_of(BOB));
     own_anomaly_read.write_store(STORE, ALICE, &[ALICE, BOB]);
     vec![
-        state("fresh", fresh, [true, true, true]),
-        state("approved", approved, [true, true, true]),
-        state("unapproved signer", unapproved_signer, [true, false, true]),
+        state("fresh", fresh, [true, true, true, true]),
+        state("approved", approved, [true, true, true, true]),
+        state(
+            "unapproved signer",
+            unapproved_signer,
+            [true, true, false, true],
+        ),
         state(
             "unapproved recipient",
             unapproved_recipient,
-            [true, false, true],
+            [true, true, false, true],
         ),
-        state("signer not active", signer_gone, [false, false, false]),
-        state("wrap mismatch", wrap_mismatch, [false, false, false]),
-        state("identity anomaly", anomaly, [false, false, false]),
+        state(
+            "signer not active",
+            signer_gone,
+            [false, false, false, false],
+        ),
+        state("wrap mismatch", wrap_mismatch, [false, false, false, false]),
+        state("identity anomaly", anomaly, [false, false, false, false]),
         state(
             "reader not a recipient",
             not_recipient,
-            [false, false, false],
+            [false, false, false, false],
         ),
         state(
             "unapproved key elsewhere",
             unapproved_elsewhere,
-            [true, true, true],
+            [true, true, true, true],
         ),
         state(
             "identity anomaly elsewhere",
             anomaly_elsewhere,
-            [true, true, true],
+            [true, true, true, true],
         ),
-        state("stale recipient", stale, [true, true, true]),
+        state("stale recipient", stale, [true, true, true, true]),
         state(
             "removed reader still a recipient",
             removed,
-            [true, true, true],
+            [true, true, true, true],
         ),
         state(
             "removed reader, signed by the reader",
             removed_signer,
-            [true, true, true],
+            [true, true, true, true],
         ),
         state(
             "incoming reader still a recipient",
             incoming,
-            [true, true, true],
+            [true, true, true, true],
         ),
         state(
             "incoming reader still a recipient, identity anomaly",
             incoming_anomaly,
-            [false, false, false],
+            [false, false, false, false],
         ),
         state(
             "own key under another handle, signed by the reader",
             own_anomaly_signed,
-            [false, false, false],
+            [false, false, false, false],
         ),
         state(
             "own key under another handle, signed by another",
             own_anomaly_read,
-            [false, false, false],
+            [false, false, false, false],
         ),
     ]
 }

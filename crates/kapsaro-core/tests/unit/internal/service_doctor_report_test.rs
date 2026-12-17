@@ -591,6 +591,26 @@ fn test_env_key_under_strict_checking_cannot_read_a_store_another_member_signed(
     assert_eq!(relaxed.exit_code(), 0);
 }
 
+/// With strict key checking off a read never asks to approve a key, so a
+/// reader with their own key is not asked to approve one either; the store
+/// another member signed reads as it is.
+#[test]
+fn test_keystore_reader_without_strict_checking_is_not_asked_to_approve() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("shared", ALICE, &[ALICE, BOB]);
+
+    let report = execute_doctor(scene.build_keystore_request(BOB, false));
+
+    assert!(report.issues().is_empty(), "{:#?}", report.issues());
+    let approval = checks_of(&report, CheckId::MembersApproval);
+    let [approval] = approval.as_slice() else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(approval.outcome, CheckOutcome::NotApplicable);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(report.exit_code(), 0);
+}
+
 /// A runner whose home holds the trust store of the environment key's member
 /// reads with the approvals in it, as the read path does.
 #[test]

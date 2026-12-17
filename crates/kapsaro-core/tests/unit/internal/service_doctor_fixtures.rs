@@ -246,10 +246,16 @@ impl Scene {
     pub(crate) fn build_env_key_request(&self, member: &str, strict: bool) -> DoctorRequest {
         let ci = DoctorCiReadiness::active(Ok(env_identity(member)));
         let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, Ok(None), ci);
-        request.strict_key_checking = match strict {
-            true => DoctorStrictKeyChecking::Enabled,
-            false => DoctorStrictKeyChecking::Disabled,
-        };
+        request.strict_key_checking = strict_key_checking(strict);
+        request
+    }
+
+    /// The request of `member` reading with their own key.
+    pub(crate) fn build_keystore_request(&self, member: &str, strict: bool) -> DoctorRequest {
+        let member_handle = Ok(Some(member.to_string()));
+        let ci = DoctorCiReadiness::Inactive;
+        let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, member_handle, ci);
+        request.strict_key_checking = strict_key_checking(strict);
         request
     }
 
@@ -306,6 +312,13 @@ impl Scene {
             workspace_creatable: false,
             current_dir: None,
         }
+    }
+}
+
+fn strict_key_checking(strict: bool) -> DoctorStrictKeyChecking {
+    match strict {
+        true => DoctorStrictKeyChecking::Enabled,
+        false => DoctorStrictKeyChecking::Disabled,
     }
 }
 

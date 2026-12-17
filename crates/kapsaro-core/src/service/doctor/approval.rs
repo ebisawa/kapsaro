@@ -95,11 +95,11 @@ struct KeyJudgment {
 /// naming that key, whoever reads. A key the record lacks is asked about at
 /// a read's prompt: a reader with their own key approves it there, so it is
 /// to do, while a runner under strict key checking cannot, so the stores it
-/// names are out of reach. With strict key checking off a runner is never
-/// asked. A reader waiting to join is accepted by the members rather than the
-/// other way round, so only a conflict, which stops a read of a store that
-/// still lists them, is judged for them. The reader's own keys are trusted as
-/// their own and never asked about.
+/// names are out of reach. With strict key checking off no read asks, with
+/// either key. A reader waiting to join is accepted by the members rather
+/// than the other way round, so only a conflict, which stops a read of a
+/// store that still lists them, is judged for them. The reader's own keys
+/// are trusted as their own and never asked about.
 pub(super) fn check_members_approval(
     log: &mut DoctorCheckLog,
     input: &ApprovalInput<'_>,
@@ -112,8 +112,7 @@ pub(super) fn check_members_approval(
         }
     };
     let incoming = input.role == ReaderRole::Incoming;
-    let asks =
-        !incoming && !(input.source == DoctorKeySource::Environment && input.strict.skips_review());
+    let asks = !incoming && !input.strict.skips_review();
     let judgment = judge_member_keys(&input.files.active, input.owner, known_keys, asks);
     match (
         judgment.unapproved.is_empty() && judgment.conflicting.is_empty(),

@@ -87,14 +87,50 @@ fn check_selected_workspace<'r>(
 }
 
 /// How a global workspace at `global` and the local state root at `local`
-/// nest, compared as the absolute paths both were selected by.
+/// nest, judged on the directories the two paths lead to, so that a link or
+/// a `..` in either path does not hide the layout.
 pub(super) fn find_tree_nesting(global: &Path, local: &Path) -> Option<TreeNesting> {
-    if local.starts_with(global) {
+    let (global, local) = (resolve_path(global), resolve_path(local));
+    if local.starts_with(&global) {
         Some(TreeNesting::LocalStateInGlobal)
-    } else if global.starts_with(local) {
+    } else if global.starts_with(&local) {
         Some(TreeNesting::GlobalInLocalState)
     } else {
         None
+    }
+}
+
+/// Where a global workspace at `global` lies below the local state root at
+/// `local`, spelled below `local` the way the local state walks name the
+/// entries they meet; none unless it lies strictly inside.
+pub(super) fn locate_nested_global(global: &Path, local: &Path) -> Option<PathBuf> {
+    let below = resolve_path(global)
+        .strip_prefix(resolve_path(local))
+        .ok()?
+        .to_path_buf();
+    (!below.as_os_str().is_empty()).then(|| local.join(below))
+}
+
+/// The path with its links and `..` resolved up to its deepest part that
+/// exists, so that a local state root still to be created is placed where it
+/// will be. A path none of whose parts resolves is taken as spelled.
+fn resolve_path(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(resolved) = std::fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(resolved, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 

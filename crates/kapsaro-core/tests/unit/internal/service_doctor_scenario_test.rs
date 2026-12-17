@@ -854,6 +854,40 @@ fn test_global_workspace_inside_local_state_is_one_target_issue() {
     assert_global_workspace_withheld(&report, issue);
 }
 
+/// 7d': the same layout is found when the local state root is named through
+/// a link or with `..`: what counts is the directories the paths lead to.
+/// The local state checks still leave the global workspace unwalked.
+#[test]
+fn test_global_workspace_inside_an_aliased_local_state_is_one_target_issue() {
+    let scene = Scene::new(&[ALICE]);
+    let global = scene.home.path().join(".kapsaro");
+    scene.copy_workspace_as_global(&global);
+    set_mode(
+        &global.join("members/active").join(format!("{ALICE}.json")),
+        0o644,
+    );
+    fs::write(global.join(STAGED_FILE), "staged").unwrap();
+    let links = TempDir::new().unwrap();
+    let link = links.path().join("home");
+    symlink(scene.home.path(), &link).unwrap();
+    let name = scene.home.path().file_name().unwrap();
+    let dotted = scene.home.path().join("..").join(name);
+    for alias in [link, dotted] {
+        let mut request = scene.build_request(
+            DoctorWorkspaceSource::Global,
+            Ok(Some(ALICE.to_string())),
+            DoctorCiReadiness::Inactive,
+        );
+        request.local_state = LocalStateSession::open(alias);
+        request.workspaces = vec![scene.open_global(&global)];
+
+        let report = execute_doctor(request);
+
+        let issue = assert_nested_layout_issue(&report, TreeNesting::GlobalInLocalState);
+        assert_global_workspace_withheld(&report, issue);
+    }
+}
+
 /// 7e: a local state root inside the global workspace is the same layout;
 /// sharing the global workspace would carry the keys along. The local state
 /// checks still judge the local state tree, which is all their own.

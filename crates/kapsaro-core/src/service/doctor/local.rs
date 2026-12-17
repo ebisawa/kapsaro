@@ -17,7 +17,6 @@ use super::device::{
     check_device_config, check_device_files, check_device_home, check_device_residue,
     check_device_runner, check_device_strict, check_device_trust_store, TrustStoreInput,
 };
-use super::finding::TreeNesting;
 use super::key::{
     build_unused_keystore_checks, check_key_env, check_key_keystore, check_key_member,
     check_key_pair, check_reader_key_expiry, KeystoreInput,
@@ -25,7 +24,7 @@ use super::key::{
 use super::reader::DoctorKeySource;
 use super::summary::DoctorKeyExpiry;
 use super::types::{Blockers, DoctorCheckLog, Gate};
-use super::workspace::find_tree_nesting;
+use super::workspace::locate_nested_global;
 
 /// What the local state checks need from the caller.
 pub(super) struct LocalInput<'a> {
@@ -72,6 +71,7 @@ struct KeyReading {
 pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_>) -> LocalReading {
     let home = check_device_home(log, input.local_state);
     let nested = collect_nested_globals(&input);
+    let nested: Vec<&Path> = nested.iter().map(PathBuf::as_path).collect();
     check_device_files(log, &home, &nested);
     let config = check_device_config(log, &home);
     check_device_residue(log, &home, &nested);
@@ -111,15 +111,13 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
 }
 
 /// The global workspaces that lie inside the local state root, whose trees
-/// the local state checks leave unwalked.
-fn collect_nested_globals<'a>(input: &LocalInput<'a>) -> Vec<&'a Path> {
+/// the local state checks leave unwalked, each spelled below the root.
+fn collect_nested_globals(input: &LocalInput<'_>) -> Vec<PathBuf> {
     let Ok(session) = input.local_state else {
         return Vec::new();
     };
-    (input.global_roots.iter().copied())
-        .filter(|root| {
-            find_tree_nesting(root, session.base_dir()) == Some(TreeNesting::GlobalInLocalState)
-        })
+    (input.global_roots.iter())
+        .filter_map(|root| locate_nested_global(root, session.base_dir()))
         .collect()
 }
 

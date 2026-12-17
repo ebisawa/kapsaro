@@ -35,7 +35,7 @@ use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
 pub(super) use self::reader::{check_store_reader, StoreReaderInput};
 
-/// What secrets.listing found: the stores to judge and how many there are.
+/// What secrets.listing found: the stores to judge.
 pub(super) struct StoreListing {
     pub(super) artifacts: Vec<ArtifactRef>,
 }

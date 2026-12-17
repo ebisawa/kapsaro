@@ -7,6 +7,7 @@
 use super::super::approval::ApprovalReading;
 use super::super::catalog::CheckId;
 use super::super::finding::SecretIssue;
+use super::super::keyring::ReaderKeyring;
 use super::super::reader::{DoctorKeySource, StoreReach};
 use super::super::store::StoreReading;
 use super::super::types::{DoctorCheck, DoctorCheckLog, Gate};
@@ -15,8 +16,8 @@ use super::RecipientReading;
 /// What store.reader reads besides the store.
 pub(in crate::service::doctor) struct StoreReaderInput<'a> {
     pub(in crate::service::doctor) source: DoctorKeySource,
-    /// The kid the reader reads with, as the key area read it.
-    pub(in crate::service::doctor) reader_kid: &'a Gate<String>,
+    /// The reader's keys, as the key area read them.
+    pub(in crate::service::doctor) reader: &'a Gate<ReaderKeyring>,
     /// The keys members.approval found a read stops at.
     pub(in crate::service::doctor) approval: &'a Gate<ApprovalReading>,
 }
@@ -36,7 +37,7 @@ pub(in crate::service::doctor) fn check_store_reader(
     (signer, recipients): (&Gate<()>, &RecipientReading),
     input: &StoreReaderInput<'_>,
 ) -> StoreReach {
-    let (kid, approval) = match (signer, &recipients.gate, input.reader_kid, input.approval) {
+    let (reader, approval) = match (signer, &recipients.gate, input.reader, input.approval) {
         (Err(blockers), _, _, _)
         | (_, Err(blockers), _, _)
         | (_, _, Err(blockers), _)
@@ -45,13 +46,13 @@ pub(in crate::service::doctor) fn check_store_reader(
                 log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
             return StoreReach::Unjudged;
         }
-        (Ok(()), Ok(()), Ok(kid), Ok(approval)) => (kid, approval),
+        (Ok(()), Ok(()), Ok(reader), Ok(approval)) => (reader, approval),
     };
-    if !store.lists_recipient(kid) {
+    if !reader.opens(store) {
         log.record(build_unlisted_reader_check(
             store,
             recipients,
-            kid,
+            reader.kid(),
             input.source,
         ));
         return StoreReach::Unreadable;

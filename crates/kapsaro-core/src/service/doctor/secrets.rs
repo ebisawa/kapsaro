@@ -11,9 +11,7 @@ use std::path::Path;
 
 use crate::feature::artifact::artifact_signature_alg;
 use crate::feature::envelope::suite::WrapSuiteSet;
-use crate::feature::trust::judgment::{
-    ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch, SelfTrustSet, TrustIdentity,
-};
+use crate::feature::trust::judgment::{ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch};
 use crate::feature::trust::recipient_sets::{
     enforce_wrap_algs_match_members, find_recipient_handle_mismatch, ArtifactRecipientEvidence,
     RecipientHandleMismatch,
@@ -31,6 +29,7 @@ use super::catalog::CheckId;
 use super::files::find_unusable_blockers;
 use super::finding::{DoctorIssueKind, DoctorMemberKey, SecretIssue};
 use super::format_one_line;
+use super::keyring::ReaderKeyring;
 use super::store::{load_store, StoreReading};
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
@@ -175,7 +174,7 @@ pub(super) fn check_store_signer(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
     members: &Gate<BTreeMap<String, PublicKey>>,
-    self_trust: Option<&SelfTrustSet>,
+    reader: Option<&ReaderKeyring>,
 ) -> Gate<()> {
     let by_kid = match members {
         Ok(by_kid) => by_kid,
@@ -186,21 +185,10 @@ pub(super) fn check_store_signer(
     let judgment = ActiveMemberSnapshot::new(by_kid)
         .judge_handle_match(&store.proof.kid, &store.proof.member_handle);
     let own_signature = matches!(judgment, CurrentMemberMatch::Missing)
-        && self_trust.is_some_and(|self_trust| is_signed_by_own_key(store, self_trust));
+        && reader.is_some_and(|reader| reader.signs(store));
     let check = build_signer_check(&store.name, store.signer(), judgment);
     let read = (check.issue_kind().is_none() || own_signature).then_some(());
     log.record_gate(check, read)
-}
-
-/// Whether a read takes the store's signer for the reader's own key. A
-/// signer it cannot judge is not, since the read fails on it.
-fn is_signed_by_own_key(store: &StoreReading, self_trust: &SelfTrustSet) -> bool {
-    let Some(public_key) = store.proof.signer_public_key.as_ref() else {
-        return false;
-    };
-    TrustIdentity::from_public_key(public_key)
-        .and_then(|identity| self_trust.contains_identity(&identity))
-        .unwrap_or(false)
 }
 
 pub(super) fn build_signer_check(

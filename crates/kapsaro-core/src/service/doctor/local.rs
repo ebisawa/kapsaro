@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::feature::trust::judgment::SelfTrustSet;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::model::identity::MemberHandle;
 use crate::service::config::LocalStateSession;
@@ -22,6 +21,7 @@ use super::key::{
     build_unused_keystore_checks, check_key_env, check_key_keystore, check_key_member,
     check_key_pair, check_reader_key_expiry, KeystoreInput,
 };
+use super::keyring::ReaderKeyring;
 use super::reader::DoctorKeySource;
 use super::summary::DoctorKeyExpiry;
 use super::types::{Blockers, DoctorCheckLog, Gate};
@@ -55,8 +55,9 @@ pub(super) struct LocalReading {
     /// Whether config.toml could be read, which a selection taken from it needs.
     pub(super) config: Gate<()>,
     pub(super) strict: DoctorStrictKeyChecking,
-    /// The keys a read takes for the reader's own, once the reader's key loaded.
-    pub(super) self_trust: Option<SelfTrustSet>,
+    /// The reader's keys as a read takes them, once the key they read with
+    /// is known.
+    pub(super) keyring: Gate<ReaderKeyring>,
 }
 
 /// What the key checks read, in either key mode.
@@ -69,7 +70,7 @@ struct KeyReading {
     /// key.pair's reading, whose failure explains a missing signer key.
     key_pair: Gate<()>,
     expires_at: Gate<String>,
-    self_trust: Option<SelfTrustSet>,
+    keyring: Gate<ReaderKeyring>,
 }
 
 pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_>) -> LocalReading {
@@ -111,7 +112,7 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
         approvals,
         config,
         strict: input.strict.clone(),
-        self_trust: key.self_trust,
+        keyring: key.keyring,
     }
 }
 
@@ -141,12 +142,15 @@ fn collect_keystore_key(
     let active = check_key_member(log, &keystore);
     let pair = check_key_pair(log, &active, keystore.access.as_ref());
     let _ = check_key_env(log, &DoctorCiReadiness::Inactive);
-    let self_trust = match (&active, &pair, &keystore.access) {
-        (Ok(active), Ok(pair), Some(access)) => {
-            let own = [pair.signing_public_key.clone()];
-            SelfTrustSet::try_new_with_keystore(active.owner.clone(), own, access.clone()).ok()
+    let signing = (pair.as_ref().ok()).map(|pair| pair.signing_public_key.clone());
+    let keyring = match (&active, &keystore.access) {
+        (Ok(active), Some(access)) => {
+            let (owner, kid) = (active.owner.clone(), active.kid.to_string());
+            ReaderKeyring::from_keystore(owner, kid, signing, access.clone())
+                .map_err(|_| Blockers::none())
         }
-        _ => None,
+        (Err(blockers), _) => Err(blockers.clone()),
+        (Ok(_), None) => Err(Blockers::none()),
     };
     KeyReading {
         trust_owner: (keystore.gate.clone())
@@ -156,7 +160,7 @@ fn collect_keystore_key(
         reader_kid: active.map(|active| active.kid.into_string()),
         key_pair: pair.as_ref().map(drop).map_err(Clone::clone),
         expires_at: pair.map(|pair| pair.expires_at),
-        self_trust,
+        keyring,
     }
 }
 
@@ -180,15 +184,14 @@ fn collect_env_key(
         .and_then(|identity| {
             MemberHandle::try_from(identity.member_handle.as_str()).map_err(|_| Blockers::none())
         });
-    let self_trust = (identity.as_ref().ok()).and_then(|identity| {
-        let own = [identity.signing_public_key.clone()];
-        SelfTrustSet::try_new(identity.member_handle.as_str(), own).ok()
+    let keyring = (identity.as_ref().map_err(Clone::clone)).and_then(|identity| {
+        ReaderKeyring::from_environment(identity).map_err(|_| Blockers::none())
     });
     KeyReading {
         owner: trust_owner.as_ref().ok().cloned(),
         trust_owner,
         access,
-        self_trust,
+        keyring,
         reader_kid: identity
             .as_ref()
             .map(|identity| identity.kid.clone())

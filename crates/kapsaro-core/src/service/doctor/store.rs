@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use crate::feature::artifact::{artifact_recipient_evidence, verify_artifact_signature};
+use crate::feature::envelope::wrap_set::WrapSet;
 use crate::feature::trust::recipient_sets::{
     collect_wrap_algs, ArtifactRecipientEvidence, WrapAlgEntry,
 };
@@ -25,6 +26,8 @@ pub(super) struct StoreReading {
     pub(super) content: EncContent,
     pub(super) proof: SignatureVerificationProof,
     pub(super) evidence: ArtifactRecipientEvidence,
+    /// The wraps as a read parses them, to find the one addressed to the reader.
+    pub(super) wraps: WrapSet,
     /// The suite each wrap item declares for the key it addresses.
     pub(super) wrap_algs: Vec<WrapAlgEntry>,
     pub(super) removed: usize,
@@ -66,21 +69,22 @@ pub(super) fn load_store(artifact: &ArtifactRef) -> Result<StoreReading> {
     let content = load_artifact_content(artifact)?;
     let proof = verify_artifact_signature(&content)?;
     let evidence = artifact_recipient_evidence(&content)?;
-    let (wrap_algs, removed) = extract_wrap_header(&content)?;
+    let (wraps, wrap_algs, removed) = extract_wrap_header(&content)?;
     Ok(StoreReading {
         name: artifact.name().to_string(),
         path: artifact.path().to_path_buf(),
         content,
         proof,
         evidence,
+        wraps,
         wrap_algs,
         removed,
     })
 }
 
-/// The suites the wrap items declare, and how many removed recipients the
-/// store records.
-fn extract_wrap_header(content: &EncContent) -> Result<(Vec<WrapAlgEntry>, usize)> {
+/// The wraps as a read parses them, the suites they declare, and how many
+/// removed recipients the store records.
+fn extract_wrap_header(content: &EncContent) -> Result<(WrapSet, Vec<WrapAlgEntry>, usize)> {
     let (wrap, removed) = match content {
         EncContent::FileEnc(content) => {
             let protected = content.parse()?.protected;
@@ -92,5 +96,6 @@ fn extract_wrap_header(content: &EncContent) -> Result<(Vec<WrapAlgEntry>, usize
         }
     };
     let removed = removed.map_or(0, |removed| removed.len());
-    Ok((collect_wrap_algs(&wrap)?, removed))
+    let wraps = WrapSet::parse(&wrap, "Document")?;
+    Ok((wraps, collect_wrap_algs(&wrap)?, removed))
 }

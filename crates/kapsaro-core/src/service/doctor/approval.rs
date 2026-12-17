@@ -12,6 +12,7 @@ use crate::service::trust::VerifiedLocalTrustStore;
 use super::catalog::CheckId;
 use super::ci::DoctorStrictKeyChecking;
 use super::finding::{DoctorMemberKey, MemberIssue};
+use super::keyring::ReaderKeyring;
 use super::members::MemberFiles;
 use super::reader::{DoctorKeySource, ReaderRole};
 use super::store::StoreReading;
@@ -22,8 +23,8 @@ pub(super) struct ApprovalInput<'a> {
     pub(super) files: &'a MemberFiles,
     pub(super) role: ReaderRole,
     pub(super) owner: Option<&'a str>,
-    /// The kid the reader reads with, which names the stores they read.
-    pub(super) reader_kid: Option<&'a str>,
+    /// The reader's keys, which name the stores they read.
+    pub(super) reader: Option<&'a ReaderKeyring>,
     pub(super) source: DoctorKeySource,
     pub(super) strict: &'a DoctorStrictKeyChecking,
     pub(super) approvals: &'a Gate<Option<VerifiedLocalTrustStore>>,
@@ -233,7 +234,7 @@ fn build_conflict_check(member: DoctorMemberKey, recorded: String) -> DoctorChec
 /// while they name no store it reads, they are still to approve.
 fn build_approval_check(members: Vec<DoctorMemberKey>, input: &ApprovalInput<'_>) -> DoctorCheck {
     let subject = DoctorSubject::General("members/active".to_string());
-    let stores = collect_held_stores(&members, input.stores, input.reader_kid);
+    let stores = collect_held_stores(&members, input.stores, input.reader);
     if input.source == DoctorKeySource::Keystore || stores.is_empty() {
         let message = "Active member keys are not in the local approval record";
         return DoctorCheck::issue(
@@ -255,20 +256,20 @@ fn build_approval_check(members: Vec<DoctorMemberKey>, input: &ApprovalInput<'_>
     .with_reason_names(stores)
 }
 
-/// The stores the reader is a recipient of whose signer or recipients
-/// include a key still to approve. A store that does not list the reader is
-/// out of reach whatever is approved, and store.reader says so.
+/// The stores the reader opens whose signer or recipients include a key
+/// still to approve. A store the reader does not open is out of reach
+/// whatever is approved, and store.reader says so.
 fn collect_held_stores(
     members: &[DoctorMemberKey],
     stores: &[StoreReading],
-    reader_kid: Option<&str>,
+    reader: Option<&ReaderKeyring>,
 ) -> Vec<String> {
-    let Some(reader_kid) = reader_kid else {
+    let Some(reader) = reader else {
         return Vec::new();
     };
     let holds = |store: &&StoreReading| (members.iter()).any(|member| store.names_key(&member.kid));
     (stores.iter())
-        .filter(|store| store.lists_recipient(reader_kid))
+        .filter(|store| reader.opens(store))
         .filter(holds)
         .map(|store| store.name.clone())
         .collect()

@@ -14,6 +14,7 @@ mod files;
 pub mod finding;
 pub mod issues;
 mod key;
+mod keyring;
 mod local;
 mod members;
 pub mod reader;

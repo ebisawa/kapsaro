@@ -34,6 +34,7 @@ fn store(signer: DoctorMemberKey, recipients: &[&str]) -> StoreFacts {
         signer,
         recipient_kids: recipients.iter().map(|handle| kid_of(handle)).collect(),
         left_out: Vec::new(),
+        opened_by_reader: false,
         reach: StoreReach::Unreadable,
     }
 }

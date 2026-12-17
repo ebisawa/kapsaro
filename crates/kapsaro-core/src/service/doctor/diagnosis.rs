@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::feature::trust::judgment::SelfTrustSet;
 use crate::model::public_key::PublicKey;
 use crate::support::fs::anchor::AnchoredDir;
 
 use super::approval::{check_members_approval, ApprovalInput, ApprovalReading};
 use super::catalog::CheckId;
+use super::keyring::ReaderKeyring;
 use super::local::LocalReading;
 use super::members::{
     check_members_expiry, check_members_files, check_members_github, check_members_incoming,
@@ -165,12 +165,11 @@ fn collect_store_checks(
     let index = index_active_members(files, &members.unique, &members.present);
     let input = StoreReaderInput {
         source: context.local.source,
-        reader_kid: &context.local.reader_kid,
+        reader: &context.local.keyring,
         approval: &approval,
     };
-    let self_trust = context.local.self_trust.as_ref();
     let facts = (readings.iter())
-        .map(|store| collect_store_facts(log, store, (&index, self_trust), &input))
+        .map(|store| collect_store_facts(log, store, &index, &input))
         .collect();
     for (name, blockers) in &unread {
         record_unread_store(log, name, blockers);
@@ -196,7 +195,7 @@ fn record_approval(
         files,
         role: members.role,
         owner: context.local.owner.as_deref(),
-        reader_kid: context.reader_kid(),
+        reader: context.local.keyring.as_ref().ok(),
         source: context.local.source,
         strict: &context.local.strict,
         approvals: &context.local.approvals,
@@ -205,16 +204,16 @@ fn record_approval(
     check_members_approval(log, &input)
 }
 
-/// Judge one verified store against the active members and the keys a read
-/// takes for the reader's own, and record who can read it.
+/// Judge one verified store, and record who can read it.
 fn collect_store_facts(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
-    (index, self_trust): (&Gate<BTreeMap<String, PublicKey>>, Option<&SelfTrustSet>),
+    index: &Gate<BTreeMap<String, PublicKey>>,
     input: &StoreReaderInput<'_>,
 ) -> StoreFacts {
-    let reader_kid = input.reader_kid.as_ref().ok().map(String::as_str);
-    let signer = check_store_signer(log, store, index, self_trust);
+    let keyring = input.reader.as_ref().ok();
+    let reader_kid = keyring.map(ReaderKeyring::kid);
+    let signer = check_store_signer(log, store, index, keyring);
     let recipients = check_store_recipients(log, store, &signer, index, reader_kid);
     let reach = check_store_reader(log, store, (&signer, &recipients), input);
     check_store_disclosure(log, store);
@@ -224,6 +223,7 @@ fn collect_store_facts(
         signer: store.signer(),
         recipient_kids: store.recipient_kids().to_vec(),
         left_out: recipients.left_out,
+        opened_by_reader: keyring.is_some_and(|keyring| keyring.opens(store)),
         reach,
     }
 }

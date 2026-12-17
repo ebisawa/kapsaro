@@ -94,6 +94,9 @@ pub(crate) struct StoreFacts {
     /// The active members the store is not encrypted for, the reader
     /// included; empty when the recipients were not judged.
     pub(crate) left_out: Vec<DoctorMemberKey>,
+    /// Whether a read finds a key of the reader's for the wrap the store
+    /// addresses to them.
+    pub(crate) opened_by_reader: bool,
     /// Whether store.reader found the reader can read it.
     pub(crate) reach: StoreReach,
 }

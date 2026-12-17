@@ -103,7 +103,7 @@ fn derive_incoming_actions(
     workspace: &WorkspaceView,
     list: &mut ActionList,
 ) {
-    let reads_all = (workspace.stores.iter()).all(|store| reads_once_unblocked(context, store));
+    let reads_all = (workspace.stores.iter()).all(reads_once_unblocked);
     if workspace.role == ReaderRole::Active && reads_all {
         if !context.key_usable {
             return;
@@ -171,7 +171,7 @@ fn derive_rewrap_actions(
     if signer_left && !flags.contains(&ALLOW_NON_MEMBER) {
         return;
     }
-    let readable = facts.is_some_and(|facts| reads_once_unblocked(context, facts));
+    let readable = facts.is_some_and(reads_once_unblocked);
     if workspace.role == ReaderRole::Active && readable {
         if context.key_usable {
             let words = [&["rewrap"], flags].concat();
@@ -226,15 +226,13 @@ fn signed_by_active_member(workspace: &WorkspaceView, store: &StoreFacts) -> boo
 }
 
 /// Whether the reader reads the store, or will once the issues that kept
-/// store.reader from judging it are fixed: a store encrypted for them, such
-/// as one whose signer only the rewrap that accepts it lets a read past.
-fn reads_once_unblocked(context: &RemedyContext<'_>, store: &StoreFacts) -> bool {
+/// store.reader from judging it are fixed: a store a key of theirs opens,
+/// such as one whose signer only the rewrap that accepts it lets a read past.
+fn reads_once_unblocked(store: &StoreFacts) -> bool {
     match store.reach {
         StoreReach::Readable => true,
         StoreReach::Unreadable => false,
-        StoreReach::Unjudged => {
-            (context.reader.kid.as_deref()).is_some_and(|kid| store.lists_recipient(kid))
-        }
+        StoreReach::Unjudged => store.opened_by_reader,
     }
 }
 

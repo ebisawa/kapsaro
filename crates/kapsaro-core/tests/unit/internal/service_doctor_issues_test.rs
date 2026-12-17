@@ -54,6 +54,7 @@ fn store(recipient_kids: &[&str]) -> StoreFacts {
         signer: member("bob"),
         recipient_kids: recipient_kids.iter().map(ToString::to_string).collect(),
         left_out: Vec::new(),
+        opened_by_reader: recipient_kids.contains(&READER_KID),
         reach: match recipient_kids.contains(&READER_KID) {
             true => StoreReach::Readable,
             false => StoreReach::Unreadable,

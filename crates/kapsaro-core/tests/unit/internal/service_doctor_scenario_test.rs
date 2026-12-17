@@ -29,7 +29,7 @@ use super::secrets::{
 };
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
-    kid_of, member_key, relabel_wrap_suite, run, Scene,
+    kid_of, member_key, reader_keyring, relabel_wrap_suite, run, Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
@@ -1057,10 +1057,10 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
         (kid_of(member), key)
     });
     let members = Ok(members.into_iter().collect());
-    let reader_kid = Ok(kid_of(BOB));
+    let reader = Ok(reader_keyring(BOB));
     let input = StoreReaderInput {
         source: DoctorKeySource::Environment,
-        reader_kid: &reader_kid,
+        reader: &reader,
         approval: &Ok(ApprovalReading::default()),
     };
 

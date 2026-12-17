@@ -10,7 +10,7 @@ use std::fs;
 
 use super::{collect_workspace, WorkspaceContext};
 use crate::api::key::KeyContext;
-use crate::feature::trust::judgment::SelfTrustSet;
+use crate::feature::envelope::wrap_set::WrapSet;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::model::identity::MemberHandle;
@@ -107,15 +107,13 @@ fn judge_as_doctor(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
 /// What a read concludes about each store, verified and judged as a read
 /// verifies and judges it: refused outright, or allowed once the keys it asks
 /// about are approved, which only a reader with a prompt can do, and only
-/// when a wrap is addressed to bob's active key.
+/// when the read finds a key of bob's for the wrap addressed to him.
 fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let workspace = WorkspaceAccess::open(&scene.workspace, WorkspaceKind::Regular).unwrap();
     let members = CurrentMemberSnapshot::load_at(workspace.directory()).unwrap();
     let evaluator = TrustPolicyEvaluator::new(members, load_approvals(scene, BOB));
-    let own_kid = scene.load_active_public_key(BOB).protected.kid;
-    let key_ctx = setup_member_key_context_at(scene.home.path(), BOB, Some(&own_kid));
-    let key_ctx = KeyContext::from_inner(key_ctx);
-    let self_trust = build_self_trust(&evaluator, &key_ctx, reader);
+    let key_ctx = build_key_context(scene, reader);
+    let self_trust = evaluator.self_trust(&key_ctx).unwrap();
     let review = match reader.strict() {
         false => KnownKeyReview::Skipped,
         true => KnownKeyReview::Required,
@@ -124,7 +122,10 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
     let judge = |text: &str| {
         let artifact = VerifiedKvEncArtifact::verify_text(text, OperationOptions::new()).unwrap();
-        let wrapped = (artifact.wrap_items().iter()).any(|item| item.kid == own_kid);
+        let wraps = WrapSet::parse(artifact.wrap_items(), "Document").unwrap();
+        let wrapped = (key_ctx.inner())
+            .select_local_decryption_key(&wraps, BOB)
+            .is_ok();
         let subject = artifact.recipient_set_subject().unwrap();
         let verdict =
             evaluator.evaluate_read_trust(artifact.proof(), &subject, &self_trust, &exceptions);
@@ -142,20 +143,14 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
         .collect()
 }
 
-/// The keys a read takes for bob's own: with his own key, the keys his
-/// keystore holds; with the environment key, that key alone.
-fn build_self_trust(
-    evaluator: &TrustPolicyEvaluator,
-    key_ctx: &KeyContext,
-    reader: Reader,
-) -> SelfTrustSet {
-    match reader {
-        Reader::Keystore { .. } => evaluator.self_trust(key_ctx).unwrap(),
-        Reader::Runner { .. } => {
-            let own = key_ctx.inner().signing_public_key().clone();
-            SelfTrustSet::try_new(BOB, [own]).unwrap()
-        }
-    }
+/// bob's active key as his read loads it: with his own key, able to open
+/// any key his keystore holds; with the environment key, that key alone.
+fn build_key_context(scene: &Scene, reader: Reader) -> KeyContext {
+    let key_ctx = setup_member_key_context_at(scene.home.path(), BOB, None);
+    KeyContext::from_inner(match reader {
+        Reader::Keystore { .. } => key_ctx,
+        Reader::Runner { .. } => key_ctx.with_local_key_access(None, None),
+    })
 }
 
 /// bob's approvals as a read loads them; none before bob approves anybody.
@@ -229,6 +224,9 @@ fn build_states() -> Vec<State> {
     let former_key_signed = scene_with(&[ALICE, BOB], &[ALICE]);
     let former = former_key_signed.rotate_key(BOB);
     former_key_signed.write_store_signed_with(STORE, (BOB, &former), &[ALICE, BOB]);
+    let rotated = scene_with(&[ALICE, BOB], &[ALICE]);
+    rotated.write_store(STORE, BOB, &[ALICE, BOB]);
+    rotated.rotate_key(BOB);
     vec![
         state("fresh", fresh, [true, true, true, true]),
         state("approved", approved, [true, true, true, true]),
@@ -298,6 +296,11 @@ fn build_states() -> Vec<State> {
         state(
             "signed by the reader's former key",
             former_key_signed,
+            [true, true, false, false],
+        ),
+        state(
+            "signed and encrypted for the key the reader replaced",
+            rotated,
             [true, true, false, false],
         ),
     ]

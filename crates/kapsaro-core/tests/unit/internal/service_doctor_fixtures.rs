@@ -35,6 +35,7 @@ use crate::service::doctor::catalog::CheckId;
 use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use crate::service::doctor::finding::{DoctorIssueKind, DoctorMemberKey, Severity};
 use crate::service::doctor::issues::DoctorIssue;
+use crate::service::doctor::keyring::ReaderKeyring;
 use crate::service::doctor::secrets::check_store_integrity;
 use crate::service::doctor::store::StoreReading;
 use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorReport};
@@ -404,6 +405,11 @@ pub(crate) fn fingerprint_of(member: &str) -> DoctorFingerprint {
         member_handle: member.to_string(),
         fingerprint: build_sha256_fingerprint(&document.protected.attestation.pub_).unwrap(),
     }
+}
+
+/// The keys of a reader holding only `member`'s fixture key.
+pub(in crate::service::doctor) fn reader_keyring(member: &str) -> ReaderKeyring {
+    ReaderKeyring::from_environment(&env_identity(member)).unwrap()
 }
 
 pub(crate) fn env_identity(member: &str) -> EnvironmentKeyIdentity {

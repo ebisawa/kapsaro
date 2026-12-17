@@ -42,7 +42,7 @@ use super::secrets::{
     build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
     RecipientReading, StoreReaderInput,
 };
-use super::service_doctor_fixtures::{env_identity, kid_of, member_key, Scene};
+use super::service_doctor_fixtures::{env_identity, kid_of, member_key, reader_keyring, Scene};
 use super::store::StoreReading;
 use super::types::{Blockers, CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 use super::workspace::{
@@ -808,12 +808,12 @@ fn approval_row_with_stores(
     stores: &[StoreReading],
 ) -> Row {
     let approvals = Ok(None);
-    let reader_kid = kid_of(ALICE);
+    let reader = reader_keyring(ALICE);
     let input = ApprovalInput {
         files: &files,
         role,
         owner: Some(ALICE),
-        reader_kid: Some(&reader_kid),
+        reader: Some(&reader),
         source,
         strict: &strict,
         approvals: &approvals,
@@ -1180,13 +1180,13 @@ struct ReaderSetup {
 /// approved nobody.
 fn judge_unapproved(setup: &ReaderSetup, store: StoreReading) -> Gate<ApprovalReading> {
     let files = member_files(vec![key(ALICE), key(BOB)], Vec::new());
-    let reader_kid = kid_of(setup.reader);
+    let reader = reader_keyring(setup.reader);
     let stores = [store];
     let input = ApprovalInput {
         files: &files,
         role: ReaderRole::Active,
         owner: Some(setup.reader),
-        reader_kid: Some(&reader_kid),
+        reader: Some(&reader),
         source: setup.source,
         strict: &setup.strict,
         approvals: &Ok(None),
@@ -1206,10 +1206,10 @@ fn store_reader_row(
         true => Ok(ApprovalReading::default()),
         false => judge_unapproved(&setup, scene.load_store("default")),
     };
-    let kid = Ok(kid_of(setup.reader));
+    let reader = Ok(reader_keyring(setup.reader));
     let input = StoreReaderInput {
         source: setup.source,
-        reader_kid: &kid,
+        reader: &reader,
         approval: &approval,
     };
     let signer: Gate<()> = match setup.blocked {

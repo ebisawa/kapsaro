@@ -41,8 +41,14 @@ impl CheckOutcome {
     }
 }
 
+/// The subject of every check that judges the members directory as a whole.
+pub(super) const MEMBERS: &str = "members";
+
 /// The subject of every check that judges the workspace's active members.
 pub(super) const MEMBERS_ACTIVE: &str = "members/active";
+
+/// The subject of every check that judges members awaiting approval.
+pub(super) const MEMBERS_INCOMING: &str = "members/incoming";
 
 /// What one check looked at.
 #[derive(Debug, Clone, PartialEq, Eq)]

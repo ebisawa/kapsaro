@@ -25,7 +25,7 @@ use super::secrets::{
     StoreReaderInput,
 };
 use super::store::StoreReading;
-use super::types::{DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
+use super::types::{DoctorCheckLog, DoctorSubject, Gate, MEMBERS, MEMBERS_ACTIVE};
 use super::workspace::{
     check_workspace_files, check_workspace_gitless, check_workspace_layout, check_workspace_target,
     TargetReading,
@@ -112,7 +112,7 @@ fn collect_member_checks(
         Ok(files) => files,
         Err(blockers) => {
             for id in MEMBER_CHECKS {
-                let subject = DoctorSubject::General("members".to_string());
+                let subject = DoctorSubject::General(MEMBERS.to_string());
                 log.record_blocked_check(id, subject, blockers.clone());
             }
             return MemberReading {

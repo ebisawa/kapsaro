@@ -29,7 +29,10 @@ use super::catalog::CheckId;
 use super::files::find_unusable_blockers;
 use super::finding::{DoctorMemberFile, DoctorMemberKey, DoctorNoteKind, MemberIssue};
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, RosterMember};
-use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS_ACTIVE};
+use super::types::{
+    Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate, MEMBERS, MEMBERS_ACTIVE,
+    MEMBERS_INCOMING,
+};
 
 /// What members.files read: every member file that verified, and whether the
 /// sets the later checks judge as a whole are complete.
@@ -102,7 +105,7 @@ pub(super) fn check_members_files(
     let workspace = match layout {
         Ok(workspace) => workspace,
         Err(blockers) => {
-            let subject = DoctorSubject::General("members".to_string());
+            let subject = DoctorSubject::General(MEMBERS.to_string());
             return log.record_blocked(CheckId::MembersFiles, subject, blockers.clone());
         }
     };
@@ -118,7 +121,7 @@ pub(super) fn check_members_files(
     };
     let active_dir = active.dir_path().to_path_buf();
     if active.names().is_empty() && incoming.names().is_empty() {
-        let subject = DoctorSubject::General("members".to_string());
+        let subject = DoctorSubject::General(MEMBERS.to_string());
         let message = "members/active and members/incoming hold no member file";
         log.record(DoctorCheck::ok(CheckId::MembersFiles, subject, message));
     }
@@ -146,7 +149,7 @@ pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
     DoctorCheck::issue(
         CheckId::MembersFiles,
         MemberIssue::MembersUninspectable,
-        DoctorSubject::General("members".to_string()),
+        DoctorSubject::General(MEMBERS.to_string()),
         "Member directories could not be listed",
     )
     .with_reason(error.format_user_message())
@@ -252,7 +255,7 @@ fn build_valid_member_file_check(path: &Path, public_key: &PublicKey) -> DoctorC
 /// members.unique: whether every kid in members/active and members/incoming
 /// is carried by one file.
 pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles) -> Gate<()> {
-    let subject = DoctorSubject::General("members".to_string());
+    let subject = DoctorSubject::General(MEMBERS.to_string());
     if let Err(blockers) = &files.all_set {
         return log.record_blocked(CheckId::MembersUnique, subject, blockers.clone());
     }
@@ -422,7 +425,7 @@ pub(super) fn check_members_incoming(
     reader_kid: Option<&str>,
 ) {
     if let Err(blockers) = unique {
-        let subject = DoctorSubject::General("members/incoming".to_string());
+        let subject = DoctorSubject::General(MEMBERS_INCOMING.to_string());
         log.record_blocked_check(CheckId::MembersIncoming, subject, blockers.clone());
         return;
     }
@@ -430,7 +433,7 @@ pub(super) fn check_members_incoming(
         .filter(|key| Some(key.protected.kid.as_str()) != reader_kid)
         .map(|key| key.protected.subject_handle.clone())
         .collect();
-    let subject = DoctorSubject::General("members/incoming".to_string());
+    let subject = DoctorSubject::General(MEMBERS_INCOMING.to_string());
     if pending.is_empty() {
         log.record(DoctorCheck::ok(
             CheckId::MembersIncoming,

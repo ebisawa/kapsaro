@@ -250,6 +250,12 @@ impl Blockers {
         Self(indexes)
     }
 
+    /// Every blocker of `all`, as the blockers of a check resting on each.
+    pub(crate) fn merge(all: impl IntoIterator<Item = Self>) -> Self {
+        Self::from_indexes(all.into_iter().flat_map(|blockers| blockers.0).collect())
+    }
+
+    #[cfg(test)]
     pub(crate) fn indexes(&self) -> &[usize] {
         &self.0
     }

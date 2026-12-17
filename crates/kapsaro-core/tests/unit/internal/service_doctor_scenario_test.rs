@@ -731,6 +731,35 @@ fn test_symlinked_global_member_file_is_one_workspace_issue() {
     assert!(is_blocked(&report, CheckId::MembersFiles));
 }
 
+/// 7c': a global member file workspace.files found unusable leaves the
+/// active members unread, so the store checks resting on them wait, and the
+/// secrets row points at the file finding through the member files.
+#[test]
+fn test_unusable_global_member_file_is_the_issue_the_secrets_row_points_at() {
+    let scene = Scene::new(&[ALICE]);
+    scene.write_store("default", ALICE, &[ALICE]);
+    scene.restrict_workspace();
+    replace_with_symlink(&scene.member_file(ALICE));
+
+    let report = scene.run_global(ALICE);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Workspace(WorkspaceIssue::GlobalEntryUnsafe { .. })
+        )
+    });
+    let [signer] = checks_of(&report, CheckId::StoreSigner)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(signer.blocked_by.as_deref(), Some(&issue.checks[..]));
+    let workspace = Some(report.workspaces()[0].workspace);
+    assert_eq!(
+        area_numbers(&report, DoctorArea::Secrets, workspace),
+        vec![issue.number]
+    );
+}
+
 /// 7d: a global workspace inside the local state root is judged once, by
 /// workspace.files.
 #[test]

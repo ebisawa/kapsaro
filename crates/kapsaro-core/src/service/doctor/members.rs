@@ -127,7 +127,7 @@ pub(super) fn check_members_files(
     let active = verify_member_documents(log, &active, MemberStatus::Active);
     let incoming = verify_member_documents(log, &incoming, MemberStatus::Incoming);
     let mut all_failures = active.failures.clone();
-    all_failures.extend(&incoming.failures);
+    all_failures.extend(incoming.failures.iter().cloned());
     Ok(MemberFiles {
         active_dir,
         incoming_dir,
@@ -138,13 +138,11 @@ pub(super) fn check_members_files(
     })
 }
 
-fn completeness(failures: Vec<Option<usize>>) -> Gate<()> {
+fn completeness(failures: Vec<Blockers>) -> Gate<()> {
     if failures.is_empty() {
         return Ok(());
     }
-    Err(Blockers::from_indexes(
-        failures.into_iter().flatten().collect(),
-    ))
+    Err(Blockers::merge(failures))
 }
 
 pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
@@ -159,10 +157,11 @@ pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
 }
 
 /// The documents of one status directory that verified, and for each that did
-/// not, the issue it raised, or nothing when another check judged the file.
+/// not, the issue that stopped it: its own, or the file finding another check
+/// made about it.
 struct DocumentReading {
     verified: Vec<PublicKey>,
-    failures: Vec<Option<usize>>,
+    failures: Vec<Blockers>,
 }
 
 fn verify_member_documents(
@@ -178,8 +177,8 @@ fn verify_member_documents(
         let path = documents.document_path(name);
         if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
             let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
-            let _: Gate<()> = log.record_blocked(CheckId::MembersFiles, subject, blockers);
-            reading.failures.push(None);
+            let _: Gate<()> = log.record_blocked(CheckId::MembersFiles, subject, blockers.clone());
+            reading.failures.push(blockers);
             continue;
         }
         match verify_member_document(documents, name, &path) {
@@ -194,7 +193,7 @@ fn verify_member_documents(
                     message,
                     error.format_user_message(),
                 );
-                reading.failures.push(Some(log.record(check)));
+                reading.failures.push(Blockers::by(log.record(check)));
             }
         }
     }
@@ -658,15 +657,12 @@ pub(super) fn index_active_members(
     present: &Gate<()>,
 ) -> Gate<BTreeMap<String, PublicKey>> {
     let files = files.as_ref().map_err(Clone::clone)?;
-    let mut blockers = Vec::new();
-    for gate in [&files.active_set, unique, present] {
-        if let Err(stopped) = gate {
-            blockers.extend_from_slice(stopped.indexes());
-        }
-    }
-    let complete = files.active_set.is_ok() && unique.is_ok() && present.is_ok();
-    if !complete {
-        return Err(Blockers::from_indexes(blockers));
+    let stopped: Vec<Blockers> = [&files.active_set, unique, present]
+        .into_iter()
+        .filter_map(|gate| gate.as_ref().err().cloned())
+        .collect();
+    if !stopped.is_empty() {
+        return Err(Blockers::merge(stopped));
     }
     let index = (files.active.iter()).map(|key| (key.protected.kid.clone(), key.clone()));
     Ok(index.collect())

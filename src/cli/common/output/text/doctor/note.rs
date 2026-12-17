@@ -15,8 +15,6 @@ const LABEL_WIDTH: usize = 6;
 /// Where a note's text continues on its next line.
 const TEXT_INDENT: &str = "            ";
 const STRICT_OFF: &str = "KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.";
-const TRUST_UNPROVEN: &str = "doctor can't tell whether this runner is trusted.\n\
-                              Expose the key only to protected branches.";
 
 struct NoteText {
     label: &'static str,
@@ -108,7 +106,6 @@ fn build_note_text(context: &TextContext<'_>, note: &DoctorNote) -> NoteText {
             ),
         ),
         DoctorNoteKind::StrictKeyCheckingOff => ("Strict", STRICT_OFF.to_string()),
-        DoctorNoteKind::CiTrustUnproven => ("Trust", TRUST_UNPROVEN.to_string()),
     };
     NoteText {
         label,

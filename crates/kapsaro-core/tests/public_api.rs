@@ -220,7 +220,7 @@ fn test_doctor_outcome_model_is_public() {
         member: "bob".to_string(),
     });
     assert_eq!(waiting.severity(), Severity::Waiting);
-    let note = DoctorFinding::Note(DoctorNoteKind::CiTrustUnproven);
+    let note = DoctorFinding::Note(DoctorNoteKind::StrictKeyCheckingOff);
     assert_eq!(note.area(), DoctorArea::Device);
     let _actions = [
         DoctorAction::Run { argv: Vec::new() },
@@ -270,7 +270,7 @@ fn test_doctor_check_catalog_is_public() {
     assert!(CheckId::KeyPair
         .prerequisites()
         .contains(&CheckId::KeyMember));
-    assert_eq!(CheckId::ALL.len(), 32);
+    assert_eq!(CheckId::ALL.len(), 31);
 }
 
 #[test]

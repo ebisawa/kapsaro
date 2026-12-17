@@ -25,7 +25,6 @@ pub(super) fn derive_note_code(kind: &DoctorNoteKind) -> &'static str {
         DoctorNoteKind::GitlessWorkspace { .. } => "gitless_workspace",
         DoctorNoteKind::AncestorOwner { .. } => "local_state_ancestor_owner",
         DoctorNoteKind::StrictKeyCheckingOff => "strict_key_checking_off",
-        DoctorNoteKind::CiTrustUnproven => "ci_trust_unproven",
     }
 }
 

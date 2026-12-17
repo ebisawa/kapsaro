@@ -101,10 +101,9 @@ fn encrypt_store_for_mislabeled_bob(scene: &Scene) -> String {
     .unwrap()
 }
 
-/// A key from the environment that cannot be loaded is key.env's must fix,
-/// and a runner is reminded that doctor cannot vouch for it.
+/// A key from the environment that cannot be loaded is key.env's must fix.
 #[test]
-fn test_doctor_env_key_that_cannot_be_loaded_is_a_key_issue_beside_the_runner_note() {
+fn test_doctor_env_key_that_cannot_be_loaded_is_a_key_issue() {
     let scene = Scene::new(&[ALICE]);
 
     let report = run_with_env_key_error(&scene, DoctorStrictKeyChecking::Disabled);
@@ -119,7 +118,6 @@ fn test_doctor_env_key_that_cannot_be_loaded_is_a_key_issue_beside_the_runner_no
         Some("invalid environment key")
     );
     assert!(has_check(&report, CheckId::DeviceStrict, Grade::Note));
-    assert!(has_check(&report, CheckId::DeviceRunner, Grade::Note));
 }
 
 #[test]
@@ -145,19 +143,14 @@ fn test_doctor_unreadable_strict_key_checking_is_a_device_issue() {
         .is_some_and(|line| line.contains("Expected 'yes' or 'no'")));
 }
 
-/// A reader with their own key uses no environment key and no CI runner.
+/// A reader with their own key uses no environment key.
 #[test]
-fn test_doctor_keystore_reader_has_no_env_key_or_runner_to_judge() {
+fn test_doctor_keystore_reader_has_no_env_key_to_judge() {
     let scene = Scene::new(&[ALICE]);
 
     let report = scene.run(ALICE);
 
     assert!(has_check(&report, CheckId::KeyEnv, Grade::NotApplicable));
-    assert!(has_check(
-        &report,
-        CheckId::DeviceRunner,
-        Grade::NotApplicable
-    ));
     assert!(has_check(&report, CheckId::DeviceStrict, Grade::Ok));
 }
 

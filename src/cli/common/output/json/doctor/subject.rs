@@ -135,7 +135,7 @@ pub(super) fn build_note_subjects<'a>(
             .collect(),
         DoctorNoteKind::GitlessWorkspace { path: entry }
         | DoctorNoteKind::AncestorOwner { path: entry, .. } => vec![build_path_subject(entry)],
-        DoctorNoteKind::StrictKeyCheckingOff | DoctorNoteKind::CiTrustUnproven => Vec::new(),
+        DoctorNoteKind::StrictKeyCheckingOff => Vec::new(),
     }
 }
 

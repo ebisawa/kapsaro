@@ -386,22 +386,3 @@ pub(super) fn check_device_strict(strict: &DoctorStrictKeyChecking) -> DoctorChe
         .with_reason(reason.as_str()),
     }
 }
-
-/// device.runner: whether the CI context is trusted cannot be proven from the
-/// environment, so a runner is reminded to check it.
-pub(super) fn check_device_runner(env_key_mode: bool) -> DoctorCheck {
-    let subject = DoctorSubject::General("CI platform".to_string());
-    if !env_key_mode {
-        return DoctorCheck::not_applicable(
-            CheckId::DeviceRunner,
-            subject,
-            "No key comes from KAPSARO_PRIVATE_KEY",
-        );
-    }
-    DoctorCheck::note(
-        CheckId::DeviceRunner,
-        DoctorNoteKind::CiTrustUnproven,
-        subject,
-        "doctor cannot prove the CI runner, ref, or workflow is trusted",
-    )
-}

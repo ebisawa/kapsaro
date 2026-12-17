@@ -13,7 +13,7 @@ use CheckId::*;
 use DoctorArea::{Device, Key, Members, Secrets, Workspace};
 
 /// One row per check: its id, its area, and its prerequisites.
-const CATALOG: [(CheckId, &str, DoctorArea, &[CheckId]); 32] = [
+const CATALOG: [(CheckId, &str, DoctorArea, &[CheckId]); 31] = [
     (DeviceHome, "device.home", Device, &[]),
     (DeviceFiles, "device.files", Device, &[DeviceHome]),
     (
@@ -35,7 +35,6 @@ const CATALOG: [(CheckId, &str, DoctorArea, &[CheckId]); 32] = [
         &[DeviceHome, DeviceFiles, KeyPair, KeyEnv],
     ),
     (DeviceStrict, "device.strict", Device, &[]),
-    (DeviceRunner, "device.runner", Device, &[]),
     (
         KeyKeystore,
         "key.keystore",

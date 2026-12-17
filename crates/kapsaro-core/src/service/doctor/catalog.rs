@@ -20,7 +20,6 @@ pub enum CheckId {
     DeviceResidue,
     DeviceTrustStore,
     DeviceStrict,
-    DeviceRunner,
     KeyKeystore,
     KeyMember,
     KeyPair,
@@ -50,14 +49,13 @@ pub enum CheckId {
 
 impl CheckId {
     /// Every check, in the order the catalog lists them.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 31] = [
         Self::DeviceHome,
         Self::DeviceFiles,
         Self::DeviceConfig,
         Self::DeviceResidue,
         Self::DeviceTrustStore,
         Self::DeviceStrict,
-        Self::DeviceRunner,
         Self::KeyKeystore,
         Self::KeyMember,
         Self::KeyPair,
@@ -94,7 +92,6 @@ impl CheckId {
             Self::DeviceResidue => "device.residue",
             Self::DeviceTrustStore => "device.trust_store",
             Self::DeviceStrict => "device.strict",
-            Self::DeviceRunner => "device.runner",
             Self::KeyKeystore => "key.keystore",
             Self::KeyMember => "key.member",
             Self::KeyPair => "key.pair",
@@ -131,8 +128,7 @@ impl CheckId {
             | Self::DeviceConfig
             | Self::DeviceResidue
             | Self::DeviceTrustStore
-            | Self::DeviceStrict
-            | Self::DeviceRunner => DoctorArea::Device,
+            | Self::DeviceStrict => DoctorArea::Device,
             Self::KeyKeystore
             | Self::KeyMember
             | Self::KeyPair
@@ -169,7 +165,7 @@ impl CheckId {
     /// it, so the area points at the issue that started the chain.
     pub fn prerequisites(self) -> &'static [Self] {
         match self {
-            Self::DeviceHome | Self::DeviceStrict | Self::DeviceRunner | Self::KeyEnv => &[],
+            Self::DeviceHome | Self::DeviceStrict | Self::KeyEnv => &[],
             Self::DeviceFiles => &[Self::DeviceHome],
             Self::DeviceConfig | Self::DeviceResidue => &[Self::DeviceHome, Self::DeviceFiles],
             Self::DeviceTrustStore => &[

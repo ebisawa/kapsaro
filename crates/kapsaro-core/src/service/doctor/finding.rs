@@ -641,8 +641,6 @@ pub enum DoctorNoteKind {
     AncestorOwner { path: String, owner: u32 },
     /// KAPSARO_STRICT_KEY_CHECKING is set to no.
     StrictKeyCheckingOff,
-    /// doctor cannot prove the CI runner, ref or workflow is trusted.
-    CiTrustUnproven,
 }
 
 impl DoctorNoteKind {
@@ -650,9 +648,7 @@ impl DoctorNoteKind {
         match self {
             Self::GithubUnbound { .. } => DoctorArea::Members,
             Self::GitlessWorkspace { .. } => DoctorArea::Workspace,
-            Self::AncestorOwner { .. } | Self::StrictKeyCheckingOff | Self::CiTrustUnproven => {
-                DoctorArea::Device
-            }
+            Self::AncestorOwner { .. } | Self::StrictKeyCheckingOff => DoctorArea::Device,
         }
     }
 }

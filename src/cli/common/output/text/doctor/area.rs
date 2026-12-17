@@ -170,6 +170,16 @@ impl RowPhrase {
         }
     }
 
+    /// The summary of a row that says one thing: its own phrase, that the
+    /// area could not be checked, or the `default` the area sums up to.
+    fn summarize(self, default: impl FnOnce() -> String) -> String {
+        match self {
+            Self::Own(phrase) => phrase,
+            Self::Unchecked => UNCHECKED.to_string(),
+            Self::None => default(),
+        }
+    }
+
     /// The parts of a row whose summary may be missing: the summary when
     /// there is one, else that the area could not be checked.
     fn complete(&self, mut parts: Vec<String>) -> Vec<String> {
@@ -263,11 +273,8 @@ fn build_device_row<'a>(context: &TextContext<'a>) -> Option<AreaRow<'a>> {
     if context.is_ci() && issues.is_empty() && !context.options.verbose {
         return None;
     }
-    let summary = match RowPhrase::find(context, DoctorArea::Device, &issues) {
-        RowPhrase::Own(phrase) => phrase,
-        RowPhrase::Unchecked => UNCHECKED.to_string(),
-        RowPhrase::None => format_device_summary(context),
-    };
+    let summary = RowPhrase::find(context, DoctorArea::Device, &issues)
+        .summarize(|| format_device_summary(context));
     let checks = select_local_checks(context, |area| area != DoctorArea::Key);
     Some(AreaRow::new("This device", summary, &issues, Mark::Ok).with_checks(checks))
 }
@@ -302,11 +309,8 @@ fn build_layout_row<'a>(context: &TextContext<'a>, workspace: usize) -> Option<A
     if issues.is_empty() && !context.options.verbose {
         return None;
     }
-    let summary = match RowPhrase::find(context, DoctorArea::Workspace, &issues) {
-        RowPhrase::Own(phrase) => phrase,
-        RowPhrase::Unchecked => UNCHECKED.to_string(),
-        RowPhrase::None => context.format_workspace_name(workspace),
-    };
+    let summary = RowPhrase::find(context, DoctorArea::Workspace, &issues)
+        .summarize(|| context.format_workspace_name(workspace));
     let checks = select_workspace_checks(context, workspace, |area| {
         !matches!(area, DoctorArea::Members | DoctorArea::Secrets)
     });

@@ -166,6 +166,7 @@ fn collect_store_checks(
     let input = StoreReaderInput {
         source: context.local.source,
         reader: &context.local.keyring,
+        key_pair: &context.local.key_pair,
         approval: &approval,
     };
     let facts = (readings.iter())

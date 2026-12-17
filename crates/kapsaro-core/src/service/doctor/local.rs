@@ -47,8 +47,9 @@ pub(super) struct LocalReading {
     pub(super) owner: Option<String>,
     /// The kid the reader reads with, from key.member or key.env.
     pub(super) reader_kid: Gate<String>,
-    /// Whether the reader's own key loaded, which commands that sign need.
-    pub(super) key_usable: bool,
+    /// Whether the reader's own key loaded, which commands that sign and
+    /// every read need.
+    pub(super) key_pair: Gate<()>,
     pub(super) expiry: Option<DoctorKeyExpiry>,
     /// The approvals device.trust_store verified; none when no record exists.
     pub(super) approvals: Gate<Option<VerifiedLocalTrustStore>>,
@@ -106,8 +107,8 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
             .map(|state| state.base_dir().to_path_buf()),
         source: input.ci.key_source(),
         owner: key.owner.map(MemberHandle::into_string),
-        key_usable: key.key_pair.is_ok(),
         reader_kid: key.reader_kid,
+        key_pair: key.key_pair,
         expiry,
         approvals,
         config,

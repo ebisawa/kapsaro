@@ -25,7 +25,7 @@ use super::reader::DoctorKeySource;
 use super::reader::{ReaderRole, StoreReach};
 use super::secrets::{
     check_store_integrity, check_store_reader, check_store_recipients, check_store_signer,
-    StoreReaderInput,
+    RecipientReading, StoreReaderInput,
 };
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
@@ -127,6 +127,34 @@ fn test_group_readable_active_private_key_is_one_device_issue() {
     );
     assert_eq!(
         area_numbers(&report, DoctorArea::Device, None),
+        vec![issue.number]
+    );
+}
+
+/// A reader whose active key cannot be loaded reads no store, though a wrap
+/// is addressed to that key: store.reader rests on key.pair, so the device
+/// issue is the one the secrets row points at.
+#[test]
+fn test_unloadable_reader_key_leaves_a_store_for_it_unjudged() {
+    let scene = Scene::new(&[BOB]);
+    scene.write_store("default", BOB, &[BOB]);
+    let private_key = scene.private_key_path(BOB);
+    set_mode(&private_key, 0o640);
+
+    let report = scene.run(BOB);
+
+    assert_prerequisites_honored(&report);
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind
+            == DeviceIssue::PrivateKeyFileExposed {
+                path: private_key.clone(),
+            }
+            .into()
+    });
+    assert!(is_blocked(&report, CheckId::StoreReader));
+    let workspace = Some(report.workspaces()[0].workspace);
+    assert_eq!(
+        area_numbers(&report, DoctorArea::Secrets, workspace),
         vec![issue.number]
     );
 }
@@ -1061,6 +1089,7 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
     let input = StoreReaderInput {
         source: DoctorKeySource::Environment,
         reader: &reader,
+        key_pair: &Ok(()),
         approval: &Ok(ApprovalReading::default()),
     };
 
@@ -1072,6 +1101,48 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
     assert_eq!(reach, StoreReach::Unjudged);
     let checks = log.into_checks();
     (assemble(checks.clone()).0, checks)
+}
+
+/// A reader whose key pair failed to load reads no store whose wrap is
+/// addressed to that key: store.reader is stopped by the key pair's issue and
+/// does not count the store as opened by the reader.
+#[test]
+fn test_reader_whose_key_pair_failed_is_not_judged_able_to_read() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    let store = scene.load_store("default");
+    let mut log = DoctorCheckLog::new();
+    let issue = DoctorCheck::issue(
+        CheckId::DeviceFiles,
+        DeviceIssue::PrivateKeyFileExposed {
+            path: scene.private_key_path(BOB),
+        },
+        DoctorSubject::General("keys".to_string()),
+        "Private key file is readable by others",
+    );
+    let blockers = Blockers::by(log.record(issue));
+    let reader = Ok(reader_keyring(BOB));
+    let key_pair = Err(blockers.clone());
+    let input = StoreReaderInput {
+        source: DoctorKeySource::Keystore,
+        reader: &reader,
+        key_pair: &key_pair,
+        approval: &Ok(ApprovalReading::default()),
+    };
+    let recipients = RecipientReading {
+        gate: Ok(()),
+        left_out: Vec::new(),
+    };
+
+    let reach = check_store_reader(&mut log, &store, (&Ok(()), &recipients), &input);
+
+    assert_eq!(reach, StoreReach::Unjudged);
+    let check = log.checks().last().unwrap();
+    assert_eq!(check.id, CheckId::StoreReader);
+    assert_eq!(
+        check.blocked_by.as_ref(),
+        Some(&blockers.indexes().to_vec())
+    );
 }
 
 /// 8c: a signer handle the member list contradicts is store.signer's issue

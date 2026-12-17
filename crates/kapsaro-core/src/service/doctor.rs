@@ -243,7 +243,7 @@ fn assemble_report(
         views: &views,
         options: &parts.options,
         workspace_creatable: parts.workspace_creatable,
-        key_usable: local.key_usable,
+        key_usable: local.key_pair.is_ok(),
     });
     let state = derive_overall_state(&issues, parts.workspaces_opened, &views, &reader);
     DoctorReport {

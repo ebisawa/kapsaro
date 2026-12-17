@@ -213,6 +213,7 @@ impl CheckId {
                 Self::StoreRecipients,
                 Self::MembersApproval,
                 Self::KeyMember,
+                Self::KeyPair,
                 Self::KeyEnv,
             ],
             Self::StoreDisclosure | Self::StoreAlgorithms => &[Self::StoreIntegrity],

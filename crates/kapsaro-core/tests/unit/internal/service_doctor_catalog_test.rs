@@ -132,6 +132,7 @@ const CATALOG: [(CheckId, &str, DoctorArea, &[CheckId]); 32] = [
             StoreRecipients,
             MembersApproval,
             KeyMember,
+            KeyPair,
             KeyEnv,
         ],
     ),

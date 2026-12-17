@@ -18,6 +18,8 @@ pub(in crate::service::doctor) struct StoreReaderInput<'a> {
     pub(in crate::service::doctor) source: DoctorKeySource,
     /// The reader's keys, as the key area read them.
     pub(in crate::service::doctor) reader: &'a Gate<ReaderKeyring>,
+    /// Whether the reader's key pair loaded, which a read opens a wrap with.
+    pub(in crate::service::doctor) key_pair: &'a Gate<()>,
     /// The keys members.approval found a read stops at.
     pub(in crate::service::doctor) approval: &'a Gate<ApprovalReading>,
 }
@@ -25,7 +27,8 @@ pub(in crate::service::doctor) struct StoreReaderInput<'a> {
 /// store.reader: whether the reader can read this store.
 ///
 /// The checks it rests on own every reason a read refuses: the signer, the
-/// recipients and the approval record. Whether the reader is a member is not
+/// recipients, the approval record and the reader's key pair, which a read
+/// opens the wrap with. Whether the reader is a member is not
 /// one of them, as a read does not ask: a reader removed from the members
 /// whom the store still lists reads it. Past them, an active member not among
 /// the recipients waits for a member to re-encrypt the store, and a store
@@ -37,16 +40,24 @@ pub(in crate::service::doctor) fn check_store_reader(
     (signer, recipients): (&Gate<()>, &RecipientReading),
     input: &StoreReaderInput<'_>,
 ) -> StoreReach {
-    let (reader, approval) = match (signer, &recipients.gate, input.reader, input.approval) {
-        (Err(blockers), _, _, _)
-        | (_, Err(blockers), _, _)
-        | (_, _, Err(blockers), _)
-        | (_, _, _, Err(blockers)) => {
+    let gates = (
+        signer,
+        &recipients.gate,
+        input.reader,
+        input.key_pair,
+        input.approval,
+    );
+    let (reader, approval) = match gates {
+        (Err(blockers), _, _, _, _)
+        | (_, Err(blockers), _, _, _)
+        | (_, _, Err(blockers), _, _)
+        | (_, _, _, Err(blockers), _)
+        | (_, _, _, _, Err(blockers)) => {
             let _: Gate<()> =
                 log.record_blocked(CheckId::StoreReader, store.subject(), blockers.clone());
             return StoreReach::Unjudged;
         }
-        (Ok(()), Ok(()), Ok(reader), Ok(approval)) => (reader, approval),
+        (Ok(()), Ok(()), Ok(reader), Ok(()), Ok(approval)) => (reader, approval),
     };
     if !reader.opens(store) {
         log.record(build_unlisted_reader_check(

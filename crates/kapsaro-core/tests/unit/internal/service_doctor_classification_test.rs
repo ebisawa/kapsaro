@@ -1210,6 +1210,7 @@ fn store_reader_row(
     let input = StoreReaderInput {
         source: setup.source,
         reader: &reader,
+        key_pair: &Ok(()),
         approval: &approval,
     };
     let signer: Gate<()> = match setup.blocked {

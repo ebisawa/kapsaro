@@ -82,9 +82,11 @@ pub(crate) enum StoreReach {
     Unreadable,
     /// An issue store.reader rests on kept it from judging the store.
     Unjudged,
-    /// A read refuses the store whoever reads it, for a label or a wrap its
-    /// recipients hold; only a new encryption of the store fixes that, and
-    /// re-encrypting reads the store first.
+    /// A read refuses the store whoever reads it: for a label or a wrap its
+    /// recipients hold, for a signer kid that belongs to another active
+    /// member's handle, or for a signer key of the reader's own that the
+    /// keystore cannot vouch for. Only a new encryption of the store fixes
+    /// that, and re-encrypting reads the store first.
     Refused,
 }
 

@@ -8,8 +8,9 @@ use super::super::approval::ApprovalReading;
 use super::super::catalog::CheckId;
 use super::super::finding::SecretIssue;
 use super::super::reader::DoctorKeySource;
+use super::super::store::StoreReading;
 use super::super::types::{DoctorCheck, DoctorCheckLog, Gate};
-use super::{RecipientReading, StoreReading};
+use super::RecipientReading;
 
 /// What store.reader reads besides the store.
 pub(in crate::service::doctor) struct StoreReaderInput<'a> {

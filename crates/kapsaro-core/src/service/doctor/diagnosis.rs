@@ -21,8 +21,9 @@ use super::reader::{ReaderRole, StoreFacts, WorkspaceView};
 use super::secrets::{
     check_secrets_listing, check_store_algorithms, check_store_disclosure, check_store_integrity,
     check_store_reader, check_store_recipients, check_store_signer, record_unread_store,
-    StoreReaderInput, StoreReading,
+    StoreReaderInput,
 };
+use super::store::StoreReading;
 use super::types::{DoctorCheckLog, DoctorSubject, Gate};
 use super::workspace::{
     check_workspace_files, check_workspace_gitless, check_workspace_layout, check_workspace_target,

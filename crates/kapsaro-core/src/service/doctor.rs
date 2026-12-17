@@ -19,6 +19,7 @@ mod members;
 pub mod reader;
 mod remedy;
 mod secrets;
+mod store;
 pub mod summary;
 pub mod types;
 mod workspace;

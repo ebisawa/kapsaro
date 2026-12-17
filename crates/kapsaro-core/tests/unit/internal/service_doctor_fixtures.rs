@@ -33,7 +33,8 @@ use crate::service::doctor::catalog::CheckId;
 use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use crate::service::doctor::finding::{DoctorIssueKind, DoctorMemberKey, Severity};
 use crate::service::doctor::issues::DoctorIssue;
-use crate::service::doctor::secrets::{check_store_integrity, StoreReading};
+use crate::service::doctor::secrets::check_store_integrity;
+use crate::service::doctor::store::StoreReading;
 use crate::service::doctor::types::{CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorReport};
 use crate::service::doctor::{
     execute_doctor_command, DoctorRequest, DoctorSelection, DoctorWorkspaceResolution,

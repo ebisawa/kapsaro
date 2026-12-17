@@ -40,9 +40,10 @@ use super::secrets::{
     build_damaged_store_check, build_disclosure_check, build_recipient_checks,
     build_signature_alg_check, build_signer_check, build_skipped_entry_check,
     build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
-    RecipientReading, StoreReaderInput, StoreReading,
+    RecipientReading, StoreReaderInput,
 };
 use super::service_doctor_fixtures::{env_identity, kid_of, member_key, Scene};
+use super::store::StoreReading;
 use super::types::{Blockers, CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 use super::workspace::{
     build_identity_unknown_check, build_missing_workspace_check,
@@ -797,7 +798,7 @@ fn approval_row_with_stores(
     grade: Grade,
     (files, role): (MemberFiles, ReaderRole),
     (source, strict): (DoctorKeySource, DoctorStrictKeyChecking),
-    stores: &[crate::service::doctor::secrets::StoreReading],
+    stores: &[StoreReading],
 ) -> Row {
     let approvals = Ok(None);
     let reader_kid = kid_of(ALICE);
@@ -817,7 +818,7 @@ fn approval_row_with_stores(
 
 /// A store bob signed for alice and bob, which alice reads only once she
 /// has approved bob.
-fn held_store() -> crate::service::doctor::secrets::StoreReading {
+fn held_store() -> StoreReading {
     let scene = Scene::new(&[ALICE, BOB]);
     scene.write_store("default", BOB, &[ALICE, BOB]);
     scene.load_store("default")

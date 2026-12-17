@@ -14,7 +14,7 @@ use super::ci::DoctorStrictKeyChecking;
 use super::finding::{DoctorMemberKey, MemberIssue};
 use super::members::MemberFiles;
 use super::reader::{DoctorKeySource, ReaderRole};
-use super::secrets::StoreReading;
+use super::store::StoreReading;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
 /// What members.approval reads besides the member files.

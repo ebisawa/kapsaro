@@ -273,6 +273,29 @@ fn test_expired_reader_key_is_one_key_issue_across_two_workspaces() {
     assert!(issue.actions.is_empty());
 }
 
+/// 2: another member's key past its expiry is members.expiry's must fix for
+/// that member alone; the reader's own key is key.expiry's.
+#[test]
+fn test_expired_key_of_another_member_is_one_members_issue() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    let home = scene.home.path();
+    update_active_private_key_expires_at(home, BOB, "2026-01-01T00:00:00Z");
+    save_active_public_key_to_workspace(home, &scene.workspace, BOB).unwrap();
+    let kid = scene.load_active_public_key(BOB).protected.kid;
+    scene.record_known_key(ALICE, BOB, &kid);
+
+    let report = scene.run(ALICE);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::KeyExpired { member, .. })
+                if member == BOB
+        )
+    });
+    assert!(issue.actions.is_empty());
+}
+
 const STAGED_DIR: &str = ".tmp-3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 
 /// 4c: an entry an interrupted write left in keys/, or in the reader's key

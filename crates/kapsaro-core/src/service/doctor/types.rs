@@ -477,7 +477,9 @@ impl DoctorReport {
     }
 
     /// The issues on the reader's standing one area waits on, empty when it
-    /// waits on none: what members.reader found, or what kept it from running.
+    /// waits on none: what members.reader found. members.reader has run
+    /// whenever store.reader leaves a store unjudged, as store.reader rests,
+    /// through its own prerequisites, on every check members.reader rests on.
     pub fn area_awaited_issues(
         &self,
         area: DoctorArea,
@@ -485,13 +487,12 @@ impl DoctorReport {
     ) -> Vec<&DoctorIssue> {
         let mut found = Vec::new();
         if self.awaits_standing(area, workspace) {
-            let standing = (self.checks.iter().enumerate()).filter(|(_, check)| {
-                check.id == CheckId::MembersReader && self.workspace_of(check) == workspace
-            });
-            let indexes = standing.flat_map(|(index, check)| {
-                (check.blocked_by.clone()).unwrap_or_else(|| vec![index])
-            });
-            self.add_issues_of(&mut found, indexes.collect());
+            let standing = (self.checks.iter().enumerate())
+                .filter(|(_, check)| {
+                    check.id == CheckId::MembersReader && self.workspace_of(check) == workspace
+                })
+                .map(|(index, _)| index);
+            self.add_issues_of(&mut found, standing.collect());
         }
         found
     }

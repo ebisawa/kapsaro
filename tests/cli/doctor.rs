@@ -526,6 +526,42 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
     );
 }
 
+/// The JSON secrets area of the member waiting to join waits, as the text
+/// row does, and points at their wait for approval.
+#[cfg(unix)]
+#[test]
+fn test_doctor_json_secrets_of_an_incoming_member_wait_on_their_approval() {
+    let (workspace_dir, home_dir, _ssh_temp, ssh_priv) =
+        setup_workspace_with_kv_entries(&[("DB_PASS", "hunter2")]);
+    let export = TempDir::new().unwrap();
+    let bob_public_key = export.path().join("bob.json");
+    add_bob_to_incoming(&workspace_dir, &home_dir, &ssh_priv, &bob_public_key, &[]);
+    let user_home = TempDir::new().unwrap();
+
+    let output = cmd()
+        .arg("doctor")
+        .arg("--json")
+        .arg("--workspace")
+        .arg(workspace_dir.path())
+        .arg("--home")
+        .arg(home_dir.path())
+        .arg("--member-handle")
+        .arg(BOB_MEMBER_HANDLE)
+        .env("HOME", user_home.path())
+        .output()
+        .unwrap();
+
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let awaiting = (report["issues"].as_array().unwrap().iter())
+        .find(|issue| issue["code"] == "awaiting_approval")
+        .unwrap_or_else(|| panic!("no awaiting approval issue: {report:#}"));
+    let secrets = (report["areas"].as_array().unwrap().iter())
+        .find(|area| area["area"] == "secrets")
+        .unwrap_or_else(|| panic!("no secrets area: {report:#}"));
+    assert_eq!(secrets["status"], "waiting");
+    assert_eq!(secrets["issues"], serde_json::json!([awaiting["number"]]));
+}
+
 /// A store changed outside kapsaro must be fixed and fails the run; a key
 /// directory others can read is to be done, with the chmod that repairs it.
 #[cfg(unix)]

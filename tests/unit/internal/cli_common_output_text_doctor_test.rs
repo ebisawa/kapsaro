@@ -138,6 +138,18 @@ fn not_in_use(target: usize) -> DoctorCheck {
     check
 }
 
+/// store.reader on a project store not shared with a reader outside the
+/// active members.
+fn not_shared(store: &str) -> DoctorCheck {
+    let mut check = DoctorCheck::not_applicable(
+        CheckId::StoreReader,
+        DoctorSubject::Artifact(store.into()),
+        "The store is not shared with the reader, who is not an active member",
+    );
+    check.target = Some(PROJECT);
+    check
+}
+
 fn keystore_key(handle: &str, kid: &str) -> DoctorKeySummary {
     DoctorKeySummary {
         source: DoctorKeySource::Keystore,
@@ -398,6 +410,7 @@ fn test_doctor_text_incoming_member_waits_for_an_active_member() {
             value: fingerprint("bob"),
         },
     ];
+    parts.checks.push(not_shared("default.kvenc"));
     parts.issues = vec![waiting];
     parts.state = OverallState::Waiting;
 
@@ -582,6 +595,7 @@ fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let mut summary = workspace(PROJECT, ReaderRole::NonMember, &["alice"], &[], 2);
     summary.secrets.readable = 1;
     parts.workspaces = vec![summary];
+    parts.checks.push(not_shared("later.kvenc"));
     parts.issues = vec![issue(1, MemberIssue::NotAMember, Some(PROJECT))];
     parts.state = OverallState::PartlyReady;
 

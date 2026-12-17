@@ -19,8 +19,9 @@ pub(super) struct AreaOutput<'a> {
     status: &'static str,
     /// Absent for an area that has issues but nothing the report sums up.
     summary: Option<SummaryOutput<'a>>,
-    /// The issues the area points at: its own, and those of the checks that
-    /// kept its checks from running, so one issue may sit in several areas.
+    /// The issues the area points at: its own, those of the checks that kept
+    /// its checks from running, and those on the reader's standing it waits
+    /// on, so one issue may sit in several areas.
     issues: Vec<usize>,
 }
 
@@ -111,9 +112,13 @@ pub(super) fn build_areas(report: &DoctorReport) -> Vec<AreaOutput<'_>> {
 }
 
 fn build_area(report: &DoctorReport, area: DoctorArea, workspace: Option<usize>) -> AreaOutput<'_> {
-    let issues = (report.area_issues(area, workspace).into_iter())
+    let awaited = report.area_awaited_issues(area, workspace);
+    let mut issues: Vec<usize> = (report.area_issues(area, workspace).into_iter())
+        .chain(awaited)
         .map(|issue| issue.number)
         .collect();
+    issues.sort_unstable();
+    issues.dedup();
     let status = (report.area_severity(area, workspace)).map_or("ok", severity_name);
     AreaOutput {
         area: area_name(area),

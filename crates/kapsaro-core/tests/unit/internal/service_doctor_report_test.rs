@@ -18,7 +18,8 @@ use crate::service::doctor::action::{ActionWithheld, DoctorAction};
 use crate::service::doctor::catalog::CheckId;
 use crate::service::doctor::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use crate::service::doctor::finding::{
-    DeviceIssue, DoctorIssueKind, DoctorNoteKind, KeyIssue, MemberIssue, SecretIssue, Severity,
+    DeviceIssue, DoctorArea, DoctorIssueKind, DoctorNoteKind, KeyIssue, MemberIssue, SecretIssue,
+    Severity,
 };
 use crate::service::doctor::issues::DoctorIssue;
 use crate::service::doctor::reader::ReaderRole;
@@ -154,6 +155,76 @@ fn test_incoming_member_seen_by_themself_is_waiting_on_an_active_member() {
     );
     assert_eq!(report.overall_state(), OverallState::Waiting);
     assert_eq!(report.exit_code(), 0);
+}
+
+/// The numbers of the issues the secrets area of the first workspace waits on.
+fn secrets_awaited_numbers(report: &DoctorReport) -> Vec<usize> {
+    let workspace = Some(report.workspaces()[0].workspace);
+    (report
+        .area_awaited_issues(DoctorArea::Secrets, workspace)
+        .into_iter())
+    .map(|issue| issue.number)
+    .collect()
+}
+
+fn secrets_severity(report: &DoctorReport) -> Option<Severity> {
+    let workspace = Some(report.workspaces()[0].workspace);
+    report.area_severity(DoctorArea::Secrets, workspace)
+}
+
+/// A store not shared with the member waiting to join is shared once they
+/// are accepted, so the secrets area waits on their approval.
+#[test]
+fn test_store_not_shared_with_an_incoming_reader_waits_on_their_approval() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.move_to_incoming(BOB);
+    scene.write_store("default", ALICE, &[ALICE]);
+
+    let report = scene.run(BOB);
+
+    let awaiting = find_issue(&report, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Members(MemberIssue::AwaitingApproval { .. })
+        )
+    });
+    assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
+    assert_eq!(secrets_awaited_numbers(&report), vec![awaiting.number]);
+}
+
+/// A reader outside the members reads the stores still listing their key and
+/// waits on their standing for the others, though joining is their own to do.
+#[test]
+fn test_store_not_shared_with_a_non_member_waits_on_their_standing() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    scene.write_store("later", ALICE, &[ALICE]);
+    scene.remove_member(BOB);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::NonMember);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    let standing = find_issue(&report, |kind| *kind == MemberIssue::NotAMember.into());
+    assert_eq!(secrets_severity(&report), Some(Severity::Waiting));
+    assert_eq!(secrets_awaited_numbers(&report), vec![standing.number]);
+}
+
+/// A member waiting to join whom every store still lists reads them all, so
+/// the secrets area has nothing to wait on.
+#[test]
+fn test_incoming_reader_listed_in_every_store_finds_the_secrets_ok() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.move_to_incoming(BOB);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(role(&report), ReaderRole::Incoming);
+    assert_eq!(report.workspaces()[0].secrets.readable, 1);
+    assert_eq!(secrets_severity(&report), None);
+    assert_eq!(secrets_awaited_numbers(&report), Vec::<usize>::new());
 }
 
 /// A member accepted by hand but never re-encrypted for cannot read the store

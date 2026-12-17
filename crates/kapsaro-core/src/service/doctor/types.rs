@@ -472,24 +472,62 @@ impl DoctorReport {
             .iter()
             .filter(|issue| issue.area() == area && issue.workspace == workspace);
         let mut found: Vec<&DoctorIssue> = own.collect();
-        for index in self.collect_area_blockers(area, workspace) {
-            let blocker = self
-                .issues
-                .iter()
-                .find(|issue| issue.checks.contains(&index));
-            if let Some(issue) = blocker.filter(|issue| !found.contains(issue)) {
+        self.add_issues_of(&mut found, self.collect_area_blockers(area, workspace));
+        found
+    }
+
+    /// The issues on the reader's standing one area waits on, empty when it
+    /// waits on none: what members.reader found, or what kept it from running.
+    pub fn area_awaited_issues(
+        &self,
+        area: DoctorArea,
+        workspace: Option<usize>,
+    ) -> Vec<&DoctorIssue> {
+        let mut found = Vec::new();
+        if self.awaits_standing(area, workspace) {
+            let standing = (self.checks.iter().enumerate()).filter(|(_, check)| {
+                check.id == CheckId::MembersReader && self.workspace_of(check) == workspace
+            });
+            let indexes = standing.flat_map(|(index, check)| {
+                (check.blocked_by.clone()).unwrap_or_else(|| vec![index])
+            });
+            self.add_issues_of(&mut found, indexes.collect());
+        }
+        found
+    }
+
+    /// How urgent one area is: the most urgent issue it points at, and a wait
+    /// while it waits on the reader's standing.
+    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
+        let waits = (self.awaits_standing(area, workspace)).then_some(Severity::Waiting);
+        (self.area_issues(area, workspace).into_iter())
+            .map(DoctorIssue::severity)
+            .chain(waits)
+            .min()
+    }
+
+    /// Whether the area waits on the reader's standing: a store not shared
+    /// with a reader outside the active members, which store.reader does not
+    /// judge, is shared only once they stand among them.
+    fn awaits_standing(&self, area: DoctorArea, workspace: Option<usize>) -> bool {
+        area == DoctorArea::Secrets
+            && (self.checks.iter()).any(|check| {
+                check.id == CheckId::StoreReader
+                    && check.outcome == CheckOutcome::NotApplicable
+                    && self.workspace_of(check) == workspace
+            })
+    }
+
+    /// Add to `found` the issues the checks at `indexes` came from, each once,
+    /// keeping them in the reader's order.
+    fn add_issues_of<'a>(&'a self, found: &mut Vec<&'a DoctorIssue>, indexes: Vec<usize>) {
+        for index in indexes {
+            let issue = (self.issues.iter()).find(|issue| issue.checks.contains(&index));
+            if let Some(issue) = issue.filter(|issue| !found.contains(issue)) {
                 found.push(issue);
             }
         }
         found.sort_by_key(|issue| issue.number);
-        found
-    }
-
-    /// The most urgent severity among the issues one area points at.
-    pub fn area_severity(&self, area: DoctorArea, workspace: Option<usize>) -> Option<Severity> {
-        (self.area_issues(area, workspace).into_iter())
-            .map(DoctorIssue::severity)
-            .min()
     }
 
     fn collect_area_blockers(&self, area: DoctorArea, workspace: Option<usize>) -> Vec<usize> {

@@ -137,6 +137,15 @@ impl<'a> TextContext<'a> {
         self.view.report.area_issues(area, workspace)
     }
 
+    /// How urgent one area is, as the report decides it for every output.
+    pub(super) fn area_severity(
+        &self,
+        area: DoctorArea,
+        workspace: Option<usize>,
+    ) -> Option<Severity> {
+        self.view.report.area_severity(area, workspace)
+    }
+
     pub(super) fn count_issues(&self, severity: Severity) -> usize {
         self.issues()
             .iter()

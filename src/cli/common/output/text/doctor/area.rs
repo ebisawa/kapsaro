@@ -38,13 +38,18 @@ struct AreaRow<'a> {
 }
 
 impl<'a> AreaRow<'a> {
-    fn new(name: &'static str, summary: String, issues: &[&DoctorIssue], fallback: Mark) -> Self {
-        let severity = issues.iter().map(|issue| issue.severity()).min();
+    /// A row marked by how urgent its area is, as the report decides it.
+    fn new(
+        name: &'static str,
+        summary: String,
+        issues: &[&DoctorIssue],
+        severity: Option<Severity>,
+    ) -> Self {
         let numbers = (issues.iter())
             .filter(|issue| issue.severity() != Severity::Waiting)
             .map(|issue| issue.number);
         Self {
-            mark: severity.map_or(fallback, Mark::from_severity),
+            mark: severity.map_or(Mark::Ok, Mark::from_severity),
             name,
             summary,
             numbers: numbers.collect(),
@@ -239,7 +244,8 @@ fn build_key_row<'a>(context: &TextContext<'a>) -> AreaRow<'a> {
         "Your key"
     };
     let checks = select_local_checks(context, |area| area == DoctorArea::Key);
-    AreaRow::new(name, parts.join(SEPARATOR), &issues, Mark::Ok).with_checks(checks)
+    let severity = context.area_severity(DoctorArea::Key, None);
+    AreaRow::new(name, parts.join(SEPARATOR), &issues, severity).with_checks(checks)
 }
 
 /// Why the key row points at another area's issue: once the active key is
@@ -276,7 +282,8 @@ fn build_device_row<'a>(context: &TextContext<'a>) -> Option<AreaRow<'a>> {
     let summary = RowPhrase::find(context, DoctorArea::Device, &issues)
         .summarize(|| format_device_summary(context));
     let checks = select_local_checks(context, |area| area != DoctorArea::Key);
-    Some(AreaRow::new("This device", summary, &issues, Mark::Ok).with_checks(checks))
+    let severity = context.area_severity(DoctorArea::Device, None);
+    Some(AreaRow::new("This device", summary, &issues, severity).with_checks(checks))
 }
 
 fn format_device_summary(context: &TextContext<'_>) -> String {
@@ -314,7 +321,8 @@ fn build_layout_row<'a>(context: &TextContext<'a>, workspace: usize) -> Option<A
     let checks = select_workspace_checks(context, workspace, |area| {
         !matches!(area, DoctorArea::Members | DoctorArea::Secrets)
     });
-    Some(AreaRow::new("Workspace", summary, &issues, Mark::Ok).with_checks(checks))
+    let severity = context.area_severity(DoctorArea::Workspace, Some(workspace));
+    Some(AreaRow::new("Workspace", summary, &issues, severity).with_checks(checks))
 }
 
 fn build_members_row<'a>(
@@ -334,7 +342,8 @@ fn build_members_row<'a>(
     });
     parts.extend(phrase.own().map(ToString::to_string));
     let summary = phrase.complete(parts).join(SEPARATOR);
-    Some(AreaRow::new("Members", summary, &issues, Mark::Ok).with_checks(checks))
+    let severity = context.area_severity(DoctorArea::Members, Some(workspace));
+    Some(AreaRow::new("Members", summary, &issues, severity).with_checks(checks))
 }
 
 /// Whether -v needs a row for these checks even though nothing else fills it.
@@ -395,8 +404,6 @@ fn format_active_names(roster: &MemberRoster) -> String {
     }
 }
 
-/// A store the reader is not let into yet reads as a wait, though no issue
-/// says so: only another member can share it.
 fn build_secrets_row<'a>(
     context: &TextContext<'a>,
     workspace: usize,
@@ -413,13 +420,8 @@ fn build_secrets_row<'a>(
     let mut parts = summary.map_or_else(Vec::new, |summary| format_stores(summary, with_reach));
     parts.extend(phrase.own().map(ToString::to_string));
     let parts = phrase.complete(parts);
-    let shut_out = !keyless
-        && summary.is_some_and(|summary| {
-            summary.secrets.readable < summary.secrets.stores
-                && matches!(summary.role, ReaderRole::Incoming | ReaderRole::NonMember)
-        });
-    let fallback = if shut_out { Mark::Waiting } else { Mark::Ok };
-    Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, fallback).with_checks(checks))
+    let severity = context.area_severity(DoctorArea::Secrets, Some(workspace));
+    Some(AreaRow::new("Secrets", parts.join(SEPARATOR), &issues, severity).with_checks(checks))
 }
 
 /// How many stores there are and, unless an issue says more, who can read them.

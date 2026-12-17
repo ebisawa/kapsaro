@@ -23,14 +23,12 @@ use super::types::{Blockers, DoctorCheck, DoctorSubject};
 ///
 /// A mode that lets others write an entry lets them forge what kapsaro reads
 /// from it, approvals and settings included, so it must be fixed; a mode that
-/// only lets them read is for the operator to tighten. A private key file is
-/// graded by the rule its loader refuses it under, whatever the bits. An entry
+/// only lets them read is for the operator to tighten. An entry
 /// another account owns is not protected whatever its mode says, and an entry
 /// the walk cannot vouch for is unsafe for the same reason; neither is fixed
 /// by chmod. A walk that could not reach entries leaves them unchecked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileGrade {
-    PrivateKey,
     Writable,
     Readable,
     ForeignOwner,
@@ -39,11 +37,8 @@ enum FileGrade {
     Unreached,
 }
 
-fn grade_violation(violation: &PermissionViolation, private_key: bool) -> FileGrade {
+fn grade_violation(violation: &PermissionViolation) -> FileGrade {
     match violation.kind() {
-        PermissionViolationKind::InsecureMode if private_key && violation.refuses_private_key() => {
-            FileGrade::PrivateKey
-        }
         PermissionViolationKind::InsecureMode if violation.is_writable_by_others() => {
             FileGrade::Writable
         }
@@ -67,14 +62,20 @@ fn grade_violation(violation: &PermissionViolation, private_key: bool) -> FileGr
 /// Grade one local state finding as device.files reports it.
 ///
 /// `private_key` says whether the entry is a private key file, which the
-/// caller tells from where it lies in the keystore.
+/// caller tells from where it lies in the keystore. A mode the key's loader
+/// refuses exposes the key, whatever the bits; anything else is graded as
+/// any other entry.
 pub(super) fn build_local_file_check(
     violation: &PermissionViolation,
     private_key: bool,
 ) -> DoctorCheck {
     let path = violation.path().to_path_buf();
-    let issue: Option<DoctorIssueKind> = match grade_violation(violation, private_key) {
-        FileGrade::PrivateKey => Some(DeviceIssue::PrivateKeyFileExposed { path }.into()),
+    if private_key && exposes_private_key(violation) {
+        let issue = DeviceIssue::PrivateKeyFileExposed { path }.into();
+        return build_file_check(CheckId::DeviceFiles, violation, Some(issue))
+            .with_rule(Some(LOCAL_STATE_PERMISSIONS_RULE));
+    }
+    let issue: Option<DoctorIssueKind> = match grade_violation(violation) {
         FileGrade::Writable => Some(DeviceIssue::LocalStateWritable { path }.into()),
         FileGrade::Readable => Some(DeviceIssue::LocalStateExposed { path }.into()),
         FileGrade::ForeignOwner => Some(DeviceIssue::ForeignOwner { path }.into()),
@@ -87,13 +88,13 @@ pub(super) fn build_local_file_check(
 }
 
 /// Grade one global workspace finding as workspace.files reports it; the
-/// workspace holds no private key, so no entry gets that grade.
+/// workspace holds no private key.
 pub(super) fn build_global_file_check(violation: &PermissionViolation) -> DoctorCheck {
     let path = violation.path().to_path_buf();
-    let issue: Option<DoctorIssueKind> = match grade_violation(violation, false) {
-        // The tree walk reports no ancestor, and no global entry is graded as
-        // a private key, so only a writable entry arrives on this arm.
-        FileGrade::Writable | FileGrade::PrivateKey | FileGrade::AncestorWritable => {
+    let issue: Option<DoctorIssueKind> = match grade_violation(violation) {
+        // An ancestor others can write lets them swap the entry, which is as
+        // open as writing it.
+        FileGrade::Writable | FileGrade::AncestorWritable => {
             Some(WorkspaceIssue::GlobalWritable { path }.into())
         }
         FileGrade::Readable => Some(WorkspaceIssue::GlobalPermissionsExposed { path }.into()),
@@ -105,6 +106,11 @@ pub(super) fn build_global_file_check(violation: &PermissionViolation) -> Doctor
     };
     build_file_check(CheckId::WorkspaceFiles, violation, issue)
         .with_rule(Some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))
+}
+
+/// Whether a private key file's mode is one its loader refuses.
+fn exposes_private_key(violation: &PermissionViolation) -> bool {
+    violation.kind() == PermissionViolationKind::InsecureMode && violation.refuses_private_key()
 }
 
 fn build_file_check(

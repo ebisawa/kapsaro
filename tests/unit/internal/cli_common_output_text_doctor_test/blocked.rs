@@ -12,7 +12,8 @@ use super::{
     LOCAL_STATE, PROJECT, WORKSPACE,
 };
 
-const NOT_RUN: &str = "Not run: a check it depends on found a problem first";
+/// What a blocked check says after the check's name.
+const NOT_RUN: &str = "not checked: a check it depends on found a problem first";
 
 fn filed(target: usize, check: DoctorCheck) -> DoctorCheck {
     DoctorCheck {
@@ -21,11 +22,12 @@ fn filed(target: usize, check: DoctorCheck) -> DoctorCheck {
     }
 }
 
-/// A check the checks at `blockers` kept from running; none when the check
-/// that kept it out did not run either.
-fn blocked(target: usize, id: CheckId, blockers: Vec<usize>) -> DoctorCheck {
+/// The check `id`, named `name`, that the checks at `blockers` kept from
+/// running; none when the check that kept it out did not run either.
+fn blocked(target: usize, id: CheckId, name: &str, blockers: Vec<usize>) -> DoctorCheck {
     let subject = DoctorSubject::General(id.as_str().into());
-    let mut check = filed(target, DoctorCheck::not_checked(id, subject, NOT_RUN));
+    let message = format!("{name} {NOT_RUN}");
+    let mut check = filed(target, DoctorCheck::not_checked(id, subject, message));
     check.blocked_by = Some(blockers);
     check
 }
@@ -59,7 +61,9 @@ fn exposed_private_key() -> Parts {
     let message = "Private key file can be read by other users";
     let files = DoctorCheck::issue(CheckId::DeviceFiles, exposed.clone(), subject, message);
     parts.checks.push(filed(LOCAL, files));
-    parts.checks.push(blocked(LOCAL, CheckId::KeyPair, vec![1]));
+    parts
+        .checks
+        .push(blocked(LOCAL, CheckId::KeyPair, "Key pair", vec![1]));
     let mut first = issue(1, exposed, None);
     first.checks = vec![1];
     first.actions = vec![run(&["chmod", "--", "go-rwx", &path])];
@@ -90,16 +94,16 @@ fn test_doctor_text_exposed_private_key_is_one_issue_two_rows_point_at() {
     );
 }
 
-/// -v lists a check a prerequisite kept out as not run, with nothing of its
-/// own to explain; the row points at the issue that kept it out.
+/// -v lists a check a prerequisite kept out under the name of the check, with
+/// nothing of its own to explain; the row points at the issue that kept it out.
 #[test]
-fn test_doctor_text_verbose_lists_a_blocked_check_as_not_run() {
+fn test_doctor_text_verbose_names_a_blocked_check() {
     let mut options = options();
     options.verbose = true;
 
     let output = exposed_private_key().format(&options);
 
-    let line = format!("      \u{2013} {NOT_RUN}      key.pair\n");
+    let line = format!("      \u{2013} Key pair {NOT_RUN}\n");
     assert!(output.contains(&line), "{output}");
 }
 
@@ -166,9 +170,9 @@ fn test_doctor_text_unsafe_keystore_entry_leaves_the_key_unchecked() {
     );
     parts.checks.extend([
         filed(LOCAL, files),
-        blocked(LOCAL, CheckId::KeyKeystore, vec![1]),
-        blocked(LOCAL, CheckId::KeyMember, vec![1]),
-        blocked(LOCAL, CheckId::KeyPair, vec![1]),
+        blocked(LOCAL, CheckId::KeyKeystore, "Keystore", vec![1]),
+        blocked(LOCAL, CheckId::KeyMember, "Active key", vec![1]),
+        blocked(LOCAL, CheckId::KeyPair, "Key pair", vec![1]),
     ]);
     let mut first = issue(1, unsafe_entry, None);
     first.checks = vec![1];
@@ -211,7 +215,12 @@ fn test_doctor_text_unloadable_key_leaves_the_device_unchecked() {
     .with_reason(reason);
     parts.checks.extend([
         filed(LOCAL, pair),
-        blocked(LOCAL, CheckId::DeviceTrustStore, vec![1]),
+        blocked(
+            LOCAL,
+            CheckId::DeviceTrustStore,
+            "Local trust store",
+            vec![1],
+        ),
     ]);
     let mut first = issue(1, unloadable, None);
     first.checks = vec![1];
@@ -255,8 +264,13 @@ fn test_doctor_text_incomplete_workspace_leaves_members_and_secrets_unchecked() 
     );
     parts.checks.extend([
         filed(PROJECT, layout),
-        blocked(PROJECT, CheckId::MembersFiles, vec![1]),
-        blocked(PROJECT, CheckId::SecretsListing, vec![1]),
+        blocked(PROJECT, CheckId::MembersFiles, "Member files", vec![1]),
+        blocked(
+            PROJECT,
+            CheckId::SecretsListing,
+            "Secrets directory",
+            vec![1],
+        ),
     ]);
     let mut first = issue(1, incomplete, Some(PROJECT));
     first.checks = vec![1];
@@ -300,10 +314,15 @@ fn test_doctor_text_unreadable_config_leaves_key_and_workspace_unchecked() {
     .with_reason(reason);
     parts.checks.extend([
         filed(LOCAL, config),
-        blocked(LOCAL, CheckId::KeyKeystore, vec![1]),
-        blocked(LOCAL, CheckId::KeyMember, vec![1]),
-        blocked(LOCAL, CheckId::KeyPair, vec![1]),
-        blocked(PROJECT, CheckId::WorkspaceTarget, vec![1]),
+        blocked(LOCAL, CheckId::KeyKeystore, "Keystore", vec![1]),
+        blocked(LOCAL, CheckId::KeyMember, "Active key", vec![1]),
+        blocked(LOCAL, CheckId::KeyPair, "Key pair", vec![1]),
+        blocked(
+            PROJECT,
+            CheckId::WorkspaceTarget,
+            "Workspace selection",
+            vec![1],
+        ),
     ]);
     let mut first = issue(1, invalid, None);
     first.checks = vec![1];
@@ -355,8 +374,8 @@ fn test_doctor_text_ci_unapproved_key_holds_up_the_stores_it_names() {
         .with_reason_names(stores.clone());
     parts.checks.extend([
         filed(PROJECT, approval),
-        blocked(PROJECT, CheckId::StoreReader, vec![1]),
-        blocked(PROJECT, CheckId::StoreReader, vec![1]),
+        blocked(PROJECT, CheckId::StoreReader, "Store access", vec![1]),
+        blocked(PROJECT, CheckId::StoreReader, "Store access", vec![1]),
     ]);
     let mut first = issue(1, required, Some(PROJECT));
     first.checks = vec![1];

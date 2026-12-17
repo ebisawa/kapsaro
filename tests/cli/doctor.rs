@@ -224,7 +224,9 @@ fn test_doctor_incomplete_workspace_fails() {
         .assert()
         .failure()
         .stdout(predicate::str::starts_with("\u{2717} Not ready"))
-        .stdout(predicate::str::contains("workspace.layout"));
+        .stdout(predicate::str::contains(
+            "Workspace directories are missing or could not be inspected",
+        ));
 }
 
 /// A suggested command repeats the home, member and workspace named on the
@@ -282,7 +284,9 @@ fn test_doctor_keeps_the_permission_findings_out_of_stderr() {
         .arg("--verbose")
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("device.files"))
+        .stdout(predicate::str::contains(
+            "Entry is reachable by other users",
+        ))
         .stderr(predicate::str::is_empty());
 }
 
@@ -342,7 +346,8 @@ fn test_doctor_skips_the_permission_check_when_the_home_is_absent() {
         value["checks"].as_array().unwrap().iter().any(|check| {
             check["id"] == "device.files"
                 && check["result"] == "not_applicable"
-                && check["message"] == "Local state root does not exist yet, so it holds no entry"
+                && check["message"]
+                    == "Local state permissions skipped because the local state root does not exist yet"
         }),
         "{value:#}"
     );

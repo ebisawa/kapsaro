@@ -509,7 +509,7 @@ fn test_device_files_inspects_the_ancestry_of_a_root_that_does_not_exist_yet() {
         .unwrap_or_else(|| panic!("{checks:#?}"));
     assert_eq!(
         tree.message,
-        "Local state root does not exist yet, so it holds no entry"
+        "Local state permissions skipped because the local state root does not exist yet"
     );
     let reason = (checks.iter())
         .find(|check| check.issue_kind() == Some(&writable.clone().into()))

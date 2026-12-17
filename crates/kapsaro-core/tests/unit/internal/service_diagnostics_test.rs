@@ -639,7 +639,25 @@ fn test_doctor_without_a_member_handle_cannot_name_one_of_several_members() {
         blocker_ids(&report, CheckId::KeyMember),
         vec![CheckId::KeyKeystore]
     );
+    assert_eq!(
+        find_check(&report, CheckId::KeyMember, Grade::NotChecked).message,
+        "Active key not checked: a check it depends on found a problem first"
+    );
     assert!(is_blocked(&report, CheckId::DeviceTrustStore));
+}
+
+/// Without a key in the environment there is nothing for key.env to load, and
+/// its line says which check was skipped.
+#[test]
+fn test_doctor_without_an_env_key_skips_the_environment_key() {
+    let scene = Scene::new(&[ALICE]);
+
+    let report = scene.run(ALICE);
+
+    assert_eq!(
+        find_check(&report, CheckId::KeyEnv, Grade::NotApplicable).message,
+        "Environment key skipped because KAPSARO_PRIVATE_KEY is not set"
+    );
 }
 
 /// A key from the environment replaces the keystore, so a local state root
@@ -669,11 +687,25 @@ fn test_doctor_env_key_skips_the_keystore_owner_fallback() {
 
     let report = run_with_env_key_error(&scene, DoctorStrictKeyChecking::Enabled);
 
-    let keystore = find_check(&report, CheckId::KeyKeystore, Grade::NotApplicable);
-    assert_eq!(
-        keystore.message,
-        "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
-    );
+    for (id, message) in [
+        (
+            CheckId::KeyKeystore,
+            "Keystore skipped because KAPSARO_PRIVATE_KEY is set",
+        ),
+        (
+            CheckId::KeyMember,
+            "Active key skipped because KAPSARO_PRIVATE_KEY is set",
+        ),
+        (
+            CheckId::KeyPair,
+            "Key pair skipped because KAPSARO_PRIVATE_KEY is set",
+        ),
+    ] {
+        assert_eq!(
+            find_check(&report, id, Grade::NotApplicable).message,
+            message
+        );
+    }
     assert_eq!(
         blocker_ids(&report, CheckId::DeviceTrustStore),
         vec![CheckId::KeyEnv]

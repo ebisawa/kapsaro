@@ -123,7 +123,10 @@ pub(super) fn check_device_files(
         None => log.extend([DoctorCheck::not_applicable(
             CheckId::DeviceFiles,
             DoctorSubject::Path(format_path_relative_to_cwd(base_dir)),
-            "Local state root does not exist yet, so it holds no entry",
+            format!(
+                "{} skipped because the local state root does not exist yet",
+                CheckId::DeviceFiles.name()
+            ),
         )]),
     }
     if log.checks().len() == recorded {

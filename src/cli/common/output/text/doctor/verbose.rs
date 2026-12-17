@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What -v adds to the doctor text output: every check under its area, and where each path came from.
-//! Check lines keep the message the check wrote and put the check ID in a dim column on the right.
+//! Check lines keep the message the check wrote, which says by itself which check it is about.
 
 use std::path::Path;
 
@@ -16,12 +16,11 @@ use super::style::Mark;
 use crate::cli::common::context::LocalStateSource;
 use crate::cli::common::output::text::layout::escape_field;
 
-/// Check IDs line up here unless the text runs past it.
-const CHECK_TEXT_WIDTH: usize = 56;
 const PATH_LABEL_WIDTH: usize = 14;
 
-/// One check under its row. A check a prerequisite kept from running says
-/// only that; the row points at the issue that kept it out.
+/// One check under its row: its mark and the message it wrote. A check a
+/// prerequisite kept from running names itself and says only that; the row
+/// points at the issue that kept it out.
 pub(super) fn format_check_line(context: &TextContext<'_>, check: &DoctorCheck) -> String {
     let (mark, mut text) = match &check.outcome {
         _ if check.is_blocked() => (Mark::NotApplicable, escape_field(&check.message)),
@@ -49,12 +48,7 @@ pub(super) fn format_check_line(context: &TextContext<'_>, check: &DoctorCheck) 
     if let Some(reason) = check.reason_line().filter(|_| unchecked) {
         text.push_str(&format!(" ({})", escape_field(&reason)));
     }
-    let palette = context.palette;
-    let id = palette.dim(check.id.as_str());
-    format!(
-        "      {} {text:<CHECK_TEXT_WIDTH$}  {id}",
-        palette.mark(mark)
-    )
+    format!("      {} {text}", context.palette.mark(mark))
 }
 
 /// The subject a check line names when its message does not: a member, or a

@@ -30,6 +30,7 @@ use super::files::find_unusable_blockers;
 use super::finding::{DoctorIssueKind, DoctorMemberKey, SecretIssue};
 use super::format_one_line;
 use super::keyring::ReaderKeyring;
+use super::members::member_key;
 use super::store::{load_store, StoreReading};
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
@@ -377,13 +378,7 @@ fn collect_recipient_differences(
         return (Vec::new(), Vec::new());
     };
     let missing = (missing_active_kids.into_iter())
-        .filter_map(|kid| {
-            let member = by_kid.get(&kid)?;
-            Some(DoctorMemberKey {
-                member_handle: member.protected.subject_handle.clone(),
-                kid,
-            })
-        })
+        .filter_map(|kid| by_kid.get(&kid).map(member_key))
         .collect();
     let hints = evidence.recipient_set.recipient_handle_hints();
     let stale = (stale_kids.into_iter())

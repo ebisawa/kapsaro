@@ -33,7 +33,7 @@ use super::members::{
     build_duplicate_kid_check, build_github_check, build_invalid_member_file_check,
     build_member_expiry_check, build_member_key_kind_check, build_missing_github_binding_check,
     check_members_files, check_members_incoming, check_members_present, check_members_reader,
-    KeyKindCensus, MemberFiles, ReaderKey, MEMBER_KEM_REPORT, MEMBER_SIG_REPORT,
+    KeyKindCensus, MemberFile, MemberFiles, ReaderKey, MEMBER_KEM_REPORT, MEMBER_SIG_REPORT,
 };
 use super::reader::{DoctorKeySource, ReaderRole};
 use super::secrets::{
@@ -743,11 +743,18 @@ fn workspace_rows() -> Vec<Row> {
 }
 
 fn member_files(active: Vec<PublicKey>, incoming: Vec<PublicKey>) -> MemberFiles {
+    let located = |dir: &str, keys: Vec<PublicKey>| -> Vec<MemberFile> {
+        (keys.into_iter())
+            .map(|key| MemberFile {
+                path: Path::new(dir).join(format!("{}.json", key.protected.subject_handle)),
+                key,
+            })
+            .collect()
+    };
     MemberFiles {
         active_dir: PathBuf::from("members/active"),
-        incoming_dir: PathBuf::from("members/incoming"),
-        active,
-        incoming,
+        active: located("members/active", active),
+        incoming: located("members/incoming", incoming),
         active_set: Ok(()),
         all_set: Ok(()),
     }

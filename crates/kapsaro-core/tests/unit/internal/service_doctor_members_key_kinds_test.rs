@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use super::{check_members_key_kinds, MemberFiles};
+use super::{check_members_key_kinds, MemberFile, MemberFiles};
 use crate::crypto::kem::{generate_keypair, KemKeyKind};
 use crate::crypto::sign::{derive_signing_key, generate_signing_key_seed, SigKeyKind};
 use crate::format::kem_key::encode_kem_public_key;
@@ -43,9 +43,14 @@ fn files(active: Vec<PublicKey>, all_verified: bool) -> MemberFiles {
         true => Ok(()),
         false => Err(Blockers::none()),
     };
+    let active = (active.into_iter())
+        .map(|key| MemberFile {
+            path: PathBuf::from("members/active").join(&key.protected.subject_handle),
+            key,
+        })
+        .collect();
     MemberFiles {
         active_dir: PathBuf::from("members/active"),
-        incoming_dir: PathBuf::from("members/incoming"),
         active,
         incoming: Vec::new(),
         active_set: set.clone(),

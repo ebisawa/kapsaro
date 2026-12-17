@@ -36,44 +36,43 @@ use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 pub(super) struct MemberFiles {
     /// Where members/active stands, for a finding that names it.
     pub(super) active_dir: PathBuf,
-    /// Where members/incoming stands, for a finding that names one of its files.
-    pub(super) incoming_dir: PathBuf,
-    pub(super) active: Vec<PublicKey>,
-    pub(super) incoming: Vec<PublicKey>,
+    pub(super) active: Vec<MemberFile>,
+    pub(super) incoming: Vec<MemberFile>,
     /// Complete when every active file verified; the blockers otherwise.
     pub(super) active_set: Gate<()>,
     /// Complete when every active and incoming file verified.
     pub(super) all_set: Gate<()>,
 }
 
+/// One member file that verified, where its directory's listing found it.
+pub(super) struct MemberFile {
+    pub(super) path: PathBuf,
+    pub(super) key: PublicKey,
+}
+
 impl MemberFiles {
     pub(super) fn roster(&self) -> MemberRoster {
         MemberRoster {
-            active: self.active.iter().map(build_roster_member).collect(),
-            incoming: self.incoming.iter().map(build_roster_member).collect(),
+            active: self.active_keys().map(build_roster_member).collect(),
+            incoming: self.incoming_keys().map(build_roster_member).collect(),
         }
     }
 
-    fn verified(&self) -> impl Iterator<Item = &PublicKey> {
+    pub(super) fn active_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.active.iter().map(|file| &file.key)
+    }
+
+    pub(super) fn incoming_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.incoming.iter().map(|file| &file.key)
+    }
+
+    fn verified(&self) -> impl Iterator<Item = &MemberFile> {
         self.active.iter().chain(&self.incoming)
     }
 
-    /// Every member file that verified, with where it stands; members.files
-    /// verified that each file is named after the handle it carries.
-    fn locate_verified(&self) -> impl Iterator<Item = (PathBuf, &PublicKey)> {
-        locate_member_files(&self.active_dir, &self.active)
-            .chain(locate_member_files(&self.incoming_dir, &self.incoming))
+    fn verified_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.verified().map(|file| &file.key)
     }
-}
-
-fn locate_member_files<'a>(
-    dir: &'a Path,
-    keys: &'a [PublicKey],
-) -> impl Iterator<Item = (PathBuf, &'a PublicKey)> {
-    (keys.iter()).map(move |key| {
-        let name = format!("{}.json", key.protected.subject_handle);
-        (dir.join(name), key)
-    })
 }
 
 /// Name a verified member and the fingerprint `kapsaro member show` prints for them.
@@ -118,7 +117,6 @@ pub(super) fn check_members_files(
         Err(error) => return log.record_gate(build_uninspectable_members_check(&error), None),
     };
     let active_dir = active.dir_path().to_path_buf();
-    let incoming_dir = incoming.dir_path().to_path_buf();
     if active.names().is_empty() && incoming.names().is_empty() {
         let subject = DoctorSubject::General("members".to_string());
         let message = "members/active and members/incoming hold no member file";
@@ -130,7 +128,6 @@ pub(super) fn check_members_files(
     all_failures.extend(incoming.failures.iter().cloned());
     Ok(MemberFiles {
         active_dir,
-        incoming_dir,
         active_set: completeness(active.failures),
         all_set: completeness(all_failures),
         active: active.verified,
@@ -160,7 +157,7 @@ pub(super) fn build_uninspectable_members_check(error: &Error) -> DoctorCheck {
 /// not, the issue that stopped it: its own, or the file finding another check
 /// made about it.
 struct DocumentReading {
-    verified: Vec<PublicKey>,
+    verified: Vec<MemberFile>,
     failures: Vec<Blockers>,
 }
 
@@ -182,9 +179,9 @@ fn verify_member_documents(
             continue;
         }
         match verify_member_document(documents, name, &path) {
-            Ok(public_key) => {
-                log.record(build_valid_member_file_check(&path, &public_key));
-                reading.verified.push(public_key);
+            Ok(key) => {
+                log.record(build_valid_member_file_check(&path, &key));
+                reading.verified.push(MemberFile { path, key });
             }
             Err((message, error)) => {
                 let check = build_invalid_member_file_check(
@@ -259,11 +256,11 @@ pub(super) fn check_members_unique(log: &mut DoctorCheckLog, files: &MemberFiles
     if let Err(blockers) = &files.all_set {
         return log.record_blocked(CheckId::MembersUnique, subject, blockers.clone());
     }
-    let mut seen: BTreeMap<&str, PathBuf> = BTreeMap::new();
-    for (path, public_key) in files.locate_verified() {
-        let kid = public_key.protected.kid.as_str();
-        if let Some(previous) = seen.insert(kid, path.clone()) {
-            let check = build_duplicate_kid_check(kid, &previous, &path);
+    let mut seen: BTreeMap<&str, &Path> = BTreeMap::new();
+    for file in files.verified() {
+        let kid = file.key.protected.kid.as_str();
+        if let Some(previous) = seen.insert(kid, &file.path) {
+            let check = build_duplicate_kid_check(kid, previous, &file.path);
             return log.record_gate(check, None);
         }
     }
@@ -371,7 +368,7 @@ fn judge_keystore_standing(
     handle: Option<&str>,
 ) -> ReaderRole {
     let subject = DoctorSubject::General("reader".to_string());
-    let listed = |keys: &[PublicKey]| keys.iter().any(|key| key.protected.kid == kid);
+    let listed = |files: &[MemberFile]| files.iter().any(|file| file.key.protected.kid == kid);
     let (kind, role) = if listed(&files.active) {
         let message = "The reader is an active member";
         log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
@@ -423,7 +420,7 @@ pub(super) fn check_members_incoming(
         let _: Gate<()> = log.record_blocked(CheckId::MembersIncoming, subject, blockers.clone());
         return;
     }
-    let pending: Vec<String> = (files.incoming.iter())
+    let pending: Vec<String> = (files.incoming_keys())
         .filter(|key| Some(key.protected.kid.as_str()) != reader_kid)
         .map(|key| key.protected.subject_handle.clone())
         .collect();
@@ -453,7 +450,8 @@ pub(super) fn check_members_expiry(
     reader_kid: Option<&str>,
 ) {
     let now = OffsetDateTime::now_utc();
-    let others = (files.verified()).filter(|key| Some(key.protected.kid.as_str()) != reader_kid);
+    let others =
+        (files.verified_keys()).filter(|key| Some(key.protected.kid.as_str()) != reader_kid);
     for public_key in others {
         let handle = &public_key.protected.subject_handle;
         let status = check_key_expiry(&public_key.protected.expires_at, now);
@@ -508,7 +506,7 @@ pub(super) fn build_member_expiry_check(
 
 /// members.github: whether each member's GitHub binding matches the account.
 pub(super) fn check_members_github(log: &mut DoctorCheckLog, files: &MemberFiles) {
-    for public_key in files.verified() {
+    for public_key in files.verified_keys() {
         let handle = &public_key.protected.subject_handle;
         let check = match has_github_binding(public_key) {
             false => build_missing_github_binding_check(handle),
@@ -603,7 +601,7 @@ pub(super) const MEMBER_SIG_REPORT: MemberKeyKindReport = MemberKeyKindReport {
 /// whole team is called hybrid only when every active file verified.
 pub(super) fn check_members_key_kinds(log: &mut DoctorCheckLog, files: &MemberFiles) {
     let all_verified = files.active_set.is_ok();
-    if let Ok(suites) = WrapSuiteSet::from_public_keys(files.active.iter()) {
+    if let Ok(suites) = WrapSuiteSet::from_public_keys(files.active_keys()) {
         let census = KeyKindCensus {
             fully_hybrid: suites.is_fully_hybrid(),
             traditional_members: suites.x25519_recipients(),
@@ -614,7 +612,7 @@ pub(super) fn check_members_key_kinds(log: &mut DoctorCheckLog, files: &MemberFi
             all_verified,
         ));
     }
-    if let Ok(kinds) = SigKindSet::from_public_keys(files.active.iter()) {
+    if let Ok(kinds) = SigKindSet::from_public_keys(files.active_keys()) {
         let census = KeyKindCensus {
             fully_hybrid: kinds.is_fully_hybrid(),
             traditional_members: kinds.ed25519_members(),
@@ -659,7 +657,7 @@ pub(super) fn index_active_members(
     if !stopped.is_empty() {
         return Err(Blockers::merge(stopped));
     }
-    let index = (files.active.iter()).map(|key| (key.protected.kid.clone(), key.clone()));
+    let index = (files.active_keys()).map(|key| (key.protected.kid.clone(), key.clone()));
     Ok(index.collect())
 }
 

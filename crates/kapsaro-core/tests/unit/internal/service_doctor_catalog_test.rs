@@ -178,6 +178,17 @@ fn test_check_ids_are_unique_and_prefixed_by_their_area() {
     }
 }
 
+/// A check line says which check it is about by its name alone, so every
+/// check has one and no two checks share it.
+#[test]
+fn test_check_names_are_present_and_unique() {
+    let names: BTreeSet<&str> = CheckId::ALL.iter().map(|check| check.name()).collect();
+    assert_eq!(names.len(), CheckId::ALL.len());
+    for check in CheckId::ALL {
+        assert!(!check.name().trim().is_empty(), "{check}");
+    }
+}
+
 /// No check rests on itself through its prerequisites, so every check has
 /// an order to run in.
 #[test]

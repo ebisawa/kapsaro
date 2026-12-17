@@ -794,8 +794,7 @@ fn test_doctor_json_env_key_reads_as_the_keys_member() {
     assert_eq!(report["reader"]["member_handle"], TEST_MEMBER_HANDLE);
     assert!(find_checks(&report, "key.member").iter().any(|check| {
         check["result"] == "not_applicable"
-            && check["message"]
-                == "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used"
+            && check["message"] == "Active key skipped because KAPSARO_PRIVATE_KEY is set"
     }));
     let trust_store = find_checks(&report, "device.trust_store")[0];
     assert_eq!(trust_store["result"], "ok", "{trust_store:#}");

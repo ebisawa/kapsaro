@@ -120,6 +120,44 @@ impl CheckId {
         }
     }
 
+    /// The short name a check line's summary uses when its own message cannot
+    /// say which check it is.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::DeviceHome => "Local state root",
+            Self::DeviceFiles => "Local state permissions",
+            Self::DeviceConfig => "Configuration",
+            Self::DeviceResidue => "Unfinished writes",
+            Self::DeviceTrustStore => "Local trust store",
+            Self::DeviceStrict => "Strict key checking",
+            Self::KeyKeystore => "Keystore",
+            Self::KeyMember => "Active key",
+            Self::KeyPair => "Key pair",
+            Self::KeyEnv => "Environment key",
+            Self::KeyExpiry => "Key expiry",
+            Self::WorkspaceTarget => "Workspace selection",
+            Self::WorkspaceFiles => "Global workspace permissions",
+            Self::WorkspaceLayout => "Workspace layout",
+            Self::WorkspaceGitless => "Git repository",
+            Self::MembersFiles => "Member files",
+            Self::MembersUnique => "Unique key IDs",
+            Self::MembersPresent => "Active members",
+            Self::MembersReader => "Your membership",
+            Self::MembersIncoming => "Incoming members",
+            Self::MembersExpiry => "Member key expiry",
+            Self::MembersApproval => "Member key approvals",
+            Self::MembersGithub => "GitHub bindings",
+            Self::MembersKeyKinds => "Member key kinds",
+            Self::SecretsListing => "Secrets directory",
+            Self::StoreIntegrity => "Store integrity",
+            Self::StoreSigner => "Store signer",
+            Self::StoreRecipients => "Store recipients",
+            Self::StoreReader => "Store access",
+            Self::StoreDisclosure => "Disclosure history",
+            Self::StoreAlgorithms => "Store algorithms",
+        }
+    }
+
     /// The area the check belongs to, which its id prefix names.
     pub fn area(self) -> DoctorArea {
         match self {

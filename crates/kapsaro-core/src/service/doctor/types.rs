@@ -184,12 +184,11 @@ impl DoctorCheck {
     /// A check that did not run because a prerequisite found what it would
     /// read unusable.
     pub(crate) fn blocked(id: CheckId, subject: DoctorSubject, blockers: Blockers) -> Self {
-        let mut check = Self::with_outcome(
-            id,
-            CheckOutcome::NotChecked,
-            subject,
-            "Not run: a check it depends on found a problem first",
+        let message = format!(
+            "{} not checked: a check it depends on found a problem first",
+            id.name()
         );
+        let mut check = Self::with_outcome(id, CheckOutcome::NotChecked, subject, message);
         check.blocked_by = Some(blockers.0);
         check
     }

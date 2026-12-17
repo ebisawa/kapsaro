@@ -527,11 +527,11 @@ pub(super) fn check_key_env(
     let subject = DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".to_string());
     match ci {
         DoctorCiReadiness::Inactive => {
-            let check = DoctorCheck::not_applicable(
-                CheckId::KeyEnv,
-                subject,
-                "Skipped because KAPSARO_PRIVATE_KEY is not set",
+            let message = format!(
+                "{} skipped because KAPSARO_PRIVATE_KEY is not set",
+                CheckId::KeyEnv.name()
             );
+            let check = DoctorCheck::not_applicable(CheckId::KeyEnv, subject, message);
             log.record_gate(check, None)
         }
         DoctorCiReadiness::Active {
@@ -571,7 +571,7 @@ pub(super) fn build_unused_keystore_checks() -> Vec<DoctorCheck> {
             DoctorCheck::not_applicable(
                 id,
                 DoctorSubject::General("keystore".to_string()),
-                "The key comes from KAPSARO_PRIVATE_KEY, so the keystore is not used",
+                format!("{} skipped because KAPSARO_PRIVATE_KEY is set", id.name()),
             )
         })
         .collect()

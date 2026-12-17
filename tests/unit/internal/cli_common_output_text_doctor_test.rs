@@ -917,7 +917,7 @@ fn test_doctor_text_verbose_lists_each_check_once() {
     for check in &parts.checks {
         let listed = output
             .lines()
-            .filter(|line| line.ends_with(check.id.as_str()))
+            .filter(|line| line.contains(check.message.as_str()))
             .count();
         assert_eq!(listed, 1, "{} in:\n{output}", check.id);
     }
@@ -1116,7 +1116,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             DoctorCheck::not_applicable(
                 CheckId::KeyEnv,
                 DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".into()),
-                "Skipped because KAPSARO_PRIVATE_KEY is not set",
+                "Environment key skipped because KAPSARO_PRIVATE_KEY is not set",
             ),
         ),
     ];
@@ -1129,16 +1129,16 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             "\u{2713} Ready   You can read and write secrets in ./.kapsaro",
             "",
             "  \u{2713} Your key      alice \u{b7} expires 2027-12-16, in 365 days",
-            "      \u{2713} Active key pair can be loaded                             key.pair",
-            "      \u{2013} Skipped because KAPSARO_PRIVATE_KEY is not set            key.env",
+            "      \u{2713} Active key pair can be loaded",
+            "      \u{2013} Environment key skipped because KAPSARO_PRIVATE_KEY is not set",
             "  \u{2713} Workspace     ./.kapsaro",
-            "      \u{2713} Workspace resolved from auto-detection \u{b7} .kapsaro         workspace.target",
+            "      \u{2713} Workspace resolved from auto-detection \u{b7} .kapsaro",
             "  \u{2713} Members       1 active",
-            "      \u{2713} Key has sufficient validity \u{b7} alice                       members.expiry",
+            "      \u{2713} Key has sufficient validity \u{b7} alice",
             "  \u{2713} Secrets       1 store \u{b7} every member can read it",
-            "      \u{2713} Store reads and its signature is valid \u{b7} secrets/default.kvenc  store.integrity",
+            "      \u{2713} Store reads and its signature is valid \u{b7} secrets/default.kvenc",
             "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
-            "      \u{2713} Local state entries are owner-only                        device.files",
+            "      \u{2713} Local state entries are owner-only",
             "",
             "  Paths",
             "  workspace     /home/alice/src/app/.kapsaro   found from current directory",

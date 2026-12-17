@@ -228,8 +228,7 @@ fn build_not_shared_wording(context: &WordingContext<'_>, stores: &[String]) -> 
 }
 
 /// A wrap no recipient key of its kind can open is refused like a damaged
-/// store: the last trusted version has to come back. The detail names the
-/// kid and both kinds.
+/// store: the last trusted version has to come back.
 fn build_wrap_mismatch_wording(context: &WordingContext<'_>, store: &str) -> IssueWording {
     let title = format!(
         "{} has a wrap that doesn't fit its recipient's key",

@@ -114,7 +114,7 @@ pub(super) fn check_members_approval(
     };
     let incoming = input.role == ReaderRole::Incoming;
     let asks = !incoming && !input.strict.skips_review();
-    let judgment = judge_member_keys(input.files.active_keys(), input, known_keys, asks);
+    let judgment = evaluate_member_keys(input.files.active_keys(), input, known_keys, asks);
     match (
         judgment.unapproved.is_empty() && judgment.conflicting.is_empty(),
         incoming,
@@ -161,7 +161,7 @@ fn record_nothing_held(
 /// it. A conflict stops a read whoever holds the key, the reader included;
 /// a missing approval is asked about only for keys a read does not take for
 /// the reader's own, and only when reads ask at all.
-fn judge_member_keys<'a>(
+fn evaluate_member_keys<'a>(
     active: impl Iterator<Item = &'a PublicKey>,
     input: &ApprovalInput<'_>,
     known_keys: &[KnownKey],

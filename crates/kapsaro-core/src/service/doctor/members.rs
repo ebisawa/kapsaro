@@ -356,12 +356,12 @@ pub(super) fn check_members_reader(
         log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
         return ReaderRole::Ci;
     }
-    judge_keystore_standing(log, files, kid, reader.handle)
+    evaluate_keystore_standing(log, files, kid, reader.handle)
 }
 
 /// Where a reader with their own key stands: listed as active, waiting in
 /// members/incoming, or in neither list once every file was read.
-fn judge_keystore_standing(
+fn evaluate_keystore_standing(
     log: &mut DoctorCheckLog,
     files: &MemberFiles,
     kid: &str,

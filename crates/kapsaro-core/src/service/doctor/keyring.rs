@@ -7,7 +7,7 @@
 use crate::crypto::sign::SigPublicKey;
 use crate::feature::trust::judgment::{SelfTrustSet, TrustIdentity};
 use crate::io::keystore::access::KeystoreAccess;
-use crate::model::identity::MemberHandle;
+use crate::model::identity::{Kid, MemberHandle};
 use crate::service::key::EnvironmentKeyIdentity;
 use crate::Result;
 
@@ -82,11 +82,16 @@ impl ReaderKeyring {
         self.self_trust.contains_identity(identity)
     }
 
+    /// The kid of the wrap the store addresses to the reader's handle.
+    pub(super) fn wrap_kid<'a>(&self, store: &'a StoreReading) -> Option<&'a Kid> {
+        store.wraps.self_wrap_kid(&self.handle)
+    }
+
     /// Whether a read finds a key of the reader's for the wrap the store
     /// addresses to them: the key they read with, or another key their
     /// keystore holds. The key is not unlocked here; its file is only read.
     pub(super) fn opens(&self, store: &StoreReading) -> bool {
-        let Some(kid) = store.wraps.self_wrap_kid(&self.handle) else {
+        let Some(kid) = self.wrap_kid(store) else {
             return false;
         };
         if kid.as_str() == self.kid {

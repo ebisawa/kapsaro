@@ -4,7 +4,7 @@
 //! store.reader: whether the reader can read each store.
 //! Decides from the reader's place among the recipients and what the checks it rests on found.
 
-use super::super::approval::ApprovalReading;
+use super::super::approval::{ApprovalReading, StoreHold};
 use super::super::catalog::CheckId;
 use super::super::finding::SecretIssue;
 use super::super::keyring::ReaderKeyring;
@@ -62,7 +62,12 @@ pub(in crate::service::doctor) fn check_store_reader(
         }
         (Ok(()), Ok(()), Ok(reader), Ok(()), Ok(approval)) => (reader, approval),
     };
-    if !reader.opens(store) {
+    // A key of the reader's that a read stops at cannot open the wrap either,
+    // so the store points at that key rather than at being unshared.
+    let wrap_held = reader
+        .wrap_kid(store)
+        .is_some_and(|kid| approval.holds_key(kid.as_str()));
+    if !wrap_held && !reader.opens(store) {
         log.record(build_unlisted_reader_check(
             store,
             recipients,
@@ -71,7 +76,7 @@ pub(in crate::service::doctor) fn check_store_reader(
         ));
         return StoreReach::Unreadable;
     }
-    record_approval_hold(log, store, approval)
+    record_approval_hold(log, store, approval.find_store_hold(store))
 }
 
 /// A store that does not list the reader. An active member it leaves out
@@ -98,9 +103,9 @@ fn build_unlisted_reader_check(
 fn record_approval_hold(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
-    approval: &ApprovalReading,
+    hold: Option<StoreHold>,
 ) -> StoreReach {
-    let Some(hold) = approval.find_store_hold(store) else {
+    let Some(hold) = hold else {
         let message = "The reader can read the store";
         log.record(DoctorCheck::ok(
             CheckId::StoreReader,

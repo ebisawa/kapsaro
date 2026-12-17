@@ -72,6 +72,11 @@ impl ApprovalReading {
         })
     }
 
+    /// Whether a read stops at the key `kid` names.
+    pub(super) fn holds_key(&self, kid: &str) -> bool {
+        self.holds.iter().any(|hold| hold.kid == kid)
+    }
+
     fn hold(&mut self, kids: impl IntoIterator<Item = String>, issue: usize, prompted: bool) {
         let holds = kids.into_iter().map(|kid| ApprovalHold {
             kid,

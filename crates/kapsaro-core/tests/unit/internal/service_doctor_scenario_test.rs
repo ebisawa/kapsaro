@@ -30,7 +30,7 @@ use super::secrets::{
 use super::service_doctor_fixtures::{
     assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
     kid_of, member_key, reader_keyring, relabel_wrap_suite, run, scene_with_former_signer,
-    scene_with_listed_signer_key, Scene,
+    scene_with_listed_second_key, scene_with_listed_signer_key, Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
@@ -1718,4 +1718,27 @@ fn test_former_key_signer_is_rewrapped_only_while_the_keystore_vouches_for_it() 
         })
         .unwrap_or_else(|| panic!("{:#?}", broken.issues()));
     assert!(refused.actions.is_empty());
+}
+
+/// A store wrapped for a key of the reader's that their keystore cannot read
+/// is held up by that key, which members.approval reports, rather than left
+/// unshared with the reader.
+#[test]
+fn test_store_wrapped_for_an_unreadable_key_of_the_reader_points_at_that_key() {
+    let (scene, _) = scene_with_listed_second_key(BOB, true);
+
+    let report = scene.run(BOB);
+
+    assert!(is_blocked(&report, CheckId::StoreReader));
+    let shared = |issue: &&DoctorIssue| {
+        matches!(
+            issue.kind,
+            DoctorIssueKind::Secrets(SecretIssue::ReaderNotRecipient { .. })
+        ) || issue
+            .actions
+            .iter()
+            .any(|action| matches!(action, DoctorAction::Ask { .. }))
+    };
+    assert_eq!(report.issues().iter().find(shared), None);
+    assert_prerequisites_honored(&report);
 }

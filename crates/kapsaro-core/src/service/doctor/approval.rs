@@ -57,11 +57,8 @@ impl ApprovalReading {
     /// What holds up a read of `store`: the keys it is signed or encrypted
     /// with that the record lacks or names under another handle.
     pub(super) fn find_store_hold(&self, store: &StoreReading) -> Option<StoreHold> {
-        let named = |kid: &str| {
-            store.proof.kid == kid || store.recipient_kids().iter().any(|named| named == kid)
-        };
         let holds: Vec<&ApprovalHold> = (self.holds.iter())
-            .filter(|hold| named(&hold.kid))
+            .filter(|hold| store.names_key(&hold.kid))
             .collect();
         if holds.is_empty() {
             return None;
@@ -261,18 +258,13 @@ fn collect_held_stores(
     stores: &[StoreReading],
     reader_kid: Option<&str>,
 ) -> Vec<String> {
-    let unapproved = |kid: &str| members.iter().any(|member| member.kid == kid);
-    let lists_reader = |store: &&StoreReading| {
-        store
-            .recipient_kids()
-            .iter()
-            .any(|kid| Some(kid.as_str()) == reader_kid)
+    let Some(reader_kid) = reader_kid else {
+        return Vec::new();
     };
+    let holds = |store: &&StoreReading| (members.iter()).any(|member| store.names_key(&member.kid));
     (stores.iter())
-        .filter(lists_reader)
-        .filter(|store| {
-            unapproved(&store.proof.kid) || store.recipient_kids().iter().any(|kid| unapproved(kid))
-        })
+        .filter(|store| store.lists_recipient(reader_kid))
+        .filter(holds)
         .map(|store| store.name.clone())
         .collect()
 }

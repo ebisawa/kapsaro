@@ -52,6 +52,12 @@ impl StoreReading {
             .iter()
             .any(|recipient| recipient == kid)
     }
+
+    /// Whether the store is signed with or encrypted for the key `kid`
+    /// names, which a read of it judges either way.
+    pub(super) fn names_key(&self, kid: &str) -> bool {
+        self.proof.kid == kid || self.lists_recipient(kid)
+    }
 }
 
 /// Load the store, verify its signature, and take its recipients and the

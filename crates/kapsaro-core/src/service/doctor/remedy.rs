@@ -121,7 +121,9 @@ fn derive_incoming_actions(
 }
 
 fn derive_secret_actions(issue: &SecretIssue, context: &RemedyContext<'_>, list: &mut ActionList) {
-    if let SecretIssue::StoreDamaged { path, .. } = issue {
+    if let SecretIssue::StoreDamaged { path, .. } | SecretIssue::WrapSuiteMismatch { path, .. } =
+        issue
+    {
         let words = ["git", "log", "--oneline", "--"];
         list.find(context.options.build_path_command(&words, path));
         return;

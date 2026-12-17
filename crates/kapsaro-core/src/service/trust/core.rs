@@ -23,17 +23,16 @@ use crate::feature::trust::judgment::{
 };
 use crate::feature::trust::known_keys::{add_known_key, KnownKeyIdentity};
 use crate::feature::trust::recipient_sets::{
-    collect_wrap_algs, encrypted_content_recipient_evidence, enforce_wrap_algs_match_members,
-    file_recipient_evidence, find_recipient_handle_mismatch, is_self_only_recipient_set,
-    judge_recipient_set, kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet,
-    RecipientSetJudgment, WrapAlgEntry,
+    collect_wrap_algs, enforce_wrap_algs_match_members, file_recipient_evidence,
+    find_recipient_handle_mismatch, is_self_only_recipient_set, judge_recipient_set,
+    kv_recipient_evidence, upsert_recipient_set, ArtifactRecipientSet, RecipientSetJudgment,
+    WrapAlgEntry,
 };
 use crate::feature::trust::signer_keys::document_signer_kid;
 use crate::feature::trust::store_mutation::{TrustStoreMutation, TrustStoreState};
 use crate::feature::verify::public_key::{
     verify_public_key_for_verification_context, WORKSPACE_ACTIVE_MEMBER_READ_TRUST_CONTEXT,
 };
-use crate::format::content::EncContent;
 use crate::io::keystore::access::{build_local_keystore_capability_error, KeystoreAccess};
 use crate::io::trust::paths::{get_trust_store_file_path, TRUST_DIR_NAME};
 use crate::io::trust::store::{
@@ -1660,16 +1659,6 @@ impl RecipientSetSubject {
         let wrap_algs = collect_wrap_algs(&document.document().wrap.wrap)?;
         kv_recipient_evidence(document.document())
             .and_then(|evidence| Self::from_inner(evidence.recipient_set, wrap_algs))
-    }
-
-    /// The subject of encrypted content whose signature the caller verified.
-    pub(crate) fn from_content(content: &EncContent) -> Result<Self> {
-        let wrap_algs = match content {
-            EncContent::FileEnc(file) => collect_wrap_algs(&file.parse()?.protected.wrap)?,
-            EncContent::KvEnc(kv) => collect_wrap_algs(&kv.parse()?.wrap().wrap)?,
-        };
-        let evidence = encrypted_content_recipient_evidence(content)?;
-        Self::from_inner(evidence.recipient_set, wrap_algs)
     }
 
     fn from_kv_mutation(

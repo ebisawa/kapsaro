@@ -5,12 +5,12 @@
 //! per situation: the check id, the result a reader sees, and the area the
 //! finding belongs to. Every check id appears at least once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::approval::{check_members_approval, ApprovalInput};
+use super::approval::{check_members_approval, ApprovalInput, ApprovalReading};
 use super::catalog::CheckId;
 use super::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use super::device::residue::{build_no_residue_check, build_residue_check, build_unsearched_check};
@@ -39,8 +39,8 @@ use super::reader::{DoctorKeySource, ReaderRole};
 use super::secrets::{
     build_damaged_store_check, build_disclosure_check, build_recipient_checks,
     build_signature_alg_check, build_signer_check, build_skipped_entry_check,
-    build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, ReadJudge,
-    StoreReaderInput,
+    build_unlisted_secrets_check, build_wrap_suite_check, check_store_reader, RecipientFindings,
+    StoreReaderInput, StoreReading,
 };
 use super::service_doctor_fixtures::{env_identity, kid_of, member_key, Scene};
 use super::types::{Blockers, CheckOutcome, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -64,7 +64,6 @@ use crate::io::workspace::members::MemberStatus;
 use crate::model::identity::MemberHandle;
 use crate::model::public_key::PublicKey;
 use crate::service::config::LocalStateSession;
-use crate::service::trust::KnownKeyReview;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::permission::{
     LocalStateAncestryScan, PermissionViolation, PermissionViolationKind,
@@ -1022,9 +1021,28 @@ fn store_rows() -> Vec<Row> {
         artifact_recipient_handle: ALICE.to_string(),
         active_member_handle: BOB.to_string(),
     };
-    let recipients = |mismatch: Option<&RecipientHandleMismatch>, missing, stale| {
-        only(build_recipient_checks(STORE, mismatch, missing, stale))
+    let recipients = |label: Option<&RecipientHandleMismatch>, missing, stale| {
+        let findings = RecipientFindings {
+            label,
+            wrap: None,
+            missing,
+            stale,
+        };
+        only(build_recipient_checks(STORE, findings))
     };
+    let wrap_error = Error::build_verification_error(
+        "E_WRAP_ALG_MISMATCH".to_string(),
+        "Wrap algorithm does not match the KEM key".to_string(),
+    );
+    let mismatched_wrap = only(build_recipient_checks(
+        STORE,
+        RecipientFindings {
+            label: None,
+            wrap: Some((path, &wrap_error)),
+            missing: Vec::new(),
+            stale: Vec::new(),
+        },
+    ));
     let suites = WrapSuiteSet::new(Vec::new());
     let id = |id, grade| (id, grade, SECRETS);
     vec![
@@ -1079,6 +1097,11 @@ fn store_rows() -> Vec<Row> {
             recipients(Some(&label), Vec::new(), Vec::new()),
         ),
         row(
+            "recipients: a wrap does not fit its member's key",
+            id(CheckId::StoreRecipients, MustFix),
+            mismatched_wrap,
+        ),
+        row(
             "disclosure: history empty",
             id(CheckId::StoreDisclosure, Clean),
             build_disclosure_check(STORE, 0),
@@ -1106,11 +1129,29 @@ fn store_rows() -> Vec<Row> {
 struct ReaderSetup {
     source: DoctorKeySource,
     reader: &'static str,
-    /// Whether the read rules know the active members; without them a read
-    /// is refused outright.
-    members_known: bool,
-    review: KnownKeyReview,
+    /// Whether the reader approved every other member's key.
+    approved: bool,
+    strict: DoctorStrictKeyChecking,
     blocked: bool,
+}
+
+/// The keys members.approval finds a read stops at, for a reader who has
+/// approved nobody.
+fn judge_unapproved(setup: &ReaderSetup, store: StoreReading) -> Gate<ApprovalReading> {
+    let files = member_files(vec![key(ALICE), key(BOB)], Vec::new());
+    let reader_kid = kid_of(setup.reader);
+    let stores = [store];
+    let input = ApprovalInput {
+        files: &files,
+        role: ReaderRole::Active,
+        owner: Some(setup.reader),
+        reader_kid: Some(&reader_kid),
+        source: setup.source,
+        strict: &setup.strict,
+        approvals: &Ok(None),
+        stores: &stores,
+    };
+    check_members_approval(&mut DoctorCheckLog::new(), &input)
 }
 
 fn store_reader_row(
@@ -1120,22 +1161,17 @@ fn store_reader_row(
     setup: ReaderSetup,
 ) -> Row {
     let store = scene.read_store("default");
-    let by_kid: BTreeMap<String, PublicKey> = match setup.members_known {
-        true => [ALICE, BOB]
-            .map(|member| (kid_of(member), key(member)))
-            .into(),
-        false => BTreeMap::new(),
+    let approval = match setup.approved {
+        true => Ok(ApprovalReading::default()),
+        false => judge_unapproved(&setup, scene.read_store("default")),
     };
     let kid = kid_of(setup.reader);
-    let judge = ReadJudge::build((setup.reader, &kid), &by_kid, None, setup.review);
     let role = Ok(ReaderRole::Active);
-    let approval = Ok(());
     let input = StoreReaderInput {
         source: setup.source,
         reader_kid: Some(&kid),
         role: &role,
         approval: &approval,
-        judge: Ok(&judge),
     };
     let signer: Gate<()> = match setup.blocked {
         true => Err(Blockers::none()),
@@ -1149,14 +1185,14 @@ fn store_reader_row(
 
 fn store_reader_rows() -> Vec<Row> {
     use DoctorKeySource::{Environment, Keystore};
-    use KnownKeyReview::{Required, Skipped};
+    use DoctorStrictKeyChecking::{Disabled, Enabled};
     let scene = Scene::new(&[ALICE, BOB, CAROL]);
     scene.write_store("default", ALICE, &[ALICE, BOB]);
-    let setup = |source, reader, members_known, review, blocked| ReaderSetup {
+    let setup = |source, reader, approved, strict, blocked| ReaderSetup {
         source,
         reader,
-        members_known,
-        review,
+        approved,
+        strict,
         blocked,
     };
     vec![
@@ -1164,49 +1200,43 @@ fn store_reader_rows() -> Vec<Row> {
             &scene,
             "reader: reads the store",
             Clean,
-            setup(Keystore, ALICE, true, Required, false),
+            setup(Keystore, ALICE, true, Enabled, false),
         ),
         store_reader_row(
             &scene,
-            "reader: reads after approving at the prompt",
-            Clean,
-            setup(Keystore, BOB, true, Required, false),
+            "reader: approves the signer's key at the prompt first",
+            NotChecked,
+            setup(Keystore, BOB, false, Enabled, false),
         ),
         store_reader_row(
             &scene,
             "reader: runner reads without review",
             Clean,
-            setup(Environment, BOB, true, Skipped, false),
+            setup(Environment, BOB, false, Disabled, false),
         ),
         store_reader_row(
             &scene,
             "reader: runner cannot approve at the prompt",
-            MustFix,
-            setup(Environment, BOB, true, Required, false),
+            NotChecked,
+            setup(Environment, BOB, false, Enabled, false),
         ),
         store_reader_row(
             &scene,
             "reader: not a recipient",
             ToDo,
-            setup(Keystore, CAROL, true, Required, false),
+            setup(Keystore, CAROL, true, Enabled, false),
         ),
         store_reader_row(
             &scene,
             "reader: runner not a recipient",
             MustFix,
-            setup(Environment, CAROL, true, Required, false),
-        ),
-        store_reader_row(
-            &scene,
-            "reader: read refused",
-            MustFix,
-            setup(Keystore, BOB, false, Required, false),
+            setup(Environment, CAROL, true, Enabled, false),
         ),
         store_reader_row(
             &scene,
             "reader: a check it rests on found a problem",
             NotChecked,
-            setup(Keystore, ALICE, true, Required, true),
+            setup(Keystore, ALICE, true, Enabled, true),
         ),
     ]
 }

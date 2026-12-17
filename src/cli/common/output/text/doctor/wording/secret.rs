@@ -52,7 +52,7 @@ pub(super) fn build_secret_wording(
         }
         SecretIssue::ReaderNotRecipient { stores } => build_not_shared_wording(context, stores),
         SecretIssue::EnvKeyNotRecipient { stores } => build_env_key_wording(context, stores),
-        SecretIssue::ReadRefused { stores } => build_refused_wording(context, stores),
+        SecretIssue::WrapSuiteMismatch { store, .. } => build_wrap_mismatch_wording(context, store),
     }
 }
 
@@ -227,20 +227,18 @@ fn build_not_shared_wording(context: &WordingContext<'_>, stores: &[String]) -> 
     }
 }
 
-/// Stores a read refuses whatever the reader approves; the detail names the
-/// rule.
-fn build_refused_wording(context: &WordingContext<'_>, stores: &[String]) -> IssueWording {
-    let (title, explanation) = match stores {
-        [only] => (
-            format!("kapsaro refuses to read {}", context.store(only)),
-            "Its signer or recipients break a trust rule.",
-        ),
-        _ => (
-            format!("kapsaro refuses to read {} stores", stores.len()),
-            "Their signers or recipients break a trust rule.",
-        ),
-    };
+/// A wrap no recipient key of its kind can open is refused like a damaged
+/// store: the last trusted version has to come back. The detail names the
+/// kid and both kinds.
+fn build_wrap_mismatch_wording(context: &WordingContext<'_>, store: &str) -> IssueWording {
+    let title = format!(
+        "{} has a wrap that doesn't fit its recipient's key",
+        context.store(store)
+    );
     IssueWording::new(title)
-        .explain(explanation)
-        .phrase("refused by a trust rule")
+        .explain("kapsaro refuses to read it until it is restored.")
+        .phrase(format!(
+            "{} has a mismatched wrap",
+            context.store_stem(store)
+        ))
 }

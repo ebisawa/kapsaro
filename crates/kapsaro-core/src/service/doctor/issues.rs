@@ -162,10 +162,6 @@ fn merge_issue(into: &mut DoctorIssueKind, from: &DoctorIssueKind) -> bool {
         | (
             DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient { stores }),
             DoctorIssueKind::Secrets(SecretIssue::EnvKeyNotRecipient { stores: more }),
-        )
-        | (
-            DoctorIssueKind::Secrets(SecretIssue::ReadRefused { stores }),
-            DoctorIssueKind::Secrets(SecretIssue::ReadRefused { stores: more }),
         ) => extend_unique(stores, more),
         (into, from) => *into == *from,
     }

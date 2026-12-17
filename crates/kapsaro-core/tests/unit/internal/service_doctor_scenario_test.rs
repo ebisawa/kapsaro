@@ -11,6 +11,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 
 use super::action::{CommandOptions, DoctorAction};
+use super::approval::ApprovalReading;
 use super::catalog::CheckId;
 use super::ci::DoctorCiReadiness;
 use super::device::build_ancestry_checks;
@@ -27,13 +28,14 @@ use super::secrets::{
     StoreReaderInput,
 };
 use super::service_doctor_fixtures::{
-    assert_prerequisites_honored, assert_single_issue, execute_doctor, is_blocked, kid_of, run,
-    Scene,
+    assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
+    kid_of, member_key, relabel_wrap_suite, run, Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
 use super::{DoctorSelection, DoctorWorkspaceResolution, DoctorWorkspaceSource};
 use crate::error::Error;
+use crate::model::kv_enc::header::KvWrap;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
 use crate::service::doctor::types::CheckOutcome;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
@@ -781,8 +783,7 @@ fn judge_relabeled_store(relabel: (&str, &str)) -> (Vec<DoctorIssue>, Vec<Doctor
         source: DoctorKeySource::Environment,
         reader_kid: Some(&reader_kid),
         role: &Ok(ReaderRole::Ci),
-        approval: &Ok(()),
-        judge: Err(Blockers::none()),
+        approval: &Ok(ApprovalReading::default()),
     };
 
     let signer = check_store_signer(&mut log, &store, &members);
@@ -884,6 +885,57 @@ fn test_unapproved_member_naming_no_store_the_runner_reads_is_to_do() {
         .unwrap_or_else(|| panic!("{:#?}", report.issues()));
     assert_eq!(approval.severity(), Severity::ToDo);
     assert!(approval.actions.is_empty());
+}
+
+/// A wrap whose suite does not fit the key of the member it is addressed to
+/// makes every read refuse the store: store.recipients' must fix alone, and
+/// the reader check rests on it.
+#[test]
+fn test_wrap_suite_that_does_not_fit_the_member_key_is_one_recipients_issue() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(BOB, ALICE);
+    let alice = kid_of(ALICE);
+    let mutate = |wrap: &mut KvWrap| relabel_wrap_suite(wrap, &alice);
+    scene.write_store_with("default", (ALICE, &[ALICE, BOB]), mutate);
+
+    let report = scene.run(BOB);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(
+            kind,
+            DoctorIssueKind::Secrets(SecretIssue::WrapSuiteMismatch { store, .. })
+                if store == "default.kvenc"
+        )
+    });
+    let [reader] = checks_of(&report, CheckId::StoreReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.blocked_by.as_deref(), Some(&issue.checks[..]));
+}
+
+/// An approval record that names an active member's kid under another handle
+/// makes a read refuse every store that key signs or reads: members.approval's
+/// must fix alone, and the reader check rests on it.
+#[test]
+fn test_approval_naming_a_member_key_under_another_handle_is_one_approval_issue() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.record_known_key(BOB, CAROL, &kid_of(ALICE));
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+
+    let report = scene.run(BOB);
+
+    let issue = assert_single_issue(&report, Severity::MustFix, |kind| {
+        *kind
+            == MemberIssue::ApprovalConflict {
+                member: member_key(ALICE),
+                recorded: CAROL.to_string(),
+            }
+            .into()
+    });
+    let [reader] = checks_of(&report, CheckId::StoreReader)[..] else {
+        panic!("{:#?}", report.checks());
+    };
+    assert_eq!(reader.blocked_by.as_deref(), Some(&issue.checks[..]));
 }
 
 /// The request a CLI makes when config.toml cannot be read: the handle

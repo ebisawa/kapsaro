@@ -279,6 +279,12 @@ pub enum MemberIssue {
         members: Vec<DoctorMemberKey>,
         stores: Vec<String>,
     },
+    /// The reader's approval record holds an active member's kid under
+    /// another handle, so reads of the stores naming that key fail.
+    ApprovalConflict {
+        member: DoctorMemberKey,
+        recorded: String,
+    },
 }
 
 impl MemberIssue {
@@ -297,7 +303,8 @@ impl MemberIssue {
             | Self::KeyExpired { .. }
             | Self::KeyExpiryUnknown { .. }
             | Self::GithubVerificationFailed { .. }
-            | Self::ApprovalRequired { .. } => Severity::MustFix,
+            | Self::ApprovalRequired { .. }
+            | Self::ApprovalConflict { .. } => Severity::MustFix,
         }
     }
 
@@ -307,7 +314,8 @@ impl MemberIssue {
             Self::IncomingMembersPending { .. }
             | Self::AwaitingApproval { .. }
             | Self::NotApproved { .. }
-            | Self::ApprovalRequired { .. } => IssueStage::Approval,
+            | Self::ApprovalRequired { .. }
+            | Self::ApprovalConflict { .. } => IssueStage::Approval,
             Self::MembersUninspectable
             | Self::NoActiveMembers { .. }
             | Self::ActiveMemberFileInvalid { .. }
@@ -335,7 +343,8 @@ impl MemberIssue {
             | Self::DuplicateKid { .. }
             | Self::KeyExpiring { .. }
             | Self::KeyExpired { .. }
-            | Self::NotApproved { .. } => false,
+            | Self::NotApproved { .. }
+            | Self::ApprovalConflict { .. } => false,
         }
     }
 }
@@ -382,8 +391,9 @@ pub enum SecretIssue {
     ReaderNotRecipient { stores: Vec<String> },
     /// The key in KAPSARO_PRIVATE_KEY is not a recipient of these stores.
     EnvKeyNotRecipient { stores: Vec<String> },
-    /// A read of these stores is refused by a rule no other issue names.
-    ReadRefused { stores: Vec<String> },
+    /// A store wraps its key for a recipient with a suite that does not fit
+    /// the key kind of the active member the kid names, which a read refuses.
+    WrapSuiteMismatch { store: String, path: PathBuf },
     /// A store records recipients that were removed and may know its values.
     DisclosureHistory { store: String, removed: usize },
 }
@@ -402,7 +412,7 @@ impl SecretIssue {
             | Self::StaleRecipients { .. }
             | Self::RecipientHandleConflict { .. }
             | Self::EnvKeyNotRecipient { .. }
-            | Self::ReadRefused { .. } => Severity::MustFix,
+            | Self::WrapSuiteMismatch { .. } => Severity::MustFix,
         }
     }
 
@@ -419,7 +429,7 @@ impl SecretIssue {
             | Self::StoreDamaged { .. }
             | Self::SignerHandleConflict { .. }
             | Self::RecipientHandleConflict { .. }
-            | Self::ReadRefused { .. } => IssueStage::Other,
+            | Self::WrapSuiteMismatch { .. } => IssueStage::Other,
         }
     }
 
@@ -428,7 +438,7 @@ impl SecretIssue {
             Self::ArtifactsUninspectable
             | Self::EntryUninspectable
             | Self::StoreDamaged { .. }
-            | Self::ReadRefused { .. } => true,
+            | Self::WrapSuiteMismatch { .. } => true,
             Self::SignerNotActive { .. }
             | Self::SignerHandleConflict { .. }
             | Self::MissingRecipients { .. }

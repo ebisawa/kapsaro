@@ -63,6 +63,7 @@ fn derive_member_code(issue: &MemberIssue) -> &'static str {
         MemberIssue::GithubVerificationFailed { .. } => "github_verification_failed",
         MemberIssue::NotApproved { .. } => "members_not_approved",
         MemberIssue::ApprovalRequired { .. } => "approval_required",
+        MemberIssue::ApprovalConflict { .. } => "approval_conflict",
     }
 }
 
@@ -79,7 +80,7 @@ fn derive_secret_code(issue: &SecretIssue) -> &'static str {
         SecretIssue::DisclosureHistory { .. } => "store_disclosure_history",
         SecretIssue::ReaderNotRecipient { .. } => "reader_not_recipient",
         SecretIssue::EnvKeyNotRecipient { .. } => "env_key_not_recipient",
-        SecretIssue::ReadRefused { .. } => "read_refused",
+        SecretIssue::WrapSuiteMismatch { .. } => "store_wrap_suite_mismatch",
     }
 }
 

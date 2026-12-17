@@ -7,10 +7,9 @@
 use std::collections::BTreeMap;
 
 use crate::model::public_key::PublicKey;
-use crate::service::trust::KnownKeyReview;
 use crate::support::fs::anchor::AnchoredDir;
 
-use super::approval::{check_members_approval, ApprovalInput};
+use super::approval::{check_members_approval, ApprovalInput, ApprovalReading};
 use super::catalog::CheckId;
 use super::local::LocalReading;
 use super::members::{
@@ -21,10 +20,10 @@ use super::members::{
 use super::reader::{DoctorKeySource, ReaderRole, StoreFacts, WorkspaceView};
 use super::secrets::{
     check_secrets_listing, check_store_algorithms, check_store_disclosure, check_store_integrity,
-    check_store_reader, check_store_recipients, check_store_signer, record_unread_store, ReadJudge,
+    check_store_reader, check_store_recipients, check_store_signer, record_unread_store,
     StoreReaderInput, StoreReading,
 };
-use super::types::{Blockers, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{DoctorCheckLog, DoctorSubject, Gate};
 use super::workspace::{
     check_workspace_files, check_workspace_gitless, check_workspace_layout, check_workspace_target,
 };
@@ -162,13 +161,11 @@ fn collect_store_checks(
     }
     let approval = record_approval(log, files, members, &readings, context);
     let index = index_active_members(files, &members.unique, &members.present);
-    let judge = build_read_judge(&index, context);
     let input = StoreReaderInput {
         source: context.local.source,
         reader_kid: context.reader_kid(),
         role: &members.role_gate,
         approval: &approval,
-        judge: judge.as_ref().map_err(Clone::clone),
     };
     let facts = (readings.iter())
         .map(|store| collect_store_facts(log, store, &index, &input))
@@ -185,7 +182,7 @@ fn record_approval(
     members: &MemberReading,
     stores: &[StoreReading],
     context: &WorkspaceContext<'_>,
-) -> Gate<()> {
+) -> Gate<ApprovalReading> {
     let files = match files {
         Ok(files) => files,
         Err(blockers) => {
@@ -204,29 +201,6 @@ fn record_approval(
         stores,
     };
     check_members_approval(log, &input)
-}
-
-/// The read rules for this target's reader, once the member set and the
-/// approvals they read with are known.
-fn build_read_judge(
-    index: &Gate<BTreeMap<String, PublicKey>>,
-    context: &WorkspaceContext<'_>,
-) -> Gate<ReadJudge> {
-    let by_kid = index.as_ref().map_err(Clone::clone)?;
-    let approvals = (context.local.approvals.as_ref()).map_err(Clone::clone)?;
-    let (Some(handle), Some(kid)) = (context.local.owner.as_deref(), context.reader_kid()) else {
-        return Err(Blockers::none());
-    };
-    let review = match context.local.strict.skips_review() {
-        true => KnownKeyReview::Skipped,
-        false => KnownKeyReview::Required,
-    };
-    Ok(ReadJudge::build(
-        (handle, kid),
-        by_kid,
-        approvals.as_ref(),
-        review,
-    ))
 }
 
 /// Judge one verified store, and record who can read it.
@@ -249,3 +223,7 @@ fn collect_store_facts(
         readable,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/internal/service_doctor_read_equivalence_test.rs"]
+mod service_doctor_read_equivalence_test;

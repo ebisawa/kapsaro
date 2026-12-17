@@ -100,6 +100,10 @@ fn member_kinds() -> Vec<MemberIssue> {
             members: vec![alice(), alice(), alice()],
             stores: vec!["default.kvenc".into(), "prod.kvenc".into()],
         },
+        MemberIssue::ApprovalConflict {
+            member: alice(),
+            recorded: "mallory".into(),
+        },
     ]
 }
 
@@ -148,11 +152,9 @@ fn secret_kinds() -> Vec<SecretIssue> {
         SecretIssue::EnvKeyNotRecipient {
             stores: vec![store(), "prod.kvenc".into(), "ci.kvenc".into()],
         },
-        SecretIssue::ReadRefused {
-            stores: vec![store()],
-        },
-        SecretIssue::ReadRefused {
-            stores: vec![store(), "prod.kvenc".into()],
+        SecretIssue::WrapSuiteMismatch {
+            store: store(),
+            path: format!("{WORKSPACE}/secrets/default.kvenc").into(),
         },
     ]
 }

@@ -1,9 +1,10 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! members.approval: whether the reader has approved the other active members' keys.
-//! The severity follows from whether the reader can approve at a read's prompt; the stores it holds up are named.
+//! members.approval: whether the reader's approval record holds the other active members' keys.
+//! Judges each key as a read does, and hands on which keys hold a read up for the store checks.
 
+use crate::feature::trust::judgment::{KnownKeyCache, KnownKeyMatch, TrustIdentity};
 use crate::model::public_key::PublicKey;
 use crate::model::trust_store::KnownKey;
 use crate::service::trust::VerifiedLocalTrustStore;
@@ -14,7 +15,7 @@ use super::finding::{DoctorMemberKey, MemberIssue};
 use super::members::MemberFiles;
 use super::reader::{DoctorKeySource, ReaderRole};
 use super::secrets::StoreReading;
-use super::types::{DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
 /// What members.approval reads besides the member files.
 pub(super) struct ApprovalInput<'a> {
@@ -29,25 +30,88 @@ pub(super) struct ApprovalInput<'a> {
     pub(super) stores: &'a [StoreReading],
 }
 
-/// members.approval: the other active members whose kid and handle the
-/// reader's trust store does not hold.
+/// One active member's key a read stops at, and the issue that names it.
+#[derive(Debug, Clone)]
+struct ApprovalHold {
+    kid: String,
+    issue: usize,
+    /// Whether the reader gets past the key by approving it at a read's prompt.
+    prompted: bool,
+}
+
+/// The keys members.approval found a read stops at, for store.reader to
+/// match against the keys each store names.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ApprovalReading {
+    holds: Vec<ApprovalHold>,
+}
+
+/// The approval issues a read of one store stops at.
+pub(super) struct StoreHold {
+    pub(super) blockers: Blockers,
+    /// Whether the reader reads the store once they approve at the prompt.
+    pub(super) readable: bool,
+}
+
+impl ApprovalReading {
+    /// What holds up a read of `store`: the keys it is signed or encrypted
+    /// with that the record lacks or names under another handle.
+    pub(super) fn find_store_hold(&self, store: &StoreReading) -> Option<StoreHold> {
+        let named = |kid: &str| {
+            store.proof.kid == kid || store.recipient_kids().iter().any(|named| named == kid)
+        };
+        let holds: Vec<&ApprovalHold> = (self.holds.iter())
+            .filter(|hold| named(&hold.kid))
+            .collect();
+        if holds.is_empty() {
+            return None;
+        }
+        Some(StoreHold {
+            blockers: Blockers::from_indexes(holds.iter().map(|hold| hold.issue).collect()),
+            readable: holds.iter().all(|hold| hold.prompted),
+        })
+    }
+
+    fn hold(&mut self, kids: impl IntoIterator<Item = String>, issue: usize, prompted: bool) {
+        let holds = kids.into_iter().map(|kid| ApprovalHold {
+            kid,
+            issue,
+            prompted,
+        });
+        self.holds.extend(holds);
+    }
+}
+
+/// How the approval record judges the active members' keys.
+#[derive(Default)]
+struct KeyJudgment {
+    /// Other active members whose kid and handle the record does not hold.
+    unapproved: Vec<DoctorMemberKey>,
+    /// Active members whose kid the record holds under another handle.
+    conflicting: Vec<(DoctorMemberKey, String)>,
+}
+
+/// members.approval: the active members' keys the reader's approval record
+/// does not hold as they stand in members/active.
 ///
-/// A reader with their own key approves at the prompt a read shows, so that
-/// is to do. A reader with the environment key under strict key checking
-/// cannot answer it, so every read of a store that names such a key fails.
-/// With strict key checking off that reader is never asked. A reader waiting
-/// to join is accepted by the members rather than the other way round. The
-/// reader's own keys are trusted as their own and never asked about.
+/// A kid the record holds under another handle stops every read of a store
+/// naming that key, whoever reads. A key the record lacks is asked about at
+/// a read's prompt: a reader with their own key approves it there, so it is
+/// to do, while a runner under strict key checking cannot, so the stores it
+/// names are out of reach. With strict key checking off a runner is never
+/// asked. A reader waiting to join is accepted by the members rather than the
+/// other way round. The reader's own keys are trusted as their own and never
+/// asked about.
 pub(super) fn check_members_approval(
     log: &mut DoctorCheckLog,
     input: &ApprovalInput<'_>,
-) -> Gate<()> {
+) -> Gate<ApprovalReading> {
     let subject = DoctorSubject::General("members/active".to_string());
     if input.role == ReaderRole::Incoming {
         let message = "Approvals are judged once the reader has joined";
         return log.record_gate(
             DoctorCheck::not_applicable(CheckId::MembersApproval, subject, message),
-            Some(()),
+            Some(ApprovalReading::default()),
         );
     }
     let known_keys = match input.approvals {
@@ -56,46 +120,111 @@ pub(super) fn check_members_approval(
             return log.record_blocked(CheckId::MembersApproval, subject, blockers.clone())
         }
     };
-    if input.source == DoctorKeySource::Environment && input.strict.skips_review() {
-        let message = "Reads do not ask to approve keys while strict key checking is off";
-        return log.record_gate(
-            DoctorCheck::not_applicable(CheckId::MembersApproval, subject, message),
-            Some(()),
-        );
+    let asks = !(input.source == DoctorKeySource::Environment && input.strict.skips_review());
+    let judgment = judge_member_keys(&input.files.active, input.owner, known_keys, asks);
+    if judgment.unapproved.is_empty() && judgment.conflicting.is_empty() {
+        return record_nothing_held(log, input, asks);
     }
-    let unapproved = collect_unapproved(&input.files.active, input.owner, known_keys);
-    // An active file that did not verify may be a member still to approve,
-    // so every key being approved is only said of a complete set.
-    if let (true, Err(blockers)) = (unapproved.is_empty(), &input.files.active_set) {
-        return log.record_blocked(CheckId::MembersApproval, subject, blockers.clone());
-    }
-    if unapproved.is_empty() {
-        let message = "Every other active member's key is approved";
-        return log.record_gate(
-            DoctorCheck::ok(CheckId::MembersApproval, subject, message),
-            Some(()),
-        );
-    }
-    log.record_gate(build_approval_check(unapproved, input), None)
+    Ok(record_holds(log, judgment, input))
 }
 
-fn collect_unapproved(
+/// Nothing held up, which a member set only partly read cannot vouch for:
+/// an active file that did not verify may be a key still to approve.
+fn record_nothing_held(
+    log: &mut DoctorCheckLog,
+    input: &ApprovalInput<'_>,
+    asks: bool,
+) -> Gate<ApprovalReading> {
+    let subject = DoctorSubject::General("members/active".to_string());
+    if let Err(blockers) = &input.files.active_set {
+        return log.record_blocked(CheckId::MembersApproval, subject, blockers.clone());
+    }
+    let check = match asks {
+        true => DoctorCheck::ok(
+            CheckId::MembersApproval,
+            subject,
+            "Every other active member's key is approved",
+        ),
+        false => DoctorCheck::not_applicable(
+            CheckId::MembersApproval,
+            subject,
+            "Reads do not ask to approve keys while strict key checking is off",
+        ),
+    };
+    log.record_gate(check, Some(ApprovalReading::default()))
+}
+
+/// Match every active member's key against the record as a read matches
+/// it. A conflict stops a read whoever holds the key, the reader included;
+/// a missing approval is asked about only for the other members' keys, and
+/// only when reads ask at all.
+fn judge_member_keys(
     active: &[PublicKey],
     owner: Option<&str>,
     known_keys: &[KnownKey],
-) -> Vec<DoctorMemberKey> {
-    (active.iter())
-        .filter(|member| Some(member.protected.subject_handle.as_str()) != owner)
-        .map(|member| DoctorMemberKey {
+    asks: bool,
+) -> KeyJudgment {
+    let cache = KnownKeyCache::new(known_keys);
+    let mut judgment = KeyJudgment::default();
+    for member in active {
+        // A member file that verified always yields its identity; one that
+        // did not is not among the active keys judged here.
+        let Ok(identity) = TrustIdentity::from_public_key(member) else {
+            continue;
+        };
+        let key = DoctorMemberKey {
             member_handle: member.protected.subject_handle.clone(),
             kid: member.protected.kid.clone(),
-        })
-        .filter(|member| {
-            !(known_keys.iter()).any(|known| {
-                known.kid == member.kid && known.subject_handle == member.member_handle
-            })
-        })
-        .collect()
+        };
+        match cache.judge_identity_match(&identity) {
+            KnownKeyMatch::Exact => {}
+            KnownKeyMatch::MemberHandleMismatch {
+                known_member_handle,
+            } => judgment
+                .conflicting
+                .push((key, known_member_handle.into_string())),
+            KnownKeyMatch::Missing if asks && Some(key.member_handle.as_str()) != owner => {
+                judgment.unapproved.push(key);
+            }
+            KnownKeyMatch::Missing => {}
+        }
+    }
+    judgment
+}
+
+fn record_holds(
+    log: &mut DoctorCheckLog,
+    judgment: KeyJudgment,
+    input: &ApprovalInput<'_>,
+) -> ApprovalReading {
+    let mut reading = ApprovalReading::default();
+    for (member, recorded) in judgment.conflicting {
+        let kid = member.kid.clone();
+        let issue = log.record(build_conflict_check(member, recorded));
+        reading.hold([kid], issue, false);
+    }
+    if !judgment.unapproved.is_empty() {
+        let kids: Vec<String> = (judgment.unapproved.iter())
+            .map(|member| member.kid.clone())
+            .collect();
+        let issue = log.record(build_approval_check(judgment.unapproved, input));
+        reading.hold(kids, issue, input.source == DoctorKeySource::Keystore);
+    }
+    reading
+}
+
+fn build_conflict_check(member: DoctorMemberKey, recorded: String) -> DoctorCheck {
+    let reason = format!(
+        "kid {} is recorded for {recorded} but members/active names {}",
+        member.kid, member.member_handle
+    );
+    DoctorCheck::issue(
+        CheckId::MembersApproval,
+        MemberIssue::ApprovalConflict { member, recorded },
+        DoctorSubject::General("members/active".to_string()),
+        "The local approval record holds an active member's key under another handle",
+    )
+    .with_reason(reason)
 }
 
 /// A runner's unapproved keys must be fixed once they stop a read it makes;

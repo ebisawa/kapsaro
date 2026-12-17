@@ -155,6 +155,13 @@ fn format_member_text(issue: &MemberIssue) -> IssueText {
             format!("You haven't approved {}", format_member_keys(members)),
             "Your local trust store does not hold their keys yet.",
         ),
+        MemberIssue::ApprovalConflict { member, recorded } => build_issue_text(
+            format!(
+                "Your local trust store records the key of {} as {recorded}",
+                format_member_keys(std::slice::from_ref(member))
+            ),
+            "Reads refuse the stores that use this key until the record and members/active agree.",
+        ),
         MemberIssue::ApprovalRequired { members, .. } => build_issue_text(
             format!(
                 "This runner hasn't approved {}",
@@ -245,9 +252,9 @@ fn format_secret_text(issue: &SecretIssue) -> IssueText {
             format!("This key can't read {}", format_stores(stores)),
             "The stores were not encrypted for this key.",
         ),
-        SecretIssue::ReadRefused { stores } => build_issue_text(
-            format!("kapsaro refuses to read {}", format_stores(stores)),
-            "Their signer or recipients break a trust rule.",
+        SecretIssue::WrapSuiteMismatch { store, .. } => build_issue_text(
+            format!("secrets/{store} wraps a recipient's key with a suite the key does not use"),
+            "Reads refuse the store until a trusted version is restored.",
         ),
     }
 }

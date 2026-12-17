@@ -11,15 +11,19 @@ use std::path::{Path, PathBuf};
 
 use crate::api::key::KeyContext;
 use crate::api::trust::{ApprovalConflictHandling, LocalTrustStore, TrustApproval};
+use crate::crypto::kem::{X25519_ENC_SIZE, XWING_ENC_SIZE};
 use crate::feature::context::crypto::SigningContext;
 use crate::feature::kv::encrypt::encrypt_kv_map_with_wrap_mutation;
 use crate::feature::trust::signature::sign_trust_store;
+use crate::format::codec::base64_public::encode_base64url_nopad;
 use crate::format::token::TokenCodec;
+use crate::format::wrap::WrapAlg;
 use crate::io::keystore::paths::{
     get_private_key_file_path_from_root, get_public_key_file_path_from_root,
 };
 use crate::io::ssh::protocol::build_sha256_fingerprint;
 use crate::model::identity::{Kid, MemberHandle};
+use crate::model::kv_enc::header::KvWrap;
 use crate::model::trust_store::TrustStoreProtected;
 use crate::model::wire::format::LOCAL_TRUST_V1;
 use crate::service::artifact::list_workspace_encrypted_artifacts_at;
@@ -100,13 +104,19 @@ impl Scene {
 
     /// Record in `owner`'s local trust store that `owner` approved `member`'s key.
     pub(crate) fn approve(&self, owner: &str, member: &str) {
+        self.record_known_key(owner, member, &kid_of(member));
+    }
+
+    /// Record in `owner`'s local trust store that `kid` is `member`'s key,
+    /// whoever members/active says holds it.
+    pub(crate) fn record_known_key(&self, owner: &str, member: &str, kid: &str) {
         let owner_kid = kid_of(owner);
         let key_ctx = setup_member_key_context_at(self.home.path(), owner, Some(&owner_kid));
         let store = LocalTrustStore::open(self.home.path(), MemberHandle::try_from(owner).unwrap());
         store
             .unwrap()
             .apply_approvals_with_conflict_handling(
-                vec![TrustApproval::known_key_for_test(member, kid_of(member))],
+                vec![TrustApproval::known_key_for_test(member, kid)],
                 &KeyContext::from_inner(key_ctx),
                 ApprovalConflictHandling::merge(),
             )
@@ -129,7 +139,18 @@ impl Scene {
     }
 
     pub(crate) fn write_store(&self, name: &str, signer: &str, recipients: &[&str]) {
-        let content = encrypt_store(self.home.path(), signer, recipients);
+        self.write_store_with(name, (signer, recipients), |_| ());
+    }
+
+    /// Write a store `signer` signs for `recipients` after `mutate` changed
+    /// its wrap items, so the signature covers the change.
+    pub(crate) fn write_store_with(
+        &self,
+        name: &str,
+        (signer, recipients): (&str, &[&str]),
+        mutate: impl FnOnce(&mut KvWrap),
+    ) {
+        let content = encrypt_store(self.home.path(), (signer, recipients), mutate);
         fs::write(self.store_path(name), content).unwrap();
     }
 
@@ -211,13 +232,18 @@ impl Scene {
     }
 
     pub(crate) fn run_with_env_key(&self, member: &str, strict: bool) -> DoctorReport {
+        execute_doctor(self.build_env_key_request(member, strict))
+    }
+
+    /// The request of a runner reading with `member`'s key from the environment.
+    pub(crate) fn build_env_key_request(&self, member: &str, strict: bool) -> DoctorRequest {
         let ci = DoctorCiReadiness::active(Ok(env_identity(member)));
         let mut request = self.build_request(DoctorWorkspaceSource::AutoDetect, Ok(None), ci);
         request.strict_key_checking = match strict {
             true => DoctorStrictKeyChecking::Enabled,
             false => DoctorStrictKeyChecking::Disabled,
         };
-        execute_doctor(request)
+        request
     }
 
     pub(crate) fn run_with(
@@ -331,8 +357,13 @@ pub(crate) fn env_identity(member: &str) -> EnvironmentKeyIdentity {
 }
 
 /// A store `signer` signs for `recipients`, each with the key active in the
-/// keystore, which is the fixture key unless a test rotated it.
-pub(crate) fn encrypt_store(home: &Path, signer: &str, recipients: &[&str]) -> String {
+/// keystore, which is the fixture key unless a test rotated it, after
+/// `mutate` changed its wrap items.
+pub(crate) fn encrypt_store(
+    home: &Path,
+    (signer, recipients): (&str, &[&str]),
+    mutate: impl FnOnce(&mut KvWrap),
+) -> String {
     let keystore_root = home.join("keys");
     let active = |member: &str| load_active_kid(member, &keystore_root).unwrap().unwrap();
     let signer_kid = active(signer);
@@ -354,9 +385,29 @@ pub(crate) fn encrypt_store(home: &Path, signer: &str, recipients: &[&str]) -> S
         &signing,
         TokenCodec::JsonJcs,
         false,
-        |_| Ok(()),
+        |wrap| {
+            mutate(wrap);
+            Ok(())
+        },
     )
     .unwrap()
+}
+
+/// Relabel the wrap addressed to `kid` with the suite of the other key kind,
+/// with an encapsulation of that suite's length, so the store still parses
+/// and its signature still covers the wrap.
+pub(crate) fn relabel_wrap_suite(wrap: &mut KvWrap, kid: &str) {
+    let item = (wrap.wrap.iter_mut()).find(|item| item.kid == kid).unwrap();
+    let other = match WrapAlg::parse(&item.alg).unwrap() {
+        WrapAlg::XWing => WrapAlg::X25519,
+        WrapAlg::X25519 => WrapAlg::XWing,
+    };
+    let size = match other {
+        WrapAlg::X25519 => X25519_ENC_SIZE,
+        WrapAlg::XWing => XWING_ENC_SIZE,
+    };
+    item.alg = other.as_str().to_string();
+    item.enc = encode_base64url_nopad(&vec![7; size]);
 }
 
 pub(crate) fn run(argv: &[&str]) -> DoctorAction {

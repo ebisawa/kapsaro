@@ -7,7 +7,7 @@
 mod reader;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::feature::artifact::{
     artifact_recipient_evidence, artifact_signature_alg, verify_artifact_signature,
@@ -15,7 +15,8 @@ use crate::feature::artifact::{
 use crate::feature::envelope::suite::WrapSuiteSet;
 use crate::feature::trust::judgment::{ActiveMemberSnapshot, CurrentMemberMatch, KidSetMatch};
 use crate::feature::trust::recipient_sets::{
-    find_recipient_handle_mismatch, ArtifactRecipientEvidence, RecipientHandleMismatch,
+    collect_wrap_algs, enforce_wrap_algs_match_members, find_recipient_handle_mismatch,
+    ArtifactRecipientEvidence, RecipientHandleMismatch, WrapAlgEntry,
 };
 use crate::format::content::EncContent;
 use crate::format::signature::SigAlg;
@@ -32,11 +33,11 @@ use crate::{Error, Result};
 
 use super::catalog::CheckId;
 use super::files::find_unusable_entries;
-use super::finding::{DoctorMemberKey, SecretIssue};
+use super::finding::{DoctorIssueKind, DoctorMemberKey, SecretIssue};
 use super::format_one_line;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
-pub(super) use self::reader::{check_store_reader, ReadJudge, StoreReaderInput};
+pub(super) use self::reader::{check_store_reader, StoreReaderInput};
 
 /// What secrets.listing found: the stores to judge and how many there are.
 pub(super) struct StoreListing {
@@ -117,9 +118,12 @@ pub(super) fn build_skipped_entry_check(subject: DoctorSubject, warning: &str) -
 /// One store as store.integrity read and verified it.
 pub(super) struct StoreReading {
     pub(super) name: String,
+    pub(super) path: PathBuf,
     pub(super) content: EncContent,
     pub(super) proof: SignatureVerificationProof,
     pub(super) evidence: ArtifactRecipientEvidence,
+    /// The suite each wrap item declares for the key it addresses.
+    pub(super) wrap_algs: Vec<WrapAlgEntry>,
     pub(super) removed: usize,
 }
 
@@ -189,22 +193,33 @@ fn read_store(artifact: &ArtifactRef) -> Result<StoreReading> {
     let content = load_artifact_content(artifact)?;
     let proof = verify_artifact_signature(&content)?;
     let evidence = artifact_recipient_evidence(&content)?;
-    let removed = count_removed_recipients(&content)?;
+    let (wrap_algs, removed) = read_wrap_header(&content)?;
     Ok(StoreReading {
         name: artifact.name().to_string(),
+        path: artifact.path().to_path_buf(),
         content,
         proof,
         evidence,
+        wrap_algs,
         removed,
     })
 }
 
-fn count_removed_recipients(content: &EncContent) -> Result<usize> {
-    let removed = match content {
-        EncContent::FileEnc(content) => content.parse()?.protected.removed_recipients,
-        EncContent::KvEnc(content) => content.parse()?.wrap.removed_recipients,
+/// The suites the wrap items declare, and how many removed recipients the
+/// store records.
+fn read_wrap_header(content: &EncContent) -> Result<(Vec<WrapAlgEntry>, usize)> {
+    let (wrap, removed) = match content {
+        EncContent::FileEnc(content) => {
+            let protected = content.parse()?.protected;
+            (protected.wrap, protected.removed_recipients)
+        }
+        EncContent::KvEnc(content) => {
+            let wrap = content.parse()?.wrap;
+            (wrap.wrap, wrap.removed_recipients)
+        }
     };
-    Ok(removed.map_or(0, |removed| removed.len()))
+    let removed = removed.map_or(0, |removed| removed.len());
+    Ok((collect_wrap_algs(&wrap)?, removed))
 }
 
 /// The cause, joined into the one line a detail is shown on.
@@ -283,18 +298,21 @@ pub(super) fn build_signer_check(
 
 /// What store.recipients found, besides its checks.
 pub(super) struct RecipientReading {
-    /// Passes when nothing must be fixed about the recipients.
+    /// Passes unless the recipients hold something a read refuses.
     pub(super) gate: Gate<()>,
     /// Every active member the store leaves out, the reader included.
     pub(super) left_out: Vec<DoctorMemberKey>,
 }
 
 /// store.recipients: whether the recipients besides the reader are the
-/// current active members, under the handles the member list gives them.
+/// current active members, under the handles the member list gives them and
+/// with wraps that fit their keys.
 ///
 /// A removed member who can still read the store and an active member who
-/// cannot are two different events, so each gets an issue of its own. The
-/// reader's own place among the recipients is store.reader's to judge.
+/// cannot are two different events, so each gets an issue of its own. A
+/// label or a wrap a read refuses stops store.reader; a removed member still
+/// listed does not, since a read reads past it. The reader's own place among
+/// the recipients is store.reader's to judge.
 pub(super) fn check_store_recipients(
     log: &mut DoctorCheckLog,
     store: &StoreReading,
@@ -318,27 +336,45 @@ pub(super) fn check_store_recipients(
         .filter(|member| Some(member.kid.as_str()) != reader_kid)
         .cloned()
         .collect();
-    let mismatch = find_recipient_handle_mismatch(&store.evidence.recipient_set, by_kid);
-    let checks = build_recipient_checks(&store.name, mismatch.as_ref(), others, stale);
-    let mut must_fix = Vec::new();
-    for check in checks {
-        let blocks = check
-            .issue_kind()
-            .is_some_and(|kind| kind.severity() == super::finding::Severity::MustFix);
-        let index = log.record(check);
-        if blocks {
-            must_fix.push(index);
-        }
-    }
-    let gate = if must_fix.is_empty() {
-        Ok(())
-    } else {
-        Err(Blockers::from_indexes(must_fix))
+    let label = find_recipient_handle_mismatch(&store.evidence.recipient_set, by_kid);
+    let wrap = enforce_wrap_algs_match_members(&store.wrap_algs, by_kid).err();
+    let findings = RecipientFindings {
+        label: label.as_ref(),
+        wrap: wrap.as_ref().map(|error| (store.path.as_path(), error)),
+        missing: others,
+        stale,
     };
+    let checks = build_recipient_checks(&store.name, findings);
     RecipientReading {
-        gate,
+        gate: record_recipient_checks(log, checks),
         left_out: missing,
     }
+}
+
+/// File the recipient checks; store.reader rests on those a read refuses.
+fn record_recipient_checks(log: &mut DoctorCheckLog, checks: Vec<DoctorCheck>) -> Gate<()> {
+    let mut refused = Vec::new();
+    for check in checks {
+        let refuses = check.issue_kind().is_some_and(refuses_read);
+        let index = log.record(check);
+        if refuses {
+            refused.push(index);
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(()),
+        false => Err(Blockers::from_indexes(refused)),
+    }
+}
+
+/// Whether a read refuses a store for this recipient issue.
+fn refuses_read(kind: &DoctorIssueKind) -> bool {
+    matches!(
+        kind,
+        DoctorIssueKind::Secrets(
+            SecretIssue::RecipientHandleConflict { .. } | SecretIssue::WrapSuiteMismatch { .. }
+        )
+    )
 }
 
 /// The active members a store leaves out, and the recipients it keeps that are
@@ -379,52 +415,68 @@ fn collect_recipient_differences(
     (missing, stale)
 }
 
+/// What store.recipients found about one store's recipients.
+pub(super) struct RecipientFindings<'a> {
+    /// A recipient kid the store labels with another member's handle.
+    pub(super) label: Option<&'a RecipientHandleMismatch>,
+    /// Where the store lies, and why a read refuses one of its wraps.
+    pub(super) wrap: Option<(&'a Path, &'a Error)>,
+    /// Active members besides the reader the store leaves out.
+    pub(super) missing: Vec<DoctorMemberKey>,
+    /// Recipients that are no longer active members.
+    pub(super) stale: Vec<DoctorMemberKey>,
+}
+
 pub(super) fn build_recipient_checks(
     store: &str,
-    mismatch: Option<&RecipientHandleMismatch>,
-    missing: Vec<DoctorMemberKey>,
-    stale: Vec<DoctorMemberKey>,
+    findings: RecipientFindings<'_>,
 ) -> Vec<DoctorCheck> {
-    let subject = DoctorSubject::Artifact(store.to_string());
-    let mut checks: Vec<DoctorCheck> = mismatch
-        .map(|mismatch| build_label_conflict_check(store, mismatch))
-        .into_iter()
-        .collect();
-    if !stale.is_empty() {
-        let reason = format!(
-            "recipients no longer active: {}",
-            format_member_keys(&stale)
-        );
-        let kind = SecretIssue::StaleRecipients {
-            store: store.to_string(),
-            recipients: stale,
-        };
-        let message = "Store can still be read by members who are no longer active";
-        checks.push(
-            DoctorCheck::issue(CheckId::StoreRecipients, kind, subject.clone(), message)
-                .with_reason(reason),
-        );
-    }
-    if !missing.is_empty() {
-        let reason = format!("active members missing: {}", format_member_keys(&missing));
-        let kind = SecretIssue::MissingRecipients {
-            store: store.to_string(),
-            members: missing,
-        };
-        let message = "Store cannot be read by some active members";
-        checks.push(
-            DoctorCheck::issue(CheckId::StoreRecipients, kind, subject.clone(), message)
-                .with_reason(reason),
-        );
-    }
+    let RecipientFindings {
+        label,
+        wrap,
+        missing,
+        stale,
+    } = findings;
+    let mut checks: Vec<DoctorCheck> = (label
+        .map(|label| build_label_conflict_check(store, label)))
+    .into_iter()
+    .chain(wrap.map(|(path, error)| build_wrap_mismatch_check(store, path, error)))
+    .chain((!stale.is_empty()).then(|| build_stale_recipients_check(store, stale)))
+    .chain((!missing.is_empty()).then(|| build_missing_recipients_check(store, missing)))
+    .collect();
     if checks.is_empty() {
         checks.push(DoctorCheck::ok(
             CheckId::StoreRecipients,
-            subject,
+            DoctorSubject::Artifact(store.to_string()),
             "Store recipients match current active members",
         ));
     }
     checks
+}
+
+fn build_stale_recipients_check(store: &str, stale: Vec<DoctorMemberKey>) -> DoctorCheck {
+    let reason = format!(
+        "recipients no longer active: {}",
+        format_member_keys(&stale)
+    );
+    let kind = SecretIssue::StaleRecipients {
+        store: store.to_string(),
+        recipients: stale,
+    };
+    let message = "Store can still be read by members who are no longer active";
+    let subject = DoctorSubject::Artifact(store.to_string());
+    DoctorCheck::issue(CheckId::StoreRecipients, kind, subject, message).with_reason(reason)
+}
+
+fn build_missing_recipients_check(store: &str, missing: Vec<DoctorMemberKey>) -> DoctorCheck {
+    let reason = format!("active members missing: {}", format_member_keys(&missing));
+    let kind = SecretIssue::MissingRecipients {
+        store: store.to_string(),
+        members: missing,
+    };
+    let message = "Store cannot be read by some active members";
+    let subject = DoctorSubject::Artifact(store.to_string());
+    DoctorCheck::issue(CheckId::StoreRecipients, kind, subject, message).with_reason(reason)
 }
 
 fn build_label_conflict_check(store: &str, mismatch: &RecipientHandleMismatch) -> DoctorCheck {
@@ -443,6 +495,21 @@ fn build_label_conflict_check(store: &str, mismatch: &RecipientHandleMismatch) -
         "kid {} is labeled {} in the store but {} in members/active",
         mismatch.kid, mismatch.artifact_recipient_handle, mismatch.active_member_handle
     ))
+}
+
+/// A wrap whose suite does not fit the key the kid's member holds; the
+/// read's own refusal names the kid and both kinds.
+fn build_wrap_mismatch_check(store: &str, path: &Path, error: &Error) -> DoctorCheck {
+    DoctorCheck::issue(
+        CheckId::StoreRecipients,
+        SecretIssue::WrapSuiteMismatch {
+            store: store.to_string(),
+            path: path.to_path_buf(),
+        },
+        DoctorSubject::Artifact(store.to_string()),
+        "Store wraps a recipient's key with a suite its key does not use",
+    )
+    .with_reason(format_one_line(error.format_user_message()))
 }
 
 fn format_member_keys(members: &[DoctorMemberKey]) -> String {

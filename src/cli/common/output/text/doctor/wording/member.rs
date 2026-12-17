@@ -56,6 +56,9 @@ pub(super) fn build_member_wording(
         MemberIssue::ApprovalRequired { members, .. } => {
             build_approval_required_wording(context, members)
         }
+        MemberIssue::ApprovalConflict { member, recorded } => {
+            build_approval_conflict_wording(context, member, recorded)
+        }
     }
 }
 
@@ -167,6 +170,19 @@ fn build_not_approved_wording(
             "{} to approve",
             format_count(names.len(), "key", "keys")
         ))
+}
+
+/// A key the reader's approvals hold under another member's handle; reads
+/// of every store that uses it stop until the two agree.
+fn build_approval_conflict_wording(
+    context: &WordingContext<'_>,
+    member: &DoctorMemberKey,
+    recorded: &str,
+) -> IssueWording {
+    let (member, recorded) = (context.name(&member.member_handle), context.name(recorded));
+    IssueWording::new(format!("You approved {member}'s key as {recorded}'s"))
+        .explain("kapsaro won't read stores that use this key until you confirm whose it is.")
+        .phrase(format!("{member}'s key approved as {recorded}'s"))
 }
 
 /// Keys a runner reading with strict key checking stops at; it has no prompt

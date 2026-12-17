@@ -202,6 +202,7 @@ fn build_member_subjects<'a>(
             .map(build_member_key_subject)
             .chain(stores.iter().map(|name| build_store_subject(name)))
             .collect(),
+        MemberIssue::ApprovalConflict { member, .. } => vec![build_member_key_subject(member)],
     }
 }
 
@@ -212,6 +213,7 @@ fn build_secret_subjects<'a>(
     match issue {
         SecretIssue::ArtifactsUninspectable | SecretIssue::EntryUninspectable => Vec::new(),
         SecretIssue::StoreDamaged { store: name, .. }
+        | SecretIssue::WrapSuiteMismatch { store: name, .. }
         | SecretIssue::DisclosureHistory { store: name, .. } => vec![build_store_subject(name)],
         SecretIssue::SignerNotActive {
             store: name,
@@ -248,12 +250,12 @@ fn build_secret_subjects<'a>(
                 kid: Some(kid),
             },
         ],
-        SecretIssue::ReaderNotRecipient { stores }
-        | SecretIssue::EnvKeyNotRecipient { stores }
-        | SecretIssue::ReadRefused { stores } => stores
-            .iter()
-            .map(|name| build_store_subject(name))
-            .collect(),
+        SecretIssue::ReaderNotRecipient { stores } | SecretIssue::EnvKeyNotRecipient { stores } => {
+            stores
+                .iter()
+                .map(|name| build_store_subject(name))
+                .collect()
+        }
     }
 }
 

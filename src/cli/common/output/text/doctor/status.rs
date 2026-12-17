@@ -42,7 +42,7 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
             let problems = format_count(must_fix, "problem", "problems");
             format!("{problems} must be fixed{place}")
         }
-        OverallState::Waiting => format!("You can't read secrets{place} yet"),
+        OverallState::Waiting => format_waiting_sentence(context, &place),
         OverallState::PartlyReady => format_partly_sentence(context, &place),
         OverallState::Ready | OverallState::ReadyWithActions(_) if context.is_ci() => {
             match count_readable_stores(context) {
@@ -61,6 +61,19 @@ fn format_status_sentence(context: &TextContext<'_>) -> String {
         OverallState::Ready | OverallState::ReadyWithActions(_) => {
             format!("You can read and write secrets{place}")
         }
+    }
+}
+
+/// A reader waiting to join reads nothing yet, unless older stores still
+/// list their key.
+fn format_waiting_sentence(context: &TextContext<'_>, place: &str) -> String {
+    match count_readable_stores(context) {
+        (0, _) => format!("You can't read secrets{place} yet"),
+        (readable, stores) if readable < stores => {
+            let stores = format_count(stores, "store", "stores");
+            format!("You can read {readable} of {stores}{place} while you wait")
+        }
+        _ => format!("You can read secrets{place} while you wait"),
     }
 }
 

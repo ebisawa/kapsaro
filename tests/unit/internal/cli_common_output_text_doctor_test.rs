@@ -540,6 +540,39 @@ fn test_doctor_text_removed_member_reads_what_is_still_shared_with_them() {
     );
 }
 
+/// bob asked to join again after his removal, while the store written before
+/// still lists his key: he waits to be approved and reads the store meanwhile.
+#[test]
+fn test_doctor_text_incoming_member_still_listed_reads_while_waiting() {
+    let mut parts = Parts::alice();
+    parts.key = keystore_key("bob", BOB_KID);
+    let one = workspace(PROJECT, ReaderRole::Incoming, &["alice"], &["bob"], 1);
+    let mut two = workspace(PROJECT, ReaderRole::Incoming, &["alice"], &["bob"], 2);
+    let waiting = MemberIssue::AwaitingApproval {
+        member: "bob".into(),
+    };
+    parts.issues = vec![issue(1, waiting, Some(PROJECT))];
+    parts.state = OverallState::Waiting;
+    let first_line = |parts: &Parts| parts.format_plain().lines().next().unwrap().to_string();
+
+    let mut all = one.clone();
+    all.secrets.readable = 1;
+    parts.workspaces = vec![all];
+    let reads_all = first_line(&parts);
+    two.secrets.readable = 1;
+    parts.workspaces = vec![two];
+    let reads_some = first_line(&parts);
+
+    assert_eq!(
+        reads_all,
+        "\u{25cb} Waiting for approval   You can read secrets in ./.kapsaro while you wait"
+    );
+    assert_eq!(
+        reads_some,
+        "\u{25cb} Waiting for approval   You can read 1 of 2 stores in ./.kapsaro while you wait"
+    );
+}
+
 /// A reader outside the members whom some stores still list reads those, and
 /// waits on the others.
 #[test]

@@ -26,7 +26,7 @@ use crate::support::runtime::block_on_result;
 use crate::{Error, Result};
 
 use super::catalog::CheckId;
-use super::files::find_unusable_entries;
+use super::files::find_unusable_blockers;
 use super::finding::{DoctorMemberKey, DoctorNoteKind, MemberIssue};
 use super::reader::{DoctorKeySource, MemberRoster, ReaderRole, RosterMember};
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -176,14 +176,9 @@ fn verify_member_documents(
     };
     for name in documents.names() {
         let path = documents.document_path(name);
-        let unusable = find_unusable_entries(log.checks(), &path);
-        if !unusable.is_empty() {
+        if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
             let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
-            let _: Gate<()> = log.record_blocked(
-                CheckId::MembersFiles,
-                subject,
-                Blockers::from_indexes(unusable),
-            );
+            let _: Gate<()> = log.record_blocked(CheckId::MembersFiles, subject, blockers);
             reading.failures.push(None);
             continue;
         }
@@ -414,7 +409,7 @@ fn judge_keystore_standing(
 
 /// The standing of a reader whose key could not be read: without a key the
 /// reader is in neither list.
-fn derive_unknown_role(source: DoctorKeySource) -> ReaderRole {
+pub(super) fn derive_unknown_role(source: DoctorKeySource) -> ReaderRole {
     match source {
         DoctorKeySource::Environment => ReaderRole::Ci,
         DoctorKeySource::Keystore => ReaderRole::NonMember,

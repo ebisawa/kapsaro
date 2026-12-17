@@ -32,7 +32,7 @@ use crate::support::path::format_path_relative_to_cwd;
 use crate::{Error, Result};
 
 use super::catalog::CheckId;
-use super::files::find_unusable_entries;
+use super::files::find_unusable_blockers;
 use super::finding::{DoctorIssueKind, DoctorMemberKey, SecretIssue};
 use super::format_one_line;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -93,13 +93,8 @@ pub(super) fn build_unlisted_secrets_check(subject: DoctorSubject, error: &Error
 /// it judged the entry, by this check otherwise.
 fn record_skipped_entry(log: &mut DoctorCheckLog, path: &Path, warning: &str) {
     let subject = DoctorSubject::Path(format_path_relative_to_cwd(path));
-    let unusable = find_unusable_entries(log.checks(), path);
-    if !unusable.is_empty() {
-        let _: Gate<()> = log.record_blocked(
-            CheckId::SecretsListing,
-            subject,
-            Blockers::from_indexes(unusable),
-        );
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[path]) {
+        let _: Gate<()> = log.record_blocked(CheckId::SecretsListing, subject, blockers);
         return;
     }
     log.record(build_skipped_entry_check(subject, warning));
@@ -154,9 +149,7 @@ pub(super) fn check_store_integrity(
     artifact: &ArtifactRef,
 ) -> Gate<StoreReading> {
     let subject = DoctorSubject::Artifact(artifact.name().to_string());
-    let unusable = find_unusable_entries(log.checks(), artifact.path());
-    if !unusable.is_empty() {
-        let blockers = Blockers::from_indexes(unusable);
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[artifact.path()]) {
         return log.record_blocked(CheckId::StoreIntegrity, subject, blockers);
     }
     match read_store(artifact) {

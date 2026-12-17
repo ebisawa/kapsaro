@@ -33,11 +33,11 @@ use super::catalog::CheckId;
 use super::ci::DoctorStrictKeyChecking;
 use super::files::{
     build_ancestor_owner_check, build_local_file_check, collect_unusable_paths,
-    find_unusable_entries,
+    find_unusable_blockers,
 };
 use super::finding::{DeviceIssue, DoctorNoteKind, TrustStoreFault};
 use super::format_one_line;
-use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 
 const LOCAL_STATE: &str = "local state";
 
@@ -85,6 +85,23 @@ fn build_unresolvable_home_check(error: &Error) -> DoctorCheck {
     .with_rule(rule)
 }
 
+/// The opened local state root, or the check `id` filed as not run because
+/// device.home could not open it.
+fn require_home<'a>(
+    log: &mut DoctorCheckLog,
+    home: &Gate<&'a LocalStateSession>,
+    id: CheckId,
+    subject: &str,
+) -> Gate<&'a LocalStateSession> {
+    match home {
+        Ok(session) => Ok(*session),
+        Err(blockers) => {
+            let subject = DoctorSubject::General(subject.to_string());
+            log.record_blocked(id, subject, blockers.clone())
+        }
+    }
+}
+
 /// device.files: judge every entry below the root and every directory above it.
 ///
 /// The ancestry is inspected even when the root does not exist, because a
@@ -96,13 +113,8 @@ pub(super) fn check_device_files(
     home: &Gate<&LocalStateSession>,
     nested: &[&Path],
 ) {
-    let session = match home {
-        Ok(session) => *session,
-        Err(blockers) => {
-            let subject = DoctorSubject::General(LOCAL_STATE.to_string());
-            let _: Gate<()> = log.record_blocked(CheckId::DeviceFiles, subject, blockers.clone());
-            return;
-        }
+    let Ok(session) = require_home(log, home, CheckId::DeviceFiles, LOCAL_STATE) else {
+        return;
     };
     let base_dir = session.base_dir();
     let recorded = log.checks().len();
@@ -191,23 +203,11 @@ pub(super) fn check_device_config(
     log: &mut DoctorCheckLog,
     home: &Gate<&LocalStateSession>,
 ) -> Gate<()> {
-    let session = match home {
-        Ok(session) => *session,
-        Err(blockers) => {
-            let subject = DoctorSubject::General("config.toml".to_string());
-            return log.record_blocked(CheckId::DeviceConfig, subject, blockers.clone());
-        }
-    };
+    let session = require_home(log, home, CheckId::DeviceConfig, "config.toml")?;
     let path = session.base_dir().join("config.toml");
-    let shown = format_path_relative_to_cwd(&path);
-    let unusable = find_unusable_entries(log.checks(), &path);
-    if !unusable.is_empty() {
-        let subject = DoctorSubject::Path(shown);
-        return log.record_blocked(
-            CheckId::DeviceConfig,
-            subject,
-            Blockers::from_indexes(unusable),
-        );
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
+        let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
+        return log.record_blocked(CheckId::DeviceConfig, subject, blockers);
     }
     let check = build_configuration_check(&path, session.load_config().map(drop));
     let usable = check.issue_kind().is_none().then_some(());
@@ -241,18 +241,11 @@ pub(super) fn build_configuration_check(path: &Path, loaded: crate::Result<()>) 
 /// whatever the account controlling it put there, so a name shaped like a
 /// staged write is no unfinished write of the reader's to remove.
 pub(super) fn check_device_residue(log: &mut DoctorCheckLog, home: &Gate<&LocalStateSession>) {
-    let session = match home {
-        Ok(session) => *session,
-        Err(blockers) => {
-            let subject = DoctorSubject::General(LOCAL_STATE.to_string());
-            let _: Gate<()> = log.record_blocked(CheckId::DeviceResidue, subject, blockers.clone());
-            return;
-        }
+    let Ok(session) = require_home(log, home, CheckId::DeviceResidue, LOCAL_STATE) else {
+        return;
     };
-    let unusable_root = find_unusable_entries(log.checks(), session.base_dir());
-    if !unusable_root.is_empty() {
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[session.base_dir()]) {
         let subject = DoctorSubject::Path(format_path_relative_to_cwd(session.base_dir()));
-        let blockers = Blockers::from_indexes(unusable_root);
         let _: Gate<()> = log.record_blocked(CheckId::DeviceResidue, subject, blockers);
         return;
     }
@@ -293,14 +286,9 @@ pub(super) fn check_device_trust_store(
         (Ok(session), Ok(()), Ok(owner)) => (*session, owner),
     };
     let path = get_trust_store_file_path(session.base_dir(), owner);
-    let unusable = find_unusable_entries(log.checks(), &path);
-    if !unusable.is_empty() {
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[&path]) {
         let subject = DoctorSubject::Path(format_path_relative_to_cwd(&path));
-        return log.record_blocked(
-            CheckId::DeviceTrustStore,
-            subject,
-            Blockers::from_indexes(unusable),
-        );
+        return log.record_blocked(CheckId::DeviceTrustStore, subject, blockers);
     }
     let Some(root) = session.home() else {
         return log.record_gate(build_missing_trust_store_check(&path), Some(None));

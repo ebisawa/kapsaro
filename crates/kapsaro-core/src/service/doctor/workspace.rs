@@ -4,12 +4,12 @@
 //! workspace.* checks: which targets were selected, the global tree's files, the layout, and Git.
 //! Every check reads through the descriptor the caller selected, never through the path again.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::catalog::CheckId;
-use super::files::{build_global_file_check, find_unusable_entries};
+use super::files::{build_global_file_check, find_unusable_blockers};
 use super::finding::{DoctorNoteKind, WorkspaceIssue};
-use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
+use super::types::{DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
 use super::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
 use crate::support::fs::anchor::AnchoredDir;
@@ -154,34 +154,28 @@ pub(super) fn check_workspace_layout(
 ) -> Gate<AnchoredDir> {
     let root = access.path();
     let shown = format_path_relative_to_cwd(root);
-    let mut unusable = Vec::new();
-    let mut failures = Vec::new();
-    for components in LAYOUT {
-        let path = components
-            .iter()
-            .fold(root.to_path_buf(), |path, name| path.join(name));
-        unusable.extend(find_unusable_entries(log.checks(), &path));
-        let opened = (components.iter()).try_fold(access.directory().clone(), |parent, name| {
-            parent.open_child(name)
-        });
-        // A directory that is there but cannot be listed is the listing
-        // check's to report; this check only judges what is missing.
-        if let Err(error) = opened.as_ref().map(drop) {
-            if error.kind() == ErrorKind::NotFound {
-                failures.push(error.format_user_message().to_owned());
-            }
-        }
-    }
-    if !unusable.is_empty() {
-        unusable.sort_unstable();
-        unusable.dedup();
+    let paths: Vec<PathBuf> = (LAYOUT.iter())
+        .map(|components| {
+            (components.iter()).fold(root.to_path_buf(), |path, name| path.join(name))
+        })
+        .collect();
+    let objects: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &objects) {
         let subject = DoctorSubject::Path(shown);
-        return log.record_blocked(
-            CheckId::WorkspaceLayout,
-            subject,
-            Blockers::from_indexes(unusable),
-        );
+        return log.record_blocked(CheckId::WorkspaceLayout, subject, blockers);
     }
+    // A directory that is there but cannot be listed is the listing check's
+    // to report; this check only judges what is missing.
+    let failures: Vec<String> = (LAYOUT.iter())
+        .filter_map(|components| {
+            let opened = (components.iter())
+                .try_fold(access.directory().clone(), |parent, name| {
+                    parent.open_child(name)
+                });
+            let error = opened.err()?;
+            (error.kind() == ErrorKind::NotFound).then(|| error.format_user_message().to_owned())
+        })
+        .collect();
     if failures.is_empty() {
         let message = "Workspace has members/active, members/incoming, and secrets";
         let check = DoctorCheck::ok(

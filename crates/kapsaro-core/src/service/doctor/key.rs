@@ -9,6 +9,7 @@ use std::path::Path;
 use time::OffsetDateTime;
 use tracing::debug;
 
+use crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY;
 use crate::feature::context::expiry::{check_key_expiry, compute_days_remaining, KeyExpiryStatus};
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::keystore::paths::{
@@ -24,7 +25,7 @@ use crate::{Error, ErrorKind, Result};
 
 use super::catalog::CheckId;
 use super::ci::DoctorCiReadiness;
-use super::files::{find_unusable_children, find_unusable_entries};
+use super::files::{find_unusable_blockers, find_unusable_child_blockers};
 use super::finding::KeyIssue;
 use super::summary::DoctorKeyExpiry;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorSubject, Gate};
@@ -87,9 +88,8 @@ pub(super) fn check_key_keystore(
         }
     };
     let keystore_root = get_keystore_root_from_base(session.base_dir());
-    let unusable = find_unusable_entries(log.checks(), &keystore_root);
-    if !unusable.is_empty() {
-        return record_keystore_blocked(log, given, Blockers::from_indexes(unusable));
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[&keystore_root]) {
+        return record_keystore_blocked(log, given, blockers);
     }
     let access = match open_keystore(session, &keystore_root) {
         Ok(access) => access,
@@ -222,28 +222,23 @@ fn select_owner(
     if let Some(owner) = given {
         return log.record_gate(build_owner_check(&owner), Some(owner));
     }
-    let unusable = find_unusable_children(log.checks(), access.root());
-    let members = match access.list_members() {
-        Ok(members) => members,
-        Err(_) if !unusable.is_empty() => {
-            return log.record_blocked(
-                CheckId::KeyKeystore,
-                keystore_subject(access),
-                Blockers::from_indexes(unusable),
-            )
+    let unusable = find_unusable_child_blockers(log.checks(), access.root());
+    let members = match (access.list_members(), &unusable) {
+        (Ok(members), _) => members,
+        (Err(_), Some(blockers)) => {
+            let subject = keystore_subject(access);
+            return log.record_blocked(CheckId::KeyKeystore, subject, blockers.clone());
         }
-        Err(error) => {
+        (Err(error), None) => {
             return log.record_gate(build_unusable_keystore_check(access.root(), &error), None)
         }
     };
-    match members.as_slice() {
-        [owner] => log.record_gate(build_owner_check(owner), Some(owner.clone())),
-        [] if !unusable.is_empty() => log.record_blocked(
-            CheckId::KeyKeystore,
-            keystore_subject(access),
-            Blockers::from_indexes(unusable),
-        ),
-        [] => log.record_gate(build_empty_keystore_check(access.root()), None),
+    match (members.as_slice(), unusable) {
+        ([owner], _) => log.record_gate(build_owner_check(owner), Some(owner.clone())),
+        ([], Some(blockers)) => {
+            log.record_blocked(CheckId::KeyKeystore, keystore_subject(access), blockers)
+        }
+        ([], None) => log.record_gate(build_empty_keystore_check(access.root()), None),
         _ => log.record_gate(
             build_owner_unresolvable_check(
                 "several members hold keys here; pass --member-handle to choose one",
@@ -323,9 +318,8 @@ pub(super) fn check_key_member(
         (Ok(owner), None) => return record_member_blocked(log, Some(owner), Blockers::none()),
     };
     let member_dir = access.root().join(owner.as_str());
-    let unusable = find_unusable_entries(log.checks(), &member_dir.join("active"));
-    if !unusable.is_empty() {
-        return record_member_blocked(log, Some(owner), Blockers::from_indexes(unusable));
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &[&member_dir.join("active")]) {
+        return record_member_blocked(log, Some(owner), blockers);
     }
     match access.open_member(owner) {
         Ok(Some(_)) => {}
@@ -368,14 +362,11 @@ fn record_member_failure(
     member_dir: &Path,
     error: &Error,
 ) -> Gate<ActiveKey> {
-    let unusable = find_unusable_children(log.checks(), member_dir);
-    if !unusable.is_empty() {
-        return record_member_blocked(log, Some(owner), Blockers::from_indexes(unusable));
+    if let Some(blockers) = find_unusable_child_blockers(log.checks(), member_dir) {
+        return record_member_blocked(log, Some(owner), blockers);
     }
     let check = match error.recovery() {
-        Some(crate::error::codes::LOCAL_STATE_PATH_UNSAFE_RECOVERY) => {
-            build_uninspectable_member_check(owner, error)
-        }
+        Some(LOCAL_STATE_PATH_UNSAFE_RECOVERY) => build_uninspectable_member_check(owner, error),
         _ => build_unreadable_active_key_check(owner, error),
     };
     log.record_gate(check, None)
@@ -463,13 +454,10 @@ pub(super) fn check_key_pair(
     let private_path =
         get_private_key_file_path_from_root(access.root(), &active.owner, &active.kid);
     let public_path = get_public_key_file_path_from_root(access.root(), &active.owner, &active.kid);
-    let mut unusable = find_unusable_entries(log.checks(), &private_path);
-    unusable.extend(find_unusable_entries(log.checks(), &public_path));
-    unusable.sort_unstable();
-    unusable.dedup();
-    if !unusable.is_empty() {
+    let key_files: [&Path; 2] = [&private_path, &public_path];
+    if let Some(blockers) = find_unusable_blockers(log.checks(), &key_files) {
         let subject = DoctorSubject::Path(format_path_relative_to_cwd(&private_path));
-        return log.record_blocked(CheckId::KeyPair, subject, Blockers::from_indexes(unusable));
+        return log.record_blocked(CheckId::KeyPair, subject, blockers);
     }
     let loaded = load_key_pair(access, active, (&private_path, &public_path))
         .map_err(|(path, error)| build_unloadable_key_pair_check(path, &error));

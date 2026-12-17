@@ -17,7 +17,7 @@ use super::catalog::CheckId;
 use super::finding::{
     DeviceIssue, DoctorIssueKind, DoctorNoteKind, UnsafeEntryReason, WorkspaceIssue,
 };
-use super::types::{DoctorCheck, DoctorSubject};
+use super::types::{Blockers, DoctorCheck, DoctorSubject};
 
 /// What one permission finding means for the reader.
 ///
@@ -141,29 +141,36 @@ pub(super) fn build_ancestor_owner_check(path: &Path, owner: u32) -> DoctorCheck
     .with_rule(Some(LOCAL_STATE_ANCESTOR_OWNER_RULE))
 }
 
-/// The positions of the file findings that make `object` unusable: findings
-/// on the object itself or on a directory holding it.
+/// The file findings that make any of `objects` unusable, as the blockers of
+/// the check that would read them: findings on an object itself or on a
+/// directory holding it. None when every object may be read.
 ///
 /// An object one of these checks judged unsafe is not read, and the check
 /// that would read it points at that issue instead of naming the same entry
 /// again. Only findings a read refuses count: an entry others can merely read
 /// or write is still read.
-pub(super) fn find_unusable_entries(checks: &[DoctorCheck], object: &Path) -> Vec<usize> {
-    find_entries(checks, |path| object.starts_with(path))
+pub(super) fn find_unusable_blockers(
+    checks: &[DoctorCheck],
+    objects: &[&Path],
+) -> Option<Blockers> {
+    find_blockers(checks, |path| {
+        objects.iter().any(|object| object.starts_with(path))
+    })
 }
 
-/// The positions of the file findings on entries inside `dir`, which a
-/// listing of `dir` fails on.
-pub(super) fn find_unusable_children(checks: &[DoctorCheck], dir: &Path) -> Vec<usize> {
-    find_entries(checks, |path| path.parent() == Some(dir))
+/// The file findings on entries inside `dir`, which a listing of `dir` fails
+/// on, as the blockers of the check that lists it.
+pub(super) fn find_unusable_child_blockers(checks: &[DoctorCheck], dir: &Path) -> Option<Blockers> {
+    find_blockers(checks, |path| path.parent() == Some(dir))
 }
 
-fn find_entries(checks: &[DoctorCheck], covers: impl Fn(&Path) -> bool) -> Vec<usize> {
-    (checks.iter().enumerate())
+fn find_blockers(checks: &[DoctorCheck], covers: impl Fn(&Path) -> bool) -> Option<Blockers> {
+    let indexes: Vec<usize> = (checks.iter().enumerate())
         .filter_map(|(index, check)| Some((index, unusable_entry(check)?)))
         .filter(|(_, path)| covers(path))
         .map(|(index, _)| index)
-        .collect()
+        .collect();
+    (!indexes.is_empty()).then(|| Blockers::from_indexes(indexes))
 }
 
 /// Every entry a file finding judged unusable.

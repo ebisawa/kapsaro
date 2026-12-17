@@ -10,7 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{
-    build_global_file_check, build_local_file_check, find_unusable_children, find_unusable_entries,
+    build_global_file_check, build_local_file_check, find_unusable_blockers,
+    find_unusable_child_blockers,
 };
 use crate::error::codes::{
     GLOBAL_WORKSPACE_PERMISSIONS_RULE, LOCAL_STATE_ANCESTOR_OWNER_RULE,
@@ -221,13 +222,21 @@ fn test_unusable_entries_are_the_findings_a_read_refuses_on_the_object_or_above_
         build_global_file_check(&mode_violation("/g/members", 0o755)),
     ];
 
-    let find = |object: &str| find_unusable_entries(&checks, Path::new(object));
-    assert_eq!(find("/l/keys/alice/K/private.json"), vec![0]);
-    assert_eq!(find("/l/keys/alice/K/public.json"), Vec::<usize>::new());
-    assert_eq!(find("/l/trust/alice.json"), vec![1]);
-    assert_eq!(find("/l/config.toml"), Vec::<usize>::new());
-    assert_eq!(find("/g/secrets/default.kvenc"), vec![3]);
-    assert_eq!(find("/g/members/active"), Vec::<usize>::new());
+    let find = |objects: &[&str]| {
+        let objects: Vec<&Path> = objects.iter().map(Path::new).collect();
+        let blockers = find_unusable_blockers(&checks, &objects);
+        blockers.map(|blockers| blockers.indexes().to_vec())
+    };
+    assert_eq!(find(&["/l/keys/alice/K/private.json"]), Some(vec![0]));
+    assert_eq!(find(&["/l/keys/alice/K/public.json"]), None);
+    assert_eq!(find(&["/l/trust/alice.json"]), Some(vec![1]));
+    assert_eq!(find(&["/l/config.toml"]), None);
+    assert_eq!(find(&["/g/secrets/default.kvenc"]), Some(vec![3]));
+    assert_eq!(find(&["/g/members/active"]), None);
+    assert_eq!(
+        find(&["/g/secrets/a.kvenc", "/l/trust/alice.json", "/g/secrets"]),
+        Some(vec![1, 3])
+    );
 }
 
 /// A listing of a directory fails on an unusable entry directly inside it,
@@ -242,10 +251,13 @@ fn test_unusable_children_are_the_unusable_entries_directly_inside_a_directory()
         ),
     ];
 
-    let children = |dir: &str| find_unusable_children(&checks, Path::new(dir));
-    assert_eq!(children("/l/keys"), vec![0]);
-    assert_eq!(children("/l/keys/alice"), vec![1]);
-    assert_eq!(children("/l"), Vec::<usize>::new());
+    let children = |dir: &str| {
+        let blockers = find_unusable_child_blockers(&checks, Path::new(dir));
+        blockers.map(|blockers| blockers.indexes().to_vec())
+    };
+    assert_eq!(children("/l/keys"), Some(vec![0]));
+    assert_eq!(children("/l/keys/alice"), Some(vec![1]));
+    assert_eq!(children("/l"), None);
 }
 
 /// A writable ancestor is to do, and an ancestor a third account owns is a

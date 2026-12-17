@@ -15,9 +15,9 @@ use super::local::LocalReading;
 use super::members::{
     check_members_expiry, check_members_files, check_members_github, check_members_incoming,
     check_members_key_kinds, check_members_present, check_members_reader, check_members_unique,
-    index_active_members, MemberFiles, ReaderKey,
+    derive_unknown_role, index_active_members, MemberFiles, ReaderKey,
 };
-use super::reader::{DoctorKeySource, ReaderRole, StoreFacts, WorkspaceView};
+use super::reader::{ReaderRole, StoreFacts, WorkspaceView};
 use super::secrets::{
     check_secrets_listing, check_store_algorithms, check_store_disclosure, check_store_integrity,
     check_store_reader, check_store_recipients, check_store_signer, record_unread_store,
@@ -108,15 +108,11 @@ fn collect_member_checks(
                 let subject = DoctorSubject::General("members".to_string());
                 let _: Gate<()> = log.record_blocked(id, subject, blockers.clone());
             }
-            let role = match context.local.source {
-                DoctorKeySource::Environment => ReaderRole::Ci,
-                DoctorKeySource::Keystore => ReaderRole::NonMember,
-            };
             return MemberReading {
                 unique: Err(blockers.clone()),
                 present: Err(blockers.clone()),
                 role_gate: Err(blockers.clone()),
-                role,
+                role: derive_unknown_role(context.local.source),
             };
         }
     };

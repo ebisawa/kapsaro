@@ -209,7 +209,7 @@ state_damaged() {
   new_world damaged
   base_workspace
   corrupt_entry DB_PASS
-  chmod 0755 "$W/home/alice/keys"
+  chmod 0755 "$W/home/alice/$LOCAL_STATE/keys"
   capture_member damaged alice
 }
 

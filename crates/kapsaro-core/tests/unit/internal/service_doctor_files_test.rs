@@ -200,7 +200,9 @@ fn test_global_file_check_grades_the_global_workspace_tree() {
     assert_issue(&replaced, issue.into(), Grade::MustFix, false);
     let unreached = build_global_file_check(&violation(GLOBAL_ENTRY, IncompleteScan, None));
     assert_eq!(grade(&unreached.outcome), Grade::NotChecked);
-    for check in [writable, readable, foreign, replaced, unreached] {
+    let ancestor = build_global_file_check(&violation("/home", InsecureAncestor, None));
+    assert_eq!(grade(&ancestor.outcome), Grade::NotChecked);
+    for check in [writable, readable, foreign, replaced, unreached, ancestor] {
         assert_eq!(check.id, CheckId::WorkspaceFiles);
         assert_eq!(
             check.rule.as_deref(),

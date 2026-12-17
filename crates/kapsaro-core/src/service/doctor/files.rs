@@ -92,17 +92,15 @@ pub(super) fn build_local_file_check(
 pub(super) fn build_global_file_check(violation: &PermissionViolation) -> DoctorCheck {
     let path = violation.path().to_path_buf();
     let issue: Option<DoctorIssueKind> = match grade_violation(violation) {
-        // An ancestor others can write lets them swap the entry, which is as
-        // open as writing it.
-        FileGrade::Writable | FileGrade::AncestorWritable => {
-            Some(WorkspaceIssue::GlobalWritable { path }.into())
-        }
+        FileGrade::Writable => Some(WorkspaceIssue::GlobalWritable { path }.into()),
         FileGrade::Readable => Some(WorkspaceIssue::GlobalPermissionsExposed { path }.into()),
         FileGrade::ForeignOwner => Some(WorkspaceIssue::GlobalForeignOwner { path }.into()),
         FileGrade::Unsafe(reason) => {
             Some(WorkspaceIssue::GlobalEntryUnsafe { path, reason }.into())
         }
-        FileGrade::Unreached => None,
+        // The global workspace walk covers the tree only; ancestors are judged
+        // for local state alone.
+        FileGrade::AncestorWritable | FileGrade::Unreached => None,
     };
     build_file_check(CheckId::WorkspaceFiles, violation, issue)
         .with_rule(Some(GLOBAL_WORKSPACE_PERMISSIONS_RULE))

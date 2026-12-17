@@ -97,8 +97,8 @@ fn build_complete_key_json_view(key: &CompleteKeyInfoView<'_>) -> CompleteKeyInf
         expires_at: key.expires_at.to_string(),
         active: key.active,
         format: key.format.to_string(),
-        kem_algorithm: key.kem.name(),
-        sig_algorithm: key.sig.name(),
-        hybrid: key.is_post_quantum(),
+        kem_algorithm: key.algorithms.kem.name(),
+        sig_algorithm: key.algorithms.sig.name(),
+        hybrid: key.algorithms.is_post_quantum(),
     }
 }

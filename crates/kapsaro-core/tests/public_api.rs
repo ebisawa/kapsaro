@@ -1118,7 +1118,7 @@ mod every_public_name {
         list_keys_command as _, remove_key_command as _,
     };
     use kapsaro_core::api::key::types::{
-        KemAlgorithm as _, KeyActivateResult as _, KeyExportPrivateResult as _,
+        KemAlgorithm as _, KeyActivateResult as _, KeyAlgorithms as _, KeyExportPrivateResult as _,
         KeyExportResult as _, KeyGenerationResult as _, KeyInfo as _, KeyListResult as _,
         KeyRemoveResult as _, MissingKeyDocument as _, SignatureAlgorithm as _,
     };

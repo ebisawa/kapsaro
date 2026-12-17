@@ -8,7 +8,7 @@ use crate::cli::common::output::key::view::{
     CompleteKeyInfoView, KeyInfoView, KeyListView, KeyMemberView,
 };
 use crate::cli::common::output::text::layout::{format_kid_display_text, KidDisplayFallback};
-use kapsaro_core::api::key::types::{KemAlgorithm, SignatureAlgorithm};
+use kapsaro_core::api::key::types::{KemAlgorithm, KeyAlgorithms, SignatureAlgorithm};
 use kapsaro_core::api::online::OnlineVerificationStatus;
 use std::path::PathBuf;
 
@@ -55,8 +55,10 @@ fn test_format_key_list_lines_keeps_long_member_handles_and_kids_inline() {
                 expires_at: "2027-05-01T00:00:00Z",
                 active: true,
                 format: "kapsaro-public-key-v5",
-                kem: KemAlgorithm::XWing,
-                sig: SignatureAlgorithm::MlDsa65Ed25519,
+                algorithms: KeyAlgorithms {
+                    kem: KemAlgorithm::XWing,
+                    sig: SignatureAlgorithm::MlDsa65Ed25519,
+                },
             })],
         }],
         total_keys: 1,
@@ -141,8 +143,7 @@ fn complete_key_view(kem: KemAlgorithm, sig: SignatureAlgorithm) -> CompleteKeyI
         expires_at: "2027-05-01T00:00:00Z",
         active: true,
         format: "kapsaro-public-key-v5",
-        kem,
-        sig,
+        algorithms: KeyAlgorithms { kem, sig },
     }
 }
 

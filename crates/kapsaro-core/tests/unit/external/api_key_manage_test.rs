@@ -18,7 +18,7 @@ use kapsaro_core::api::key::manage::{
     activate_key_command, export_key_command, export_private_key_command, list_keys_command,
     remove_key_command,
 };
-use kapsaro_core::api::key::types::{KemAlgorithm, KeyInfo, SignatureAlgorithm};
+use kapsaro_core::api::key::types::{KemAlgorithm, KeyAlgorithms, KeyInfo, SignatureAlgorithm};
 use kapsaro_core::api::key::MemberHandle;
 use kapsaro_core::api::secret::SecretString;
 use kapsaro_core::api::ssh::{SshSigningContextResolution, SshSigningInputs, SshSigningMethod};
@@ -133,7 +133,7 @@ fn test_list_keys_command_includes_an_incomplete_active_key() {
 }
 
 /// The KEM and signing algorithms `list_keys_command` reports for alice's key `kid`.
-fn list_key_algorithms(home: &Path, kid: &str) -> (KemAlgorithm, SignatureAlgorithm) {
+fn list_key_algorithms(home: &Path, kid: &str) -> KeyAlgorithms {
     let result = list_keys_command(home, Some(ALICE_MEMBER_HANDLE.to_string())).unwrap();
     result.entries[0]
         .1
@@ -141,10 +141,9 @@ fn list_key_algorithms(home: &Path, kid: &str) -> (KemAlgorithm, SignatureAlgori
         .find_map(|key| match key {
             KeyInfo::Complete {
                 kid: listed,
-                kem,
-                sig,
+                algorithms,
                 ..
-            } if listed == kid => Some((*kem, *sig)),
+            } if listed == kid => Some(*algorithms),
             _ => None,
         })
         .expect("the installed key is listed as complete")
@@ -183,10 +182,40 @@ fn test_list_keys_command_names_both_algorithms_of_every_kind_combination() {
         let home = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
         let kid = install_active_key_of_kinds(home.path(), ALICE_MEMBER_HANDLE, kem_kind, sig_kind);
 
-        let (kem, sig) = list_key_algorithms(home.path(), &kid);
+        let algorithms = list_key_algorithms(home.path(), &kid);
 
-        assert_eq!(kem, expected_kem, "{kem_kind:?} + {sig_kind:?}");
-        assert_eq!(sig, expected_sig, "{kem_kind:?} + {sig_kind:?}");
+        assert_eq!(
+            algorithms,
+            KeyAlgorithms {
+                kem: expected_kem,
+                sig: expected_sig,
+            },
+            "{kem_kind:?} + {sig_kind:?}"
+        );
+    }
+}
+
+#[test]
+fn test_key_algorithms_are_post_quantum_only_when_both_are_hybrid() {
+    let cases = [
+        (
+            KemAlgorithm::XWing,
+            SignatureAlgorithm::MlDsa65Ed25519,
+            true,
+        ),
+        (KemAlgorithm::XWing, SignatureAlgorithm::Ed25519, false),
+        (
+            KemAlgorithm::X25519,
+            SignatureAlgorithm::MlDsa65Ed25519,
+            false,
+        ),
+        (KemAlgorithm::X25519, SignatureAlgorithm::Ed25519, false),
+    ];
+
+    for (kem, sig, post_quantum) in cases {
+        let algorithms = KeyAlgorithms { kem, sig };
+
+        assert_eq!(algorithms.is_post_quantum(), post_quantum, "{algorithms:?}");
     }
 }
 
@@ -237,9 +266,9 @@ fn test_list_keys_command_names_the_suite_of_a_key_whose_bytes_do_not_decode() {
     document["protected"]["keys"]["kem"]["pub"] = format!("{}w", "_".repeat(1621)).into();
     std::fs::write(&path, serde_json::to_string(&document).unwrap()).unwrap();
 
-    let (kem, _) = list_key_algorithms(home.path(), &kid);
+    let algorithms = list_key_algorithms(home.path(), &kid);
 
-    assert_eq!(kem, KemAlgorithm::XWing);
+    assert_eq!(algorithms.kem, KemAlgorithm::XWing);
 }
 
 #[test]

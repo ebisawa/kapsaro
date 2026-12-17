@@ -33,8 +33,8 @@ use crate::service::key::trust_signer::{
     TrustSignerRemovalRequest,
 };
 use crate::service::key::types::{
-    KemAlgorithm, KeyActivateResult, KeyExportPrivateResult, KeyExportResult, KeyInfo,
-    KeyListResult, KeyRemoveResult, MissingKeyDocument, SignatureAlgorithm,
+    KemAlgorithm, KeyActivateResult, KeyAlgorithms, KeyExportPrivateResult, KeyExportResult,
+    KeyInfo, KeyListResult, KeyRemoveResult, MissingKeyDocument, SignatureAlgorithm,
 };
 use crate::service::keystore::open_local_keystore;
 use crate::service::ssh::SshSigningContextResolution;
@@ -537,8 +537,10 @@ fn build_complete_key_info(kid: Kid, public_key: PublicKey, active: bool) -> Res
     let protected = public_key.protected;
     Ok(KeyInfo::Complete {
         kid: kid.into_string(),
-        kem: KemAlgorithm::detect(&protected.keys.kem)?,
-        sig: SignatureAlgorithm::detect(&protected.keys.sig)?,
+        algorithms: KeyAlgorithms {
+            kem: KemAlgorithm::detect(&protected.keys.kem)?,
+            sig: SignatureAlgorithm::detect(&protected.keys.sig)?,
+        },
         member_handle: protected.subject_handle,
         created_at: protected.created_at,
         expires_at: protected.expires_at,

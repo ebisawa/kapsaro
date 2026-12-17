@@ -154,6 +154,20 @@ impl SignatureAlgorithm {
     }
 }
 
+/// The KEM and signature algorithms a stored key pair uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyAlgorithms {
+    pub kem: KemAlgorithm,
+    pub sig: SignatureAlgorithm,
+}
+
+impl KeyAlgorithms {
+    /// A key is post-quantum only when both its KEM and its signing key are hybrid.
+    pub fn is_post_quantum(self) -> bool {
+        self.kem.is_hybrid() && self.sig.is_hybrid()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum KeyInfo {
     Complete {
@@ -164,8 +178,7 @@ pub enum KeyInfo {
         expires_at: String,
         active: bool,
         format: String,
-        kem: KemAlgorithm,
-        sig: SignatureAlgorithm,
+        algorithms: KeyAlgorithms,
     },
     Incomplete {
         kid: String,

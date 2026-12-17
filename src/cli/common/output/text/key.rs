@@ -10,6 +10,7 @@ use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::{KidDisplayFallback, LabelAlignment, LineTarget};
 use crate::cli::common::presentation::format_path_relative_to_cwd;
 use kapsaro_core::api::key::generate::IdentityKeyKind;
+use kapsaro_core::api::key::types::KeyAlgorithms;
 use kapsaro_core::api::online::OnlineVerificationStatus;
 use kapsaro_core::api::ssh::SshDeterminismStatus;
 use kapsaro_core::{Error, Result};
@@ -218,11 +219,11 @@ fn format_complete_key_info_lines(key: &CompleteKeyInfoView<'_>, verbose: bool) 
     let mut lines = format_info_field_lines("Kid", &format!("{kid_display}{active_marker}"));
     lines.extend(format_info_field_lines(
         "Algorithm",
-        &layout::format_algorithm_pair(key.kem.name(), key.sig.name()),
+        &layout::format_algorithm_pair(key.algorithms.kem.name(), key.algorithms.sig.name()),
     ));
     lines.extend(format_info_field_lines(
         "Post-quantum",
-        &format_post_quantum_value(key),
+        &format_post_quantum_value(key.algorithms),
     ));
     if verbose {
         lines.extend(format_info_field_lines("Format", key.format));
@@ -238,13 +239,13 @@ fn format_complete_key_info_lines(key: &CompleteKeyInfoView<'_>, verbose: bool) 
 
 /// `yes` for a post-quantum key. When exactly one half is hybrid, the other
 /// one is named, since it is the half that leaves the key exposed.
-fn format_post_quantum_value(key: &CompleteKeyInfoView<'_>) -> String {
-    if key.is_post_quantum() {
+fn format_post_quantum_value(algorithms: KeyAlgorithms) -> String {
+    if algorithms.is_post_quantum() {
         return "yes".to_string();
     }
-    match (key.kem.is_hybrid(), key.sig.is_hybrid()) {
-        (true, false) => format!("no ({} signature)", key.sig.name()),
-        (false, true) => format!("no ({} KEM)", key.kem.name()),
+    match (algorithms.kem.is_hybrid(), algorithms.sig.is_hybrid()) {
+        (true, false) => format!("no ({} signature)", algorithms.sig.name()),
+        (false, true) => format!("no ({} KEM)", algorithms.kem.name()),
         _ => "no".to_string(),
     }
 }

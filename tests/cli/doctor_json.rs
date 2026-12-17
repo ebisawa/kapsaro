@@ -464,7 +464,6 @@ fn test_doctor_json_reports_a_runner_with_an_environment_key() {
     let workspace = &find_workspace(&report, "project")["id"];
     let secrets = find_area(&report, "secrets", workspace);
     assert_eq!(secrets["summary"]["env_key_readable"], 1);
-    assert_eq!(find_note(&report, "ci_trust_unproven")["area"], "device");
 }
 
 /// A runner reading with strict key checking has no prompt to approve a key

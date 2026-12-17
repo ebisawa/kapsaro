@@ -530,7 +530,7 @@ pub(super) fn check_key_env(
             let check = DoctorCheck::not_applicable(
                 CheckId::KeyEnv,
                 subject,
-                "The key comes from the keystore",
+                "Skipped because KAPSARO_PRIVATE_KEY is not set",
             );
             log.record_gate(check, None)
         }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the caller read from the environment before diagnosis: the environment key and strict key checking.
-//! device.strict, device.runner and key.env judge these values; nothing here reads the environment.
+//! device.strict and key.env judge these values; nothing here reads the environment.
 
 use super::reader::DoctorKeySource;
 use crate::service::key::EnvironmentKeyIdentity;

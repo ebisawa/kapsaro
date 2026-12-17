@@ -1019,11 +1019,6 @@ fn test_doctor_text_ci_names_the_store_the_key_cannot_read() {
     let mut not_recipient = issue(1, not_recipient, Some(PROJECT));
     not_recipient.actions = vec![ask("alice", &["kapsaro", "rewrap"])];
     parts.issues = vec![not_recipient];
-    parts.notes = vec![DoctorNote {
-        kind: DoctorNoteKind::CiTrustUnproven,
-        workspace: None,
-        checks: Vec::new(),
-    }];
     parts.state = OverallState::NotReady;
 
     assert_eq!(
@@ -1039,9 +1034,6 @@ fn test_doctor_text_ci_names_the_store_the_key_cannot_read() {
             "  1  This key can't read secrets/default.kvenc",
             "     bob is not one of its recipients.",
             "     Ask     alice to run kapsaro rewrap",
-            "",
-            "  \u{b7} Trust   doctor can't tell whether this runner is trusted.",
-            "            Expose the key only to protected branches.",
         ])
     );
 }
@@ -1124,7 +1116,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             DoctorCheck::not_applicable(
                 CheckId::KeyEnv,
                 DoctorSubject::Environment("KAPSARO_PRIVATE_KEY".into()),
-                "The key comes from the keystore",
+                "Skipped because KAPSARO_PRIVATE_KEY is not set",
             ),
         ),
     ];
@@ -1138,7 +1130,7 @@ fn test_doctor_text_verbose_lists_every_check_and_the_paths() {
             "",
             "  \u{2713} Your key      alice \u{b7} expires 2027-12-16, in 365 days",
             "      \u{2713} Active key pair can be loaded                             key.pair",
-            "      \u{2013} The key comes from the keystore                           key.env",
+            "      \u{2013} Skipped because KAPSARO_PRIVATE_KEY is not set            key.env",
             "  \u{2713} Workspace     ./.kapsaro",
             "      \u{2713} Workspace resolved from auto-detection \u{b7} .kapsaro         workspace.target",
             "  \u{2713} Members       1 active",

@@ -17,7 +17,7 @@ use super::device::residue::{build_no_residue_check, build_residue_check, build_
 use super::device::{
     build_ancestry_checks, build_configuration_check, build_missing_trust_store_check,
     build_trust_store_failure_check, build_verified_trust_store_check, check_device_files,
-    check_device_home, check_device_runner, check_device_strict,
+    check_device_home, check_device_strict,
 };
 use super::files::{build_ancestor_owner_check, build_global_file_check, build_local_file_check};
 use super::finding::DoctorArea;
@@ -439,16 +439,6 @@ fn device_rows() -> Vec<Row> {
             "strict: unreadable value",
             (CheckId::DeviceStrict, MustFix, DEVICE),
             check_device_strict(&invalid),
-        ),
-        row(
-            "runner: keystore reader",
-            (CheckId::DeviceRunner, NotApplicable, DEVICE),
-            check_device_runner(false),
-        ),
-        row(
-            "runner: environment key",
-            (CheckId::DeviceRunner, Note, DEVICE),
-            check_device_runner(true),
         ),
     ]
 }

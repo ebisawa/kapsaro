@@ -15,7 +15,7 @@ use crate::Result;
 use super::ci::{DoctorCiReadiness, DoctorStrictKeyChecking};
 use super::device::{
     check_device_config, check_device_files, check_device_home, check_device_residue,
-    check_device_runner, check_device_strict, check_device_trust_store, TrustStoreInput,
+    check_device_strict, check_device_trust_store, TrustStoreInput,
 };
 use super::key::{
     build_unused_keystore_checks, check_key_env, check_key_keystore, check_key_member,
@@ -95,10 +95,6 @@ pub(super) fn collect_local_state(log: &mut DoctorCheckLog, input: LocalInput<'_
     };
     let approvals = check_device_trust_store(log, &home, trust);
     log.record(check_device_strict(input.strict));
-    log.record(check_device_runner(matches!(
-        input.ci,
-        DoctorCiReadiness::Active { .. }
-    )));
     LocalReading {
         home: input
             .local_state

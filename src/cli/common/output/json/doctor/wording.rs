@@ -46,9 +46,6 @@ pub(super) fn format_note_message(kind: &DoctorNoteKind) -> String {
         DoctorNoteKind::StrictKeyCheckingOff => {
             "KAPSARO_STRICT_KEY_CHECKING=no lets reads skip approving keys first.".to_string()
         }
-        DoctorNoteKind::CiTrustUnproven => "doctor cannot prove that this runner, ref and \
-            workflow are trusted. Check them before the job reads secrets."
-            .to_string(),
     }
 }
 

@@ -33,13 +33,25 @@ pub(super) struct ApprovalInput<'a> {
     pub(super) stores: &'a [StoreReading],
 }
 
+/// Why a read stops at an active member's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoldCause {
+    /// The record lacks the key; `prompted` when the reader gets past it by
+    /// approving it at a read's prompt.
+    Unapproved { prompted: bool },
+    /// The record holds the kid under another handle.
+    Conflict,
+    /// The reader's keystore holds the key under their handle but cannot
+    /// read it.
+    UnreadableKey,
+}
+
 /// One active member's key a read stops at, and the issue that names it.
 #[derive(Debug, Clone)]
 struct ApprovalHold {
     kid: String,
     issue: usize,
-    /// Whether the reader gets past the key by approving it at a read's prompt.
-    prompted: bool,
+    cause: HoldCause,
 }
 
 /// The keys members.approval found a read stops at, for store.reader to
@@ -68,21 +80,21 @@ impl ApprovalReading {
         }
         Some(StoreHold {
             blockers: Blockers::from_indexes(holds.iter().map(|hold| hold.issue).collect()),
-            readable: holds.iter().all(|hold| hold.prompted),
+            readable: (holds.iter())
+                .all(|hold| hold.cause == HoldCause::Unapproved { prompted: true }),
         })
     }
 
-    /// Whether a read stops at the key `kid` names.
-    pub(super) fn holds_key(&self, kid: &str) -> bool {
-        self.holds.iter().any(|hold| hold.kid == kid)
+    /// Whether the key `kid` names is the reader's own key their keystore
+    /// cannot read.
+    pub(super) fn holds_unreadable_key(&self, kid: &str) -> bool {
+        (self.holds.iter()).any(|hold| hold.kid == kid && hold.cause == HoldCause::UnreadableKey)
     }
 
-    fn hold(&mut self, kids: impl IntoIterator<Item = String>, issue: usize, prompted: bool) {
-        let holds = kids.into_iter().map(|kid| ApprovalHold {
-            kid,
-            issue,
-            prompted,
-        });
+    fn hold(&mut self, kids: impl IntoIterator<Item = String>, issue: usize, cause: HoldCause) {
+        let holds = kids
+            .into_iter()
+            .map(|kid| ApprovalHold { kid, issue, cause });
         self.holds.extend(holds);
     }
 }
@@ -134,11 +146,13 @@ impl KeyJudgment {
 /// a read's prompt: a reader with their own key approves it there, so it is
 /// to do, while a runner under strict key checking cannot, so the stores it
 /// names are out of reach. With strict key checking off no read asks, with
-/// either key. A reader waiting to join is accepted by the members rather
-/// than the other way round, so only a conflict, which stops a read of a
-/// store that still lists them, is judged for them. The reader's own keys
-/// are trusted as their own and never asked about; a key of theirs the
-/// keystore cannot read fails every read of the stores naming it.
+/// either key. The reader's own keys are trusted as their own and never
+/// asked about; a key of theirs the keystore cannot read fails every read of
+/// the stores naming it, whoever reads and whether or not reads ask. A reader
+/// waiting to join is accepted by the members rather than the other way
+/// round, so no missing approval is judged for them: only a conflict and a
+/// key of theirs the keystore cannot read, which stop a read of a store that
+/// still lists them.
 pub(super) fn check_members_approval(
     log: &mut DoctorCheckLog,
     input: &ApprovalInput<'_>,
@@ -247,19 +261,20 @@ fn record_holds(
     for (member, recorded) in judgment.conflicting {
         let kid = member.kid.clone();
         let issue = log.record(build_conflict_check(member, recorded));
-        reading.hold([kid], issue, false);
+        reading.hold([kid], issue, HoldCause::Conflict);
     }
     for (key, reason) in judgment.unreadable {
         let kid = key.kid.clone();
         let issue = log.record(build_unreadable_check(key, reason));
-        reading.hold([kid], issue, false);
+        reading.hold([kid], issue, HoldCause::UnreadableKey);
     }
     if !judgment.unapproved.is_empty() {
         let kids: Vec<String> = (judgment.unapproved.iter())
             .map(|member| member.kid.clone())
             .collect();
         let issue = log.record(build_approval_check(judgment.unapproved, input));
-        reading.hold(kids, issue, input.source == DoctorKeySource::Keystore);
+        let prompted = input.source == DoctorKeySource::Keystore;
+        reading.hold(kids, issue, HoldCause::Unapproved { prompted });
     }
     reading
 }

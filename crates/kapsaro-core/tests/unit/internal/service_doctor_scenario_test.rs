@@ -1742,3 +1742,16 @@ fn test_store_wrapped_for_an_unreadable_key_of_the_reader_points_at_that_key() {
     assert_eq!(report.issues().iter().find(shared), None);
     assert_prerequisites_honored(&report);
 }
+
+/// A store wrapped for a key of the reader's handle that lives on another
+/// device stays out of reach whatever the reader approves, as their
+/// keystore holds nothing to open the wrap with.
+#[test]
+fn test_store_wrapped_for_a_key_of_the_reader_on_another_device_is_unreadable() {
+    let (scene, second) = scene_with_listed_second_key(BOB, false);
+    scene.forget_key(BOB, &second);
+
+    let report = scene.run(BOB);
+
+    assert_eq!(report.workspaces()[0].secrets.readable, 0);
+}

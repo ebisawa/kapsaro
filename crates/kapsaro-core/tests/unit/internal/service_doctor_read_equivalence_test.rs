@@ -194,6 +194,10 @@ fn build_states() -> Vec<State> {
     let incoming = scene_with(&[ALICE, BOB], &[ALICE]);
     incoming.write_store(STORE, ALICE, &[ALICE, BOB]);
     incoming.move_to_incoming(BOB);
+    let incoming_anomaly = scene_with(&[ALICE, BOB], &[]);
+    incoming_anomaly.record_known_key(BOB, CAROL, &kid_of(ALICE));
+    incoming_anomaly.write_store(STORE, ALICE, &[ALICE, BOB]);
+    incoming_anomaly.move_to_incoming(BOB);
     let own_anomaly_signed = scene_with(&[ALICE, BOB], &[ALICE]);
     own_anomaly_signed.record_known_key(BOB, CAROL, &kid_of(BOB));
     own_anomaly_signed.write_store(STORE, BOB, &[ALICE, BOB]);
@@ -242,6 +246,11 @@ fn build_states() -> Vec<State> {
             "incoming reader still a recipient",
             incoming,
             [true, true, true],
+        ),
+        state(
+            "incoming reader still a recipient, identity anomaly",
+            incoming_anomaly,
+            [false, false, false],
         ),
         state(
             "own key under another handle, signed by the reader",

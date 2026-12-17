@@ -509,7 +509,7 @@ fn test_doctor_text_tells_an_incoming_member_whom_to_ask() {
             "",
             "  \u{2713} Your key      bob@example.com \u{b7} expires <date>",
             "  \u{25cb} Members       waiting to join \u{b7} 1 active (test@example.com)",
-            "  \u{2713} Secrets       1 store \u{b7} not shared with you yet",
+            "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
             &device,
             "",
             "  Next",

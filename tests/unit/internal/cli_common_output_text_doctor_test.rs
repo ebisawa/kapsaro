@@ -408,7 +408,7 @@ fn test_doctor_text_incoming_member_waits_for_an_active_member() {
             "",
             "  \u{2713} Your key      bob \u{b7} expires 2027-12-16, in 365 days",
             "  \u{25cb} Members       waiting to join \u{b7} 1 active (alice)",
-            "  \u{2713} Secrets       1 store \u{b7} not shared with you yet",
+            "  \u{25cb} Secrets       1 store \u{b7} not shared with you yet",
             "  \u{2713} This device   ~/.config/kapsaro \u{b7} owner-only access",
             "",
             "  Next",
@@ -573,9 +573,8 @@ fn test_doctor_text_incoming_member_still_listed_reads_while_waiting() {
     );
 }
 
-/// A reader outside the members whom some stores still list reads those. The
-/// Secrets mark follows the store verdicts alone; membership shows in the
-/// Members row.
+/// A reader outside the members whom some stores still list reads those, and
+/// waits on the others.
 #[test]
 fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let mut parts = Parts::alice();
@@ -591,7 +590,7 @@ fn test_doctor_text_non_member_counts_the_stores_still_shared_with_them() {
     let secrets = text.lines().find(|line| line.contains("Secrets")).unwrap();
     assert_eq!(
         secrets,
-        "  \u{2713} Secrets       2 stores \u{b7} 1 readable with your key"
+        "  \u{25cb} Secrets       2 stores \u{b7} 1 readable with your key"
     );
 }
 

@@ -1132,6 +1132,14 @@ fn test_wrap_suite_that_does_not_fit_the_member_key_is_one_recipients_issue() {
         panic!("{:#?}", report.checks());
     };
     assert_eq!(reader.blocked_by.as_deref(), Some(&issue.checks[..]));
+    let store = scene.store_path("default");
+    let history = ["git", "log", "--oneline", "--", store.to_str().unwrap()];
+    assert_eq!(
+        issue.actions,
+        vec![DoctorAction::Find {
+            argv: history.map(ToString::to_string).to_vec()
+        }]
+    );
 }
 
 /// An approval record that names an active member's kid under another handle

@@ -201,6 +201,8 @@ pub enum KeyIssue {
     },
     /// The reader's key has expired.
     ActiveKeyExpired { expires_at: String },
+    /// The reader's key carries an expiry kapsaro cannot read as a date.
+    ActiveKeyExpiryUnknown,
 }
 
 impl KeyIssue {
@@ -219,7 +221,8 @@ impl KeyIssue {
             | Self::ActiveKeySettingUnreadable { .. }
             | Self::KeyPairUnloadable { .. }
             | Self::EnvKeyUnloadable
-            | Self::ActiveKeyExpired { .. } => Severity::MustFix,
+            | Self::ActiveKeyExpired { .. }
+            | Self::ActiveKeyExpiryUnknown => Severity::MustFix,
         }
     }
 
@@ -231,7 +234,8 @@ impl KeyIssue {
             | Self::KeystoreMemberUninspectable { .. }
             | Self::ActiveKeySettingUnreadable { .. }
             | Self::KeyPairUnloadable { .. }
-            | Self::EnvKeyUnloadable => true,
+            | Self::EnvKeyUnloadable
+            | Self::ActiveKeyExpiryUnknown => true,
             Self::NoKeystore { .. }
             | Self::EmptyKeystore { .. }
             | Self::NoMemberKey { .. }

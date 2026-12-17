@@ -155,9 +155,9 @@ fn build_key_subjects<'a>(
         | KeyIssue::ActiveKeySettingUnreadable { member } => {
             vec![context.build_member_subject(member)]
         }
-        KeyIssue::ActiveKeyExpiring { .. } | KeyIssue::ActiveKeyExpired { .. } => {
-            context.build_reader_subjects()
-        }
+        KeyIssue::ActiveKeyExpiring { .. }
+        | KeyIssue::ActiveKeyExpired { .. }
+        | KeyIssue::ActiveKeyExpiryUnknown => context.build_reader_subjects(),
         KeyIssue::OwnerUnresolvable | KeyIssue::EnvKeyUnloadable => Vec::new(),
     }
 }

@@ -43,6 +43,7 @@ fn derive_key_code(issue: &KeyIssue) -> &'static str {
         KeyIssue::KeyPairUnloadable { .. } => "key_pair_unloadable",
         KeyIssue::ActiveKeyExpiring { .. } => "key_expiring",
         KeyIssue::ActiveKeyExpired { .. } => "key_expired",
+        KeyIssue::ActiveKeyExpiryUnknown => "key_expiry_unknown",
         KeyIssue::EnvKeyUnloadable => "env_key_unloadable",
     }
 }

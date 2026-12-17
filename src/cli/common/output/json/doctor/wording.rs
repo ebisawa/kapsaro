@@ -104,6 +104,10 @@ fn format_key_text(issue: &KeyIssue) -> IssueText {
                  allow it explicitly."
             ),
         ),
+        KeyIssue::ActiveKeyExpiryUnknown => build_issue_text(
+            "Your key's expiry date can't be read",
+            "kapsaro refuses to use a key whose expiry it can't read.",
+        ),
         KeyIssue::EnvKeyUnloadable => build_issue_text(
             "The key in KAPSARO_PRIVATE_KEY can't be loaded",
             "Check KAPSARO_PRIVATE_KEY and KAPSARO_KEY_PASSWORD.",

@@ -47,6 +47,7 @@ fn key_kinds() -> Vec<KeyIssue> {
         KeyIssue::ActiveKeyExpired {
             expires_at: "2026-01-10T09:00:00Z".into(),
         },
+        KeyIssue::ActiveKeyExpiryUnknown,
         KeyIssue::EnvKeyUnloadable,
     ]
 }

@@ -573,7 +573,7 @@ fn key_rows() -> Vec<Row> {
         ),
         row(
             "expiry: cannot be read",
-            (CheckId::KeyExpiry, NotChecked, KEY),
+            (CheckId::KeyExpiry, MustFix, KEY),
             expiry(Err(io_error(None))),
         ),
     ]

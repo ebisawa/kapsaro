@@ -28,9 +28,9 @@ use super::secrets::{
     RecipientReading, SignerReading, StoreReaderInput,
 };
 use super::service_doctor_fixtures::{
-    assert_prerequisites_honored, assert_single_issue, checks_of, execute_doctor, is_blocked,
-    kid_of, member_key, reader_keyring, relabel_wrap_suite, run, scene_with_former_signer,
-    scene_with_listed_second_key, scene_with_listed_signer_key, Scene,
+    assert_prerequisites_honored, assert_single_issue, checks_of, env_identity, execute_doctor,
+    is_blocked, kid_of, member_key, reader_keyring, relabel_wrap_suite, run,
+    scene_with_former_signer, scene_with_listed_second_key, scene_with_listed_signer_key, Scene,
 };
 use super::summary::DoctorKeySummary;
 use super::types::{Blockers, DoctorCheck, DoctorCheckLog, DoctorReport, DoctorSubject};
@@ -272,6 +272,26 @@ fn test_expired_reader_key_is_one_key_issue_across_two_workspaces() {
         )
     });
     assert!(issue.actions.is_empty());
+}
+
+/// An environment key whose expires_at is no date is key.expiry's must fix
+/// once: decrypt and write refuse such a key, so the report must not call
+/// it unchecked.
+#[test]
+fn test_env_key_with_unreadable_expiry_is_one_key_issue() {
+    let scene = Scene::new(&[ALICE, BOB]);
+    scene.approve(ALICE, BOB);
+    scene.write_store("default", ALICE, &[ALICE, BOB]);
+    let mut identity = env_identity(ALICE);
+    identity.expires_at = "2026-13-45T00:00:00Z".to_string();
+    let ci = DoctorCiReadiness::active(Ok(identity));
+    let request = scene.build_request(DoctorWorkspaceSource::AutoDetect, Ok(None), ci);
+
+    let report = execute_doctor(request);
+
+    assert_single_issue(&report, Severity::MustFix, |kind| {
+        matches!(kind, DoctorIssueKind::Key(KeyIssue::ActiveKeyExpiryUnknown))
+    });
 }
 
 /// 2: another member's key past its expiry is members.expiry's must fix for

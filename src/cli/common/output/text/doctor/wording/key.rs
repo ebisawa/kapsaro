@@ -30,6 +30,9 @@ const UNKNOWN_ENTRIES: FixedWording =
 const KEY_PAIR_UNLOADABLE: FixedWording = FixedWording::new("Your key can't be loaded")
     .explain("Restore it from your backup, or create a new key.")
     .phrase("key can't be loaded");
+const KEY_EXPIRY_UNKNOWN: FixedWording = FixedWording::new("Your key's expiry date can't be read")
+    .explain("kapsaro refuses to use a key whose expiry it can't read.")
+    .phrase("key expiry unknown");
 const ENV_KEY_UNLOADABLE: FixedWording =
     FixedWording::new("The key in KAPSARO_PRIVATE_KEY can't be loaded")
         .explain("Check the key and KAPSARO_KEY_PASSWORD.")
@@ -55,6 +58,7 @@ pub(super) fn build_key_wording(issue: &KeyIssue, context: &WordingContext<'_>) 
             days_remaining,
         } => build_expiring_wording(expires_at, *days_remaining),
         KeyIssue::ActiveKeyExpired { expires_at } => build_expired_wording(expires_at),
+        KeyIssue::ActiveKeyExpiryUnknown => KEY_EXPIRY_UNKNOWN.build(),
         KeyIssue::EnvKeyUnloadable => ENV_KEY_UNLOADABLE.build(),
     }
 }

@@ -633,10 +633,11 @@ pub(super) fn build_key_expiry_check(status: Result<KeyExpiryStatus>) -> DoctorC
             "The reader's key has expired",
         )
         .with_reason(format!("expires_at: {expires_at}")),
-        Err(error) => DoctorCheck::not_checked(
+        Err(error) => DoctorCheck::issue(
             CheckId::KeyExpiry,
+            KeyIssue::ActiveKeyExpiryUnknown,
             subject,
-            "The reader's key expiry was not checked",
+            "The reader's key expiry cannot be read",
         )
         .with_reason(error.format_user_message()),
     }

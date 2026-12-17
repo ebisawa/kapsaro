@@ -45,7 +45,6 @@ impl<'a> WorkspaceContext<'a> {
     fn reader(&self) -> ReaderKey<'_> {
         ReaderKey {
             source: self.local.source,
-            handle: self.local.owner.as_deref(),
             kid: &self.local.reader_kid,
         }
     }

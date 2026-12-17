@@ -328,7 +328,6 @@ pub(super) fn check_members_present(log: &mut DoctorCheckLog, files: &MemberFile
 /// The reader as the member checks see them.
 pub(super) struct ReaderKey<'a> {
     pub(super) source: DoctorKeySource,
-    pub(super) handle: Option<&'a str>,
     pub(super) kid: &'a Gate<String>,
 }
 
@@ -364,7 +363,7 @@ pub(super) fn check_members_reader(
         log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
         return ReaderRole::Ci;
     }
-    evaluate_keystore_standing(log, files, kid, reader.handle)
+    evaluate_keystore_standing(log, files, kid)
 }
 
 /// Where a reader with their own key stands: listed as active, waiting in
@@ -373,16 +372,15 @@ fn evaluate_keystore_standing(
     log: &mut DoctorCheckLog,
     files: &MemberFiles,
     kid: &str,
-    handle: Option<&str>,
 ) -> ReaderRole {
     let subject = DoctorSubject::General("reader".to_string());
-    let listed = |files: &[MemberFile]| files.iter().any(|file| file.key.protected.kid == kid);
-    let (kind, role) = if listed(&files.active) {
+    let listed = |file: &&MemberFile| file.key.protected.kid == kid;
+    let (kind, role) = if files.active.iter().any(|file| listed(&file)) {
         let message = "The reader is an active member";
         log.record(DoctorCheck::ok(CheckId::MembersReader, subject, message));
         return ReaderRole::Active;
-    } else if listed(&files.incoming) {
-        let member = handle.unwrap_or_default().to_string();
+    } else if let Some(waiting) = files.incoming.iter().find(listed) {
+        let member = waiting.key.protected.subject_handle.clone();
         (
             MemberIssue::AwaitingApproval { member },
             ReaderRole::Incoming,

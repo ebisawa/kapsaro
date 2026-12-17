@@ -771,20 +771,10 @@ fn team() -> MemberFiles {
     member_files(vec![key(ALICE), key(BOB)], vec![key(CAROL)])
 }
 
-fn reader_row(
-    situation: &'static str,
-    grade: Grade,
-    source: DoctorKeySource,
-    member: &str,
-    kid: &str,
-) -> Row {
+fn reader_row(situation: &'static str, grade: Grade, source: DoctorKeySource, kid: &str) -> Row {
     let files = team();
     let kid: Gate<String> = Ok(kid.to_string());
-    let reader = ReaderKey {
-        source,
-        handle: Some(member),
-        kid: &kid,
-    };
+    let reader = ReaderKey { source, kid: &kid };
     let check = only(record(|log| {
         check_members_reader(log, &files, &Ok(()), &reader);
     }));
@@ -906,28 +896,10 @@ fn member_rows() -> Vec<Row> {
             id(CheckId::MembersPresent, MustFix),
             present(member_files(Vec::new(), vec![key(CAROL)])),
         ),
-        reader_row("reader: active", Clean, Keystore, ALICE, &kid_of(ALICE)),
-        reader_row(
-            "reader: waiting to join",
-            Waiting,
-            Keystore,
-            CAROL,
-            &kid_of(CAROL),
-        ),
-        reader_row(
-            "reader: in neither list",
-            ToDo,
-            Keystore,
-            ALICE,
-            "UNLISTEDKID",
-        ),
-        reader_row(
-            "reader: environment key",
-            Clean,
-            Environment,
-            ALICE,
-            "UNLISTEDKID",
-        ),
+        reader_row("reader: active", Clean, Keystore, &kid_of(ALICE)),
+        reader_row("reader: waiting to join", Waiting, Keystore, &kid_of(CAROL)),
+        reader_row("reader: in neither list", ToDo, Keystore, "UNLISTEDKID"),
+        reader_row("reader: environment key", Clean, Environment, "UNLISTEDKID"),
         row(
             "incoming: nobody else waiting",
             id(CheckId::MembersIncoming, Clean),

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::cli::common::{kapsaro_bin, run_command_with_pty};
+use crate::cli::common::{
+    add_bob_to_incoming, assert_stderr_order, kapsaro_bin, run_command_with_pty,
+    run_command_with_pty_script, Fixture,
+};
 use crate::test_utils::{member_handle, setup_trust_store_for_workspace};
 use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
 use kapsaro_core::test_support::operations::key::public_key_document::{
@@ -375,4 +378,72 @@ fn test_rewrap_rejects_duplicate_kid_workspace_before_processing() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("Duplicate kid"));
+}
+
+/// bob joins through `member add`, so his key is unknown and rewrap asks to
+/// accept him. Rejecting the member set leaves him promoted but not a
+/// recipient; the operator is told so, and a second rewrap finishes the job.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_rejected_member_set_reports_promotion_and_rerun_finishes() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let bob_public_key = fixture.home.path().join("bob-public.json");
+    add_bob_to_incoming(
+        &fixture.workspace,
+        &fixture.home,
+        &fixture.ssh_priv,
+        &bob_public_key,
+        &[],
+    );
+    let promoted = format!("Promoted '{BOB_MEMBER_HANDLE}' from incoming to active");
+    let note = format!(
+        "Note: '{BOB_MEMBER_HANDLE}' is now in members/active, but not every secret was rewrapped for them."
+    );
+    let action = format!(
+        "Action: Run kapsaro rewrap again to finish. To drop them instead, run kapsaro member remove {BOB_MEMBER_HANDLE} and then kapsaro rewrap."
+    );
+
+    let rejected = run_command_with_pty_script(
+        &mut fixture.rewrap_command(&[]),
+        &[("Accept?", b"y"), ("member set for this secret?", b"n")],
+    );
+
+    assert!(!rejected.status.success(), "{}", rejected.output);
+    assert_stderr_order(
+        rejected.output.as_bytes(),
+        &promoted,
+        "member set for this secret?",
+    );
+    assert!(rejected.output.contains(&note), "{}", rejected.output);
+    assert!(rejected.output.contains(&action), "{}", rejected.output);
+    let bob_active = fixture
+        .workspace
+        .path()
+        .join("members")
+        .join("active")
+        .join(format!("{BOB_MEMBER_HANDLE}.json"));
+    assert!(bob_active.exists());
+
+    let finished = run_command_with_pty_script(
+        &mut fixture.rewrap_command(&[]),
+        &[("member set for this secret?", b"y")],
+    );
+
+    assert!(finished.status.success(), "{}", finished.output);
+    assert!(
+        !finished.output.contains("now in members/active"),
+        "{}",
+        finished.output
+    );
+    let inspect = cmd()
+        .args(["inspect", "--json"])
+        .arg(fixture.secrets_file())
+        .output()
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    let recipients = parsed["wrap_data"]["recipients"].as_array().unwrap();
+    assert!(
+        recipients.contains(&serde_json::json!(BOB_MEMBER_HANDLE)),
+        "{parsed:#}"
+    );
 }

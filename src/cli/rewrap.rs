@@ -58,7 +58,11 @@ pub(crate) fn run(args: RewrapArgs) -> Result<()> {
     let operation = OperationOptions::new().with_allow_expired_key(allow_expired_key);
     let targets = batch::resolve_targets(&args, &session, context.global_workspace_access()?)?;
 
-    run_with_trust_command_session_reset_recovery(&trust_session, || {
+    // Shared by both attempts of the reset retry and read once it ends: a
+    // retry finds incoming already empty, so the first attempt's promotions
+    // must outlive it, and a retry that succeeds must leave no note behind.
+    let mut promoted = Vec::new();
+    let result = run_with_trust_command_session_reset_recovery(&trust_session, || {
         batch::run_batch_rewrap(
             &args,
             &session,
@@ -66,8 +70,13 @@ pub(crate) fn run(args: RewrapArgs) -> Result<()> {
             allow_non_member,
             tty::is_interactive(),
             targets.clone(),
+            &mut promoted,
         )
-    })
+    });
+    if result.is_err() {
+        promotion::print_unfinished_promotion_note(&promoted);
+    }
+    result
 }
 
 fn enforce_rewrap_strict_key_checking(context: &CliContext) -> Result<()> {

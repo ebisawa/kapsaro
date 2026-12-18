@@ -65,6 +65,43 @@ pub(crate) fn print_promotion_summary(promoted_ids: &[String], quiet: bool) {
     }
 }
 
+/// Tell the operator that members promoted by a failed rewrap stay active.
+///
+/// It reaches stderr whatever `--quiet` or `--json` say, as it is advice and
+/// not progress.
+pub(crate) fn print_unfinished_promotion_note(promoted_ids: &[String]) {
+    for line in format_unfinished_promotion_lines(promoted_ids) {
+        eprintln!("{line}");
+    }
+}
+
+/// `member remove` takes one handle, so each promoted member gets its own
+/// command. No promoted member means nothing to say.
+fn format_unfinished_promotion_lines(promoted_ids: &[String]) -> Vec<String> {
+    if promoted_ids.is_empty() {
+        return Vec::new();
+    }
+    let members = promoted_ids
+        .iter()
+        .map(|member_handle| format!("'{member_handle}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let verb = if promoted_ids.len() == 1 { "is" } else { "are" };
+    let removals = promoted_ids
+        .iter()
+        .map(|member_handle| format!("kapsaro member remove {member_handle}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    vec![
+        format!(
+            "Note: {members} {verb} now in members/active, but not every secret was rewrapped for them."
+        ),
+        format!(
+            "Action: Run kapsaro rewrap again to finish. To drop them instead, run {removals} and then kapsaro rewrap."
+        ),
+    ]
+}
+
 fn prompt_tofu_confirmation(prompt: &PromotionReviewPrompt) -> Result<bool> {
     eprintln!("Incoming member '{}':", prompt.candidate.member_handle());
     print_candidate_review(&prompt.candidate);

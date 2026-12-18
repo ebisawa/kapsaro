@@ -380,6 +380,46 @@ fn test_rewrap_rejects_duplicate_kid_workspace_before_processing() {
         .stderr(predicate::str::contains("Duplicate kid"));
 }
 
+/// Without a terminal, an incoming member cannot be reviewed; the error names who is waiting
+/// and asks for an interactive terminal, and the member stays in incoming.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_without_terminal_explains_pending_trust_review() {
+    let fixture = Fixture::with_hybrid_kv_file();
+    let bob_public_key = fixture.home.path().join("bob-public.json");
+    add_bob_to_incoming(
+        &fixture.workspace,
+        &fixture.home,
+        &fixture.ssh_priv,
+        &bob_public_key,
+        &[],
+    );
+
+    let output = fixture
+        .rewrap_command(&[])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("incoming members: '{BOB_MEMBER_HANDLE}'.")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Action: Run kapsaro rewrap again from an interactive terminal."),
+        "{stderr}"
+    );
+    let bob_incoming = fixture
+        .workspace
+        .path()
+        .join("members")
+        .join("incoming")
+        .join(format!("{BOB_MEMBER_HANDLE}.json"));
+    assert!(bob_incoming.exists());
+}
+
 /// bob joins through `member add`, so his key is unknown and rewrap asks to
 /// accept him. Rejecting the member set leaves him promoted but not a
 /// recipient; the operator is told so, and a second rewrap finishes the job.

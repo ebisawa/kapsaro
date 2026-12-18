@@ -165,8 +165,20 @@ fn require_promotion_review_available(
     }
     Err(Error::build_verification_error(
         TRUST_REJECTED_RULE.to_string(),
-        "Trust review is required for incoming members.".to_string(),
+        format!(
+            "Trust review is required for incoming members: {}.\n\
+             Action: Run kapsaro rewrap again from an interactive terminal.",
+            format_member_handles(prompt_candidates)
+        ),
     ))
+}
+
+fn format_member_handles(candidates: &[IncomingPromotionCandidate]) -> String {
+    candidates
+        .iter()
+        .map(|candidate| format!("'{}'", candidate.review.member_handle))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn is_self_promotion_candidate(

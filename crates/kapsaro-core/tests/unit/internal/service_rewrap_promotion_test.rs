@@ -187,7 +187,7 @@ fn test_build_promotion_review_plan_keeps_failed_candidates_without_aborting_bat
 }
 
 #[test]
-fn test_build_promotion_review_plan_not_configured_without_review_errors() {
+fn test_build_promotion_review_plan_not_configured_without_review_names_members_and_action() {
     let report = build_report(
         vec![],
         vec![],
@@ -202,8 +202,15 @@ fn test_build_promotion_review_plan_not_configured_without_review_errors() {
 
     let result = build_promotion_review_plan(&report, &[], &SelfTrustSet::default(), false);
 
-    assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("E_TRUST_REJECTED"));
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("E_TRUST_REJECTED"), "{message}");
+    assert!(
+        message.contains(
+            "Trust review is required for incoming members: 'carol'.\n\
+             Action: Run kapsaro rewrap again from an interactive terminal."
+        ),
+        "{message}"
+    );
 }
 
 #[test]

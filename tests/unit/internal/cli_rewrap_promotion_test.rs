@@ -8,7 +8,10 @@ use kapsaro_core::api::rewrap::promotion::{
 };
 use kapsaro_core::api::trust::TrustApprovalCandidate;
 
-use super::{confirm_incoming_promotions_with_reader, promotion_prompt_label};
+use super::{
+    confirm_incoming_promotions_with_reader, format_unfinished_promotion_lines,
+    promotion_prompt_label,
+};
 
 fn build_prompt(member_handle: &str) -> PromotionReviewPrompt {
     let kid = match member_handle {
@@ -79,4 +82,24 @@ fn test_confirm_incoming_promotions_empty_view_returns_empty() {
 #[test]
 fn test_promotion_prompt_label_has_no_indent() {
     assert_eq!(promotion_prompt_label(), "Accept?");
+}
+
+#[test]
+fn test_format_unfinished_promotion_lines_names_every_promoted_member() {
+    let promoted = vec!["bob".to_string(), "carol".to_string()];
+
+    let lines = format_unfinished_promotion_lines(&promoted);
+
+    assert_eq!(
+        lines,
+        vec![
+            "Note: 'bob', 'carol' are now in members/active, but not every secret was rewrapped for them.",
+            "Action: Run kapsaro rewrap again to finish. To drop them instead, run kapsaro member remove bob, kapsaro member remove carol and then kapsaro rewrap.",
+        ]
+    );
+}
+
+#[test]
+fn test_format_unfinished_promotion_lines_without_promotion_is_empty() {
+    assert!(format_unfinished_promotion_lines(&[]).is_empty());
 }

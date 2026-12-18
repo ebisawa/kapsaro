@@ -27,6 +27,8 @@ use kapsaro_core::api::trust::recovery::evaluate_trust_store_reset;
 use kapsaro_core::api::workspace::WorkspaceAccess;
 use kapsaro_core::{Error, Result};
 
+/// Members promoted by this attempt are reported right away and appended to
+/// `promoted`, so a later failure or a trust store reset retry cannot lose them.
 pub(crate) fn run_batch_rewrap(
     args: &RewrapArgs,
     session: &RewrapSession<'_>,
@@ -34,16 +36,18 @@ pub(crate) fn run_batch_rewrap(
     allow_non_member: bool,
     review_available: bool,
     targets: Vec<RewrapTarget>,
+    promoted: &mut Vec<String>,
 ) -> Result<()> {
     print_warnings(&session.signing_key_warnings()?);
-    let promoted = review_and_apply_promotions(session, review_available)?;
+    let newly_promoted = review_and_apply_promotions(session, review_available)?;
+    print_promotion_summary(&newly_promoted, args.common.quiet.quiet);
+    promoted.extend(newly_promoted);
     print_warnings(&session.post_promotion_warnings()?);
     let rewrap_options = RewrapOptions::new()
         .with_rotate_key(args.rotate_key)
         .with_clear_disclosure_history(args.clear_disclosure_history)
         .with_operation_options(operation);
     let outcome = execute_targets(session, targets, rewrap_options, allow_non_member)?;
-    print_promotion_summary(&promoted, args.common.quiet.quiet);
     print_rewrap_batch_outcome(&outcome, args.common.json.json, args.common.quiet.quiet)
 }
 

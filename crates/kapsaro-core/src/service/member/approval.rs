@@ -68,6 +68,15 @@ pub struct MemberApprovalResult {
     pub verified_github: Option<VerifiedGithubIdentity>,
 }
 
+impl MemberApprovalResult {
+    /// Return whether the key failed a check and so cannot be approved.
+    ///
+    /// A key the operator declined passed its checks and is not a failure.
+    pub fn is_failed(&self) -> bool {
+        !self.review_required && !self.already_known
+    }
+}
+
 #[cfg(test)]
 impl MemberApprovalEvaluation {
     pub(crate) fn for_test(

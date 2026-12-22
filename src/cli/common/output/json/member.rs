@@ -7,6 +7,7 @@ use crate::cli::common::output::json::print_json_output;
 use crate::cli::common::output::member::view::{
     MemberApprovalResultsView, MemberListView, MemberVerificationResultsView,
 };
+use kapsaro_core::api::online::OnlineVerificationStatus;
 use kapsaro_core::Result;
 use serde::Serialize;
 
@@ -30,6 +31,7 @@ struct MemberVerificationResultsOutput<'a> {
 struct MemberVerificationJsonItem<'a> {
     member_handle: &'a str,
     verified: bool,
+    status: &'static str,
     message: &'a str,
     fingerprint: Option<&'a str>,
     matched_key_id: Option<i64>,
@@ -90,7 +92,8 @@ pub(crate) fn print_member_verification_results(
             .iter()
             .map(|result| MemberVerificationJsonItem {
                 member_handle: result.member_handle,
-                verified: result.verified,
+                verified: result.status.is_verified(),
+                status: format_verification_status(result.status),
                 message: result.message,
                 fingerprint: result.fingerprint,
                 matched_key_id: result.matched_key_id,
@@ -98,6 +101,14 @@ pub(crate) fn print_member_verification_results(
             .collect(),
     };
     print_json_output(&output)
+}
+
+fn format_verification_status(status: OnlineVerificationStatus) -> &'static str {
+    match status {
+        OnlineVerificationStatus::Verified => "verified",
+        OnlineVerificationStatus::NotConfigured => "skipped",
+        OnlineVerificationStatus::Failed => "failed",
+    }
 }
 
 pub(crate) fn print_member_approval_results(view: &MemberApprovalResultsView<'_>) -> Result<()> {

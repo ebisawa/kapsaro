@@ -5,6 +5,7 @@
 //! Plain data carriers; the conversions that populate them live with their producers.
 
 use crate::io::workspace::members::ReviewedMemberDocument;
+use crate::service::online::OnlineVerificationStatus;
 
 #[derive(Debug)]
 pub struct MemberListEntry {
@@ -107,8 +108,17 @@ pub struct MemberRemovalReport {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MemberVerificationResult {
     pub member_handle: String,
-    pub verified: bool,
+    pub status: OnlineVerificationStatus,
     pub message: String,
     pub fingerprint: Option<String>,
     pub matched_key_id: Option<i64>,
+}
+
+impl MemberVerificationResult {
+    /// Return whether the key failed a check or could not be checked.
+    ///
+    /// A member without a GitHub account is skipped rather than failed.
+    pub fn is_failed(&self) -> bool {
+        self.status == OnlineVerificationStatus::Failed
+    }
 }

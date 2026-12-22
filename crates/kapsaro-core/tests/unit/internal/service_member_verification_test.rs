@@ -1,7 +1,8 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use super::select_verification_member_names;
+use super::{build_member_verification_result, select_verification_member_names};
+use crate::io::verify_online::{VerificationResult, VerifiedGithubIdentity};
 use crate::io::workspace::members::{open_member_documents_at, MemberStatus};
 use crate::service::member::query::{list_members, load_member_show_result};
 use crate::service::workspace::{WorkspaceAccess, WorkspaceKind};
@@ -159,4 +160,20 @@ fn test_load_member_show_result_rejects_a_traversing_member_handle() {
         "{}",
         error.format_user_message()
     );
+}
+
+/// A member without a GitHub account has nothing to compare, so only a check
+/// that ran and did not confirm the key counts as a failure.
+#[test]
+fn test_member_verification_result_fails_only_for_an_unconfirmed_check() {
+    let identity = VerifiedGithubIdentity::new(42, "bob-gh".into(), "SHA256:test".into(), 7);
+    let verified = VerificationResult::verified(BOB_MEMBER_HANDLE, "ok".into(), identity);
+    let skipped = VerificationResult::not_configured(BOB_MEMBER_HANDLE, "none", None, false);
+    let failed = VerificationResult::failed(BOB_MEMBER_HANDLE, "rate limit".into(), None, true);
+
+    let is_failed = |result| build_member_verification_result(result).is_failed();
+
+    assert!(!is_failed(verified));
+    assert!(!is_failed(skipped));
+    assert!(is_failed(failed));
 }

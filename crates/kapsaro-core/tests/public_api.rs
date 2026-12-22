@@ -723,6 +723,17 @@ fn test_online_verification_types_pinned() {
 }
 
 #[test]
+fn test_member_verification_outcome_types_pinned() {
+    use kapsaro_core::api::member::approval::MemberApprovalResult;
+    use kapsaro_core::api::member::types::MemberVerificationResult;
+
+    let _status: fn(&MemberVerificationResult) -> OnlineVerificationStatus = |result| result.status;
+    let _verification_failed: fn(&MemberVerificationResult) -> bool =
+        MemberVerificationResult::is_failed;
+    let _approval_failed: fn(&MemberApprovalResult) -> bool = MemberApprovalResult::is_failed;
+}
+
+#[test]
 fn test_operation_options_methods_pinned() {
     let opts = OperationOptions::new().with_allow_expired_key(true);
     assert!(opts.allow_expired_key());

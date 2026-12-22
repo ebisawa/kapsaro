@@ -14,6 +14,7 @@ use crate::cli::common::output::text::layout::{KidDisplayFallback, LabelAlignmen
 use crate::cli::common::output::trust::review::{
     format_github_verification, print_trust_review_line,
 };
+use kapsaro_core::api::online::OnlineVerificationStatus;
 
 const MEMBER_SHOW_LABEL_WIDTH: usize = 12;
 const MEMBER_SHOW_BULLET: &str = "\u{25CF}";
@@ -83,15 +84,9 @@ pub(crate) fn print_member_verification_results(view: &MemberVerificationResults
 fn format_member_verification_results_lines(
     view: &MemberVerificationResultsView<'_>,
 ) -> Vec<String> {
-    let ok = Style::new().green().apply_to("\u{2713}");
-    let ng = Style::new().red().apply_to("\u{2717}");
     let mut lines = Vec::new();
     for result in &view.results {
-        let marker = if result.verified {
-            ok.to_string()
-        } else {
-            ng.to_string()
-        };
+        let marker = format_verification_marker(result.status);
         lines.extend(layout::format_value_lines(
             "",
             &format!("{} {}: {}", marker, result.member_handle, result.message),
@@ -100,14 +95,42 @@ fn format_member_verification_results_lines(
             lines.extend(layout::format_value_lines("  SSH key fingerprint: ", fp));
         }
     }
-    let verified_count = view.results.iter().filter(|result| result.verified).count();
     lines.push(String::new());
-    lines.push(format!(
-        "Verified {}/{} members",
-        verified_count,
-        view.results.len()
-    ));
+    lines.push(format_member_verification_summary(view));
     lines
+}
+
+fn format_verification_marker(status: OnlineVerificationStatus) -> String {
+    match status {
+        OnlineVerificationStatus::Verified => Style::new().green().apply_to("\u{2713}").to_string(),
+        OnlineVerificationStatus::NotConfigured => "-".to_string(),
+        OnlineVerificationStatus::Failed => Style::new().red().apply_to("\u{2717}").to_string(),
+    }
+}
+
+/// Name the skipped and failed counts only when there are any.
+fn format_member_verification_summary(view: &MemberVerificationResultsView<'_>) -> String {
+    let count = |status| {
+        view.results
+            .iter()
+            .filter(|result| result.status == status)
+            .count()
+    };
+    let mut summary = format!(
+        "Verified {}/{} members",
+        count(OnlineVerificationStatus::Verified),
+        view.results.len()
+    );
+    for (status, label) in [
+        (OnlineVerificationStatus::NotConfigured, "skipped"),
+        (OnlineVerificationStatus::Failed, "failed"),
+    ] {
+        let count = count(status);
+        if count > 0 {
+            summary.push_str(&format!(", {count} {label}"));
+        }
+    }
+    summary
 }
 
 pub(crate) fn print_member_show(member: &MemberShowView<'_>) {
@@ -177,10 +200,10 @@ fn format_member_approval_item_lines(result: &MemberApprovalItemView<'_>) -> Vec
         } else {
             format!("{}", ok_style.apply_to("\u{2713} approved (manual review)"))
         }
-    } else if result.review_required {
-        "- skipped".to_string()
-    } else {
+    } else if result.failed {
         format!("{}", ng_style.apply_to("\u{2717} not verified"))
+    } else {
+        "- skipped".to_string()
     };
     layout::format_value_lines(
         "",

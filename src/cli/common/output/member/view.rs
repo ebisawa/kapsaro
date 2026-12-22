@@ -8,6 +8,7 @@ use kapsaro_core::api::member::approval::MemberApprovalResult;
 use kapsaro_core::api::member::types::{
     MemberListResult, MemberShowResult, MemberVerificationResult,
 };
+use kapsaro_core::api::online::OnlineVerificationStatus;
 
 pub(crate) struct MemberListEntryView<'a> {
     pub(crate) member_handle: &'a str,
@@ -42,7 +43,7 @@ pub(crate) struct MemberShowView<'a> {
 
 pub(crate) struct MemberVerificationItemView<'a> {
     pub(crate) member_handle: &'a str,
-    pub(crate) verified: bool,
+    pub(crate) status: OnlineVerificationStatus,
     pub(crate) message: &'a str,
     pub(crate) fingerprint: Option<&'a str>,
     pub(crate) matched_key_id: Option<i64>,
@@ -58,6 +59,7 @@ pub(crate) struct MemberApprovalItemView<'a> {
     pub(crate) verified: bool,
     pub(crate) approved: bool,
     pub(crate) review_required: bool,
+    pub(crate) failed: bool,
     pub(crate) message: &'a str,
     pub(crate) fingerprint: Option<&'a str>,
     pub(crate) github_id: Option<u64>,
@@ -126,7 +128,7 @@ pub(crate) fn build_member_verification_results_view(
             .iter()
             .map(|result| MemberVerificationItemView {
                 member_handle: &result.member_handle,
-                verified: result.verified,
+                status: result.status,
                 message: &result.message,
                 fingerprint: result.fingerprint.as_deref(),
                 matched_key_id: result.matched_key_id,
@@ -148,6 +150,7 @@ pub(crate) fn build_member_approval_results_view(
                 verified: result.verified,
                 approved: result.approved,
                 review_required: result.review_required,
+                failed: result.is_failed(),
                 message: &result.message,
                 fingerprint: result.fingerprint.as_deref(),
                 github_id: result.github_id,

@@ -693,9 +693,20 @@ kapsaro member list
 # 特定メンバーの詳細情報（鍵の種類を含む）を表示
 kapsaro member show bob@example.com
 
+# active メンバーを GitHub と照合
+kapsaro member verify
+
 # active メンバーを GitHub と照合して承認
 kapsaro member verify --approve
 ```
+
+`member verify` の終了ステータスは、検証に失敗したメンバーが 1 人でもいれば `1`、それ以外は `0` です。GitHub のレート制限や通信エラーで照合できなかった場合も失敗として扱い、理由を表示します。GitHub アカウントを登録していないメンバーは、公開鍵の署名などの検証だけを行います。検証に成功すれば `skipped` と数え、終了ステータスには影響しません。
+
+`--approve` を付けた場合も、検証に失敗した鍵や、手元の承認記録と矛盾する鍵があれば `1` になります。確認画面で承認しなかった鍵は、失敗に数えません。
+
+`--approve` を付けない `member verify` は秘密鍵を使わないため、CI での定期的な確認にも使えます。`KAPSARO_PRIVATE_KEY` を設定しないジョブかステップで実行してください。この変数を設定すると環境変数鍵モードになり、`member` コマンドは使えません。
+
+照合では、GitHub アカウントを登録したメンバー 1 人につき、GitHub API を認証なしで 2 回呼び出します。認証なしの呼び出しは同じ IP アドレスから 1 時間に 60 回までに制限されています。レート制限で失敗した場合は、時間をおいて再実行してください。対象のメンバーが 30 人を超えると、1 回の実行では全員を照合できません。`kapsaro member verify alice@example.com bob@example.com` のようにメンバーを指定して 30 人以下に分け、1 時間以上の間隔を空けて実行してください。IP アドレスをほかの利用者と共有するランナーでは、30 人以下でも制限に達することがあります。
 
 `member show` は Algorithm の行に、暗号化用の鍵に続けて署名用の鍵の種類を表示します。たとえば `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512` です。従来の鍵では `X25519 + Ed25519` と表示されます。
 
@@ -896,7 +907,7 @@ CI ジョブでは、パスワードで保護した秘密鍵を環境変数か�
 
 ### 運用モデル
 
-環境変数鍵モードで使えるのは `run`、`get`、`decrypt`、`list` と、読み取り専用の診断コマンド `doctor` です。鍵生成、`rewrap`、メンバー管理は開発者の端末で行います。これは CLI コマンド側の制限です。エクスポートした鍵自体は署名にも使えます。
+環境変数鍵モードで使えるのは `run`、`get`、`decrypt`、`list` と、読み取り専用の診断コマンド `doctor` です。鍵生成、`rewrap`、メンバー管理は開発者の端末で行います。これは CLI コマンド側の制限です。エクスポートした鍵自体は署名にも使えます。`member verify` による定期的な確認は、`KAPSARO_PRIVATE_KEY` を設定しない別のジョブかステップで実行できます。
 
 承認記録を保持しない信頼済みジョブでは、`KAPSARO_STRICT_KEY_CHECKING=no` を設定します。読み取り時に手元の鍵承認記録との照合を省略しますが、署名、復号時の鍵所持証明、公開鍵、有効メンバーとしての認可、受信者の整合性は引き続き検証します。既存のローカル状態に安全上の問題がある場合や、信頼ストアが不正な場合はエラーになります。
 
@@ -1279,6 +1290,7 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 | 診断 | `kapsaro doctor` | ワークスペース、鍵、信頼ストアの健全性を診断 |
 | メンバー管理 | `kapsaro member list` | 全メンバーと各キー ID を一覧表示 |
 | | `kapsaro member show <handle>` | 特定メンバーの詳細情報を表示 |
+| | `kapsaro member verify` | メンバー公開鍵を GitHub と照合 |
 | | `kapsaro member verify --approve` | メンバー公開鍵を GitHub と照合して承認 |
 | | `kapsaro member add <file>` | 公開鍵ファイルを `members/incoming/` に追加 |
 | | `kapsaro member remove <handle>` | メンバーをワークスペースから除外 |

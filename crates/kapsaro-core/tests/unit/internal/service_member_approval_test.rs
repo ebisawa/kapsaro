@@ -107,6 +107,22 @@ fn build_manual_approval(kid: &str, verified: bool, attestor_pub: &str) -> Membe
     }
 }
 
+/// A key awaiting review or already recorded has passed its checks, even when
+/// it names no GitHub account to confirm it.
+#[test]
+fn test_member_approval_result_fails_only_when_the_key_cannot_be_approved() {
+    let build_result = |review_required, already_known| MemberApprovalResult {
+        approved: false,
+        review_required,
+        already_known,
+        ..build_manual_approval("kid", false, "ssh-ed25519 AAAA test")
+    };
+
+    assert!(!build_result(true, false).is_failed());
+    assert!(!build_result(false, true).is_failed());
+    assert!(build_result(false, false).is_failed());
+}
+
 #[test]
 fn test_approval_online_verifier_runs_once_per_bound_candidate_only() {
     let (_temp_dir, workspace_dir) =

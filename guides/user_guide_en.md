@@ -699,9 +699,13 @@ kapsaro member verify
 kapsaro member verify --approve
 ```
 
-The exit status of `member verify` is `1` when at least one member fails verification and `0` otherwise, so you can use it for regular checks in CI. A member that could not be checked because of a GitHub rate limit or a network error also counts as failed, and the reason is shown. In that case, wait and run the command again. For a member without a registered GitHub account, only the public key itself is verified, including its signatures. If that succeeds, the member is counted as `skipped` and does not affect the exit status.
+The exit status of `member verify` is `1` when at least one member fails verification and `0` otherwise. A member that could not be checked because of a GitHub rate limit or a network error also counts as failed, and the reason is shown. For a member without a registered GitHub account, only the public key itself is verified, including its signatures. If that succeeds, the member is counted as `skipped` and does not affect the exit status.
 
 With `--approve`, the exit status is also `1` when a key fails verification or contradicts your local approval records. A key that you decline at the prompt does not count as a failure.
+
+`member verify` without `--approve` does not use a private key, so you can also run it in CI for regular checks. Run it in a job or step that does not set `KAPSARO_PRIVATE_KEY`. Setting that variable turns on environment-key mode, where the `member` commands are unavailable.
+
+For each member with a registered GitHub account, the check makes two unauthenticated GitHub API requests. GitHub limits unauthenticated requests to 60 per hour from the same IP address. If the check fails because of the rate limit, wait and run the command again. With more than 30 such members, a single run cannot check all of them. Split them into groups of 30 or fewer by naming the members, for example `kapsaro member verify alice@example.com bob@example.com`, and leave at least an hour between runs. On a runner that shares its IP address with other users, the limit can be reached even with 30 or fewer members.
 
 `member show` displays the key types in the Algorithm line, as the encryption key followed by the signing key, for example `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512`. A traditional key shows `X25519 + Ed25519`.
 
@@ -902,7 +906,7 @@ CI jobs can load a password-protected private key from environment variables. Th
 
 ### Operational Model
 
-Environment-key mode supports `run`, `get`, `decrypt`, `list`, and the read-only diagnostic command `doctor`. Perform key generation, rewrapping, and member management on developer workstations. The exported key itself still has cryptographic signing capabilities; these are CLI command restrictions.
+Environment-key mode supports `run`, `get`, `decrypt`, `list`, and the read-only diagnostic command `doctor`. Perform key generation, rewrapping, and member management on developer workstations. The exported key itself still has cryptographic signing capabilities; these are CLI command restrictions. You can run `member verify` for regular checks in a separate job or step that does not set `KAPSARO_PRIVATE_KEY`.
 
 For trusted jobs without persistent approvals, set `KAPSARO_STRICT_KEY_CHECKING=no`. This skips the local key approval cache on reads. Signatures, key-possession proofs during decryption, public key validation, active-member authorization, and recipient consistency still apply. Existing unsafe local state or invalid trust stores still cause errors.
 

@@ -8,6 +8,7 @@ use super::ssh_agent::SshAgentBackend;
 use super::ssh_keygen::SshKeygenBackend;
 use crate::config::types::SshSigningMethod;
 use crate::io::ssh::agent::client::DefaultAgentSigner;
+use crate::io::ssh::agent::socket::MISSING_AGENT_SOCKET_MESSAGE;
 use crate::io::ssh::external::traits::SshKeygen;
 use crate::io::ssh::protocol::key_descriptor::SshKeyDescriptor;
 use std::path::PathBuf;
@@ -36,11 +37,7 @@ pub fn build_backend(
             .map(|signer| {
                 Box::new(SshAgentBackend::new(Box::new(signer))) as Box<dyn SignatureBackend>
             })
-            .ok_or_else(|| {
-                crate::Error::build_config_error(
-                    "SSH agent socket is required for ssh-agent signing".to_string(),
-                )
-            }),
+            .ok_or_else(|| crate::Error::build_config_error(MISSING_AGENT_SOCKET_MESSAGE)),
         SshSigningMethod::SshKeygen => {
             let key_descriptor = key_descriptor.ok_or_else(|| {
                 crate::Error::build_config_error(

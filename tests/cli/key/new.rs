@@ -195,6 +195,28 @@ fn test_key_new_auto_selects_ssh_auth_sock() {
     drop(ssh_temp);
 }
 
+/// The agent named by the environment is out of reach, so reaching for it would
+/// fail the command.
+#[test]
+fn test_key_new_auto_selects_ssh_keygen_when_the_config_disables_the_agent() {
+    let local_home = setup_secret_home();
+    let process_home = setup_secret_home();
+    let (ssh_temp, ssh_priv, _ssh_pub, _ssh_pub_content) = generate_temp_ssh_keypair();
+    let ssh_dir = process_home.path().join(".ssh");
+    fs::create_dir(&ssh_dir).unwrap();
+    fs::write(ssh_dir.join("config"), "IdentityAgent none\n").unwrap();
+
+    build_auto_key_new_command(local_home.path(), process_home.path(), &ssh_priv)
+        .env(
+            "SSH_AUTH_SOCK",
+            process_home.path().join("missing-environment-agent.sock"),
+        )
+        .assert()
+        .success();
+
+    drop(ssh_temp);
+}
+
 #[test]
 fn test_key_new_auto_selects_ssh_keygen_without_agent() {
     let local_home = setup_secret_home();

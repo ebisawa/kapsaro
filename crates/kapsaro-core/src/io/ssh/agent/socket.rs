@@ -3,7 +3,7 @@
 
 //! SSH agent socket path resolution
 
-use crate::io::ssh::openssh_config::find_identity_agent;
+use crate::io::ssh::openssh_config::{find_identity_agent, IdentityAgentSelection};
 use crate::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,25 +12,33 @@ use std::path::{Path, PathBuf};
 ///
 /// # Priority (config_first)
 ///
-/// 1. `~/.ssh/config` `IdentityAgent` (if present and not "none")
+/// 1. `~/.ssh/config` `IdentityAgent`, where "none" selects no agent at all and
+///    "SSH_AUTH_SOCK" defers to the next input
 /// 2. Caller-fixed `SSH_AUTH_SOCK` value
-/// 3. `None` if neither is available
 ///
 /// # Returns
 ///
-/// Socket path, or `None` if no input selects one.
+/// Socket path, or `None` if the config disables the agent or no input selects one.
 pub fn resolve_agent_socket_path(
     home: Option<&Path>,
     ssh_auth_sock: Option<PathBuf>,
     expansion_values: &BTreeMap<String, String>,
 ) -> Result<Option<PathBuf>> {
-    if let Some(home) = home {
-        if let Some(config_path) = find_identity_agent(home, expansion_values)? {
-            return Ok(Some(config_path));
-        }
-    }
-    Ok(ssh_auth_sock)
+    let selection = match home {
+        Some(home) => find_identity_agent(home, expansion_values)?,
+        None => None,
+    };
+    Ok(match selection {
+        Some(IdentityAgentSelection::Disabled) => None,
+        Some(IdentityAgentSelection::Socket(path)) => Some(path),
+        Some(IdentityAgentSelection::Environment) | None => ssh_auth_sock,
+    })
 }
+
+/// Explanation for an operation that needs an agent when no input selected one.
+pub const MISSING_AGENT_SOCKET_MESSAGE: &str = "No SSH agent is available.\n\
+Reason: SSH_AUTH_SOCK is not set, or IdentityAgent in ~/.ssh/config is \"none\".\n\
+Alternative: Set config 'ssh_signing_method: ssh-keygen'";
 
 #[cfg(test)]
 #[path = "../../../../tests/unit/internal/io_ssh_agent_socket_test.rs"]

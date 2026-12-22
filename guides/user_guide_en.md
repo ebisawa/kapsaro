@@ -1185,6 +1185,8 @@ These files contain public keys and identity metadata, not private keys. They ca
 
 An SSH agent provides signatures without giving Kapsaro the SSH private key file. Those signatures protect or unlock the local Kapsaro key. If you prefer direct signing, use `--ssh-keygen --ssh-identity ~/.ssh/id_ed25519`, or set `ssh_signing_method = "ssh-keygen"` in global configuration. See the [WSL guide](wsl_user_guide_en.md) for Windows-hosted SSH agents.
 
+Kapsaro takes the agent from `IdentityAgent` in `~/.ssh/config`, then from the `SSH_AUTH_SOCK` environment variable. It reads `IdentityAgent` only where it stands before any `Host` or `Match` line or inside `Host *`, and uses the first value in the file when there are several. It does not read files named by `Include`. With `IdentityAgent none` in one of those places, it uses no agent even if `SSH_AUTH_SOCK` is set, and the `auto` signing method signs with `ssh-keygen`.
+
 #### Q: Why Does Kapsaro Warn That a File Is Not Protected Against Future Quantum Attacks?
 The file still has a wrap for a recipient with an X25519 key. One X25519 wrap is enough for someone with a future quantum computer to recover the content key, so the file is protected only when the encryption key of every recipient is a hybrid (X-Wing) key. The warning lists those recipients. Ask them to replace their keys; see [Migrating to Hybrid Keys](#migrating-to-hybrid-keys).
 

@@ -133,6 +133,23 @@ fn test_resolve_ssh_agent_socket_prefers_explicit_home_config() {
 }
 
 #[test]
+fn test_resolve_ssh_agent_socket_follows_the_reserved_config_values() {
+    let environment = Some(PathBuf::from("/tmp/environment.sock"));
+    for (value, expected) in [("none", None), ("SSH_AUTH_SOCK", environment.clone())] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let ssh_dir = temp.path().join(".ssh");
+        std::fs::create_dir_all(&ssh_dir).unwrap();
+        std::fs::write(ssh_dir.join("config"), format!("IdentityAgent {value}\n")).unwrap();
+
+        let socket =
+            resolve_ssh_agent_socket(Some(temp.path()), environment.clone(), &BTreeMap::new())
+                .unwrap();
+
+        assert_eq!(socket, expected, "IdentityAgent {value}");
+    }
+}
+
+#[test]
 fn test_resolve_ssh_agent_socket_falls_back_to_the_fixed_environment_value() {
     let socket = resolve_ssh_agent_socket(
         None,

@@ -69,6 +69,28 @@ fn test_import_reports_invalid_line_before_opening_workspace_error() {
 }
 
 #[test]
+fn test_import_multiline_quoted_value_error_omits_value() {
+    let home_dir = setup_secret_home();
+    let env_file = home_dir.path().join("multiline.env");
+    fs::write(
+        &env_file,
+        "DATABASE_URL=\"\npostgres://app:hunter2@db/prod?sslmode=require\"\n",
+    )
+    .unwrap();
+
+    cmd()
+        .arg("import")
+        .arg(&env_file)
+        .arg("--workspace")
+        .arg(home_dir.path().join("missing"))
+        .env("KAPSARO_HOME", home_dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Line 1:"))
+        .stderr(predicate::str::contains("hunter2").not());
+}
+
+#[test]
 fn test_import_get_all_with_key_roundtrip() {
     let value = "first\nsecond\r\n\t\"quoted\"\\n";
     let (workspace, home, _ssh_temp, identity) =

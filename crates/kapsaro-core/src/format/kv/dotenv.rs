@@ -3,8 +3,8 @@
 
 //! Dotenv format parser
 //!
-//! Provides functions to parse dotenv-style KEY=VALUE pairs with support for
-//! quoted values and escape sequences.
+//! Parses dotenv-style KEY=VALUE lines with quoted values and escape sequences.
+//! Every line may hold a secret, so errors report its number and never its text.
 
 use crate::support::secret::SecretString;
 use crate::{Error, Result};
@@ -24,18 +24,38 @@ pub fn is_valid_key_name(key: &str) -> bool {
 }
 
 /// Whitespace outside quotes is padding. An unquoted value owns the entire right side.
-fn parse_dotenv_value(value: &str) -> SecretString {
+///
+/// A value that opens with a quote must end with the same quote on its line.
+/// Otherwise the secret may continue on the next line, where a piece of it would
+/// be read as a key name, which is stored in plaintext.
+fn parse_dotenv_value(value: &str, line_number: usize) -> Result<SecretString> {
     let trimmed = value.trim();
-    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        decode_double_quoted_value(inner)
-    } else if let Some(inner) = trimmed
-        .strip_prefix('\'')
-        .and_then(|s| s.strip_suffix('\''))
-    {
-        SecretString::new(inner.to_owned())
-    } else {
-        SecretString::new(value.to_owned())
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        return rest
+            .strip_suffix('"')
+            .filter(|inner| !has_trailing_open_escape(inner))
+            .map(decode_double_quoted_value)
+            .ok_or_else(|| build_unclosed_quote_error(line_number));
     }
+    if let Some(rest) = trimmed.strip_prefix('\'') {
+        return rest
+            .strip_suffix('\'')
+            .map(|inner| SecretString::new(inner.to_owned()))
+            .ok_or_else(|| build_unclosed_quote_error(line_number));
+    }
+    Ok(SecretString::new(value.to_owned()))
+}
+
+/// Whether the text ends in a backslash that escapes the character after it.
+fn has_trailing_open_escape(text: &str) -> bool {
+    let backslashes = text.chars().rev().take_while(|c| *c == '\\').count();
+    backslashes % 2 == 1
+}
+
+fn build_unclosed_quote_error(line_number: usize) -> Error {
+    Error::build_parse_error(format!(
+        "Line {line_number}: a quoted value must end with its closing quote on the same line"
+    ))
 }
 
 /// Decode each escape once, preserving unknown escapes and literal backslashes.
@@ -70,24 +90,24 @@ pub fn parse_dotenv(content: &str) -> Result<HashMap<String, SecretString>> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let (key, value) = parse_dotenv_line(line, index + 1)?;
-        map.insert(key.to_owned(), parse_dotenv_value(value));
+        let line_number = index + 1;
+        let (key, value) = parse_dotenv_line(line, line_number)?;
+        map.insert(key.to_owned(), parse_dotenv_value(value, line_number)?);
     }
     Ok(map)
 }
 
 fn parse_dotenv_line(line: &str, line_number: usize) -> Result<(&str, &str)> {
     let entry = line.strip_prefix("export ").unwrap_or(line);
-    // A line missing '=' may contain a secret, so only report its position.
     let (key, value) = entry.split_once('=').ok_or_else(|| {
-        Error::build_parse_error(format!("Line {}: missing '=' separator", line_number))
+        Error::build_parse_error(format!("Line {line_number}: missing '=' separator"))
     })?;
 
     let key = key.trim();
     if !is_valid_key_name(key) {
         return Err(Error::build_parse_error(format!(
-            "Line {}: invalid key name: '{}'",
-            line_number, key
+            "Line {line_number}: invalid key name (use letters, digits, and underscores, \
+             and do not start with a digit)"
         )));
     }
 

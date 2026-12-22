@@ -3,16 +3,28 @@
 
 //! JSON depth and element count validation for DoS protection
 
-use crate::support::limits::{MAX_JSON_DEPTH, MAX_JSON_ELEMENTS};
+use crate::support::limits::{MAX_JSON_DEPTH, MAX_JSON_ELEMENTS, MAX_TRUST_STORE_JSON_ELEMENTS};
 use crate::{Error, Result};
 
-/// Validate JSON input against depth and element count limits.
+/// Validate JSON input against the limits every document but a trust store
+/// keeps.
+pub fn validate_json_limits(input: &[u8]) -> Result<()> {
+    enforce_json_limits(input, MAX_JSON_ELEMENTS)
+}
+
+/// Validate a local trust store, which outgrows one artifact's element budget
+/// through ordinary use and keeps its own.
+pub fn validate_trust_store_json_limits(input: &[u8]) -> Result<()> {
+    enforce_json_limits(input, MAX_TRUST_STORE_JSON_ELEMENTS)
+}
+
+/// Enforce the depth limit and an element budget on raw JSON bytes.
 ///
 /// Scans the raw JSON bytes to count nesting depth and element count
 /// without fully parsing. Correctly handles string literals (including
 /// escaped characters) so that `{`/`[` inside strings are not counted.
-pub fn validate_json_limits(input: &[u8]) -> Result<()> {
-    let mut state = JsonScanState::default();
+fn enforce_json_limits(input: &[u8], max_elements: usize) -> Result<()> {
+    let mut state = JsonScanState::new(max_elements);
     for &byte in input {
         state.consume(byte)?;
     }
@@ -24,8 +36,8 @@ pub fn validate_json_limits(input: &[u8]) -> Result<()> {
 /// The counts and the string-literal position have to move together: a brace
 /// inside a string is not nesting, and the limits are checked against the same
 /// counts the position decides to raise.
-#[derive(Default)]
 struct JsonScanState {
+    max_elements: usize,
     depth: usize,
     max_depth: usize,
     elements: usize,
@@ -34,6 +46,17 @@ struct JsonScanState {
 }
 
 impl JsonScanState {
+    fn new(max_elements: usize) -> Self {
+        Self {
+            max_elements,
+            depth: 0,
+            max_depth: 0,
+            elements: 0,
+            in_string: false,
+            escape: false,
+        }
+    }
+
     fn consume(&mut self, byte: u8) -> Result<()> {
         if self.escape {
             self.escape = false;
@@ -77,8 +100,8 @@ impl JsonScanState {
     }
 
     fn enforce_element_limit(&self) -> Result<()> {
-        if self.elements > MAX_JSON_ELEMENTS {
-            return Err(build_element_limit_error(self.elements));
+        if self.elements > self.max_elements {
+            return Err(build_element_limit_error(self.elements, self.max_elements));
         }
         Ok(())
     }
@@ -91,10 +114,10 @@ fn build_depth_limit_error(max_depth: usize) -> Error {
     ))
 }
 
-fn build_element_limit_error(elements: usize) -> Error {
+fn build_element_limit_error(elements: usize, max_elements: usize) -> Error {
     Error::build_parse_error(format!(
         "JSON element count exceeds limit ({} > {})",
-        elements, MAX_JSON_ELEMENTS
+        elements, max_elements
     ))
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::support::limits::MAX_TRUST_STORE_JSON_ELEMENTS;
 
 #[test]
 fn accepts_simple_json() {
@@ -66,4 +67,20 @@ fn accepts_array_within_limit() {
     let elements: Vec<&str> = (0..100).map(|_| "1").collect();
     let json = format!("[{}]", elements.join(","));
     assert!(validate_json_limits(json.as_bytes()).is_ok());
+}
+
+#[test]
+fn trust_store_limits_accept_more_elements_than_one_artifact_may_hold() {
+    let json = json_object_with_members(MAX_JSON_ELEMENTS);
+
+    assert!(validate_trust_store_json_limits(json.as_bytes()).is_ok());
+}
+
+#[test]
+fn trust_store_limits_reject_excessive_elements() {
+    let json = json_object_with_members(MAX_TRUST_STORE_JSON_ELEMENTS);
+
+    let err = validate_trust_store_json_limits(json.as_bytes()).unwrap_err();
+
+    assert!(err.to_string().contains("element count exceeds limit"));
 }

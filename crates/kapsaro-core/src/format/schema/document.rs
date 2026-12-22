@@ -15,7 +15,7 @@ use crate::model::private_key::PrivateKey;
 use crate::model::public_key::PublicKey;
 use crate::model::signature::ArtifactSignature;
 use crate::model::trust_store::TrustStoreDocument;
-use crate::support::json_limits::validate_json_limits;
+use crate::support::json_limits::{validate_json_limits, validate_trust_store_json_limits};
 use crate::support::limits::{MAX_BASE64_TOKEN_LENGTH, MAX_WRAP_TOKEN_LENGTH};
 use crate::{Error, Result};
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -163,7 +163,10 @@ fn parse_json_document_bytes<T>(
 where
     T: DeserializeOwned,
 {
-    validate_json_limits(bytes)?;
+    match target {
+        SchemaTarget::LocalTrust => validate_trust_store_json_limits(bytes)?,
+        _ => validate_json_limits(bytes)?,
+    }
     let value = parse_json_value(bytes, source_name, kind)?;
     validate(load_embedded_validator(target)?, &value)
         .map_err(|e| add_source_to_schema_error(e, source_name))?;

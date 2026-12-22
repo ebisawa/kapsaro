@@ -31,7 +31,14 @@ use crate::ErrorKind;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::service_test_utils::{rotate_active_key, save_trust_store_signed_by_active_key};
+use crate::service::trust::management::{
+    execute_recipient_set_purge, list_recipient_set_purge_candidates, remove_recipient_set_command,
+};
+use crate::service_test_utils::{
+    build_known_key, build_recipient_set, build_test_trust_command_session, rotate_active_key,
+    save_trust_store_signed_by_active_key,
+};
+use crate::support::limits::MAX_TRUST_STORE_JSON_ELEMENTS;
 use crate::test_utils::{
     ed25519_backend::Ed25519DirectBackend, setup_test_workspace_from_fixtures,
     update_active_private_key_expires_at,
@@ -435,6 +442,61 @@ fn seed_trust_store_with_recipient_set(
         &document,
     )
     .expect("save seeded trust store");
+}
+
+/// Write a trust store whose remaining element budget is `room`, padded
+/// through the open metadata of a key record.
+///
+/// The records around the padding take part of the room, so it only bounds what
+/// is left from above.
+fn seed_trust_store_near_the_element_limit(home: &TempDir, sids: &[uuid::Uuid], room: usize) {
+    let mut known_key = build_known_key(SEED_RECIPIENT_KID, BOB, Some(STORED_AT));
+    known_key.extra.insert(
+        "padding".to_string(),
+        Value::from(vec![0; MAX_TRUST_STORE_JSON_ELEMENTS - room]),
+    );
+    let recipient_sets = sids
+        .iter()
+        .map(|sid| build_recipient_set(&sid.to_string(), &[SEED_RECIPIENT_KID], STORED_AT))
+        .collect();
+    save_trust_store_signed_by_active_key(home, ALICE, STORED_AT, vec![known_key], recipient_sets);
+}
+
+/// An approval that would make the store unreadable is refused as an operation,
+/// so nothing offers to reset approvals that are intact, and the operator can
+/// still remove old ones.
+#[test]
+fn test_apply_approvals_past_the_element_limit_keeps_a_store_that_can_be_trimmed() {
+    const ROOM: usize = 100;
+    let (temp, _workspace) = setup_test_workspace_from_fixtures(&[ALICE]);
+    let removed_sid = uuid::Uuid::new_v4();
+    let purged_sid = uuid::Uuid::new_v4();
+    seed_trust_store_near_the_element_limit(&temp, &[removed_sid, purged_sid], ROOM);
+    let trust_store = build_trust_store(temp.path(), ALICE);
+    let stored = fs::read(trust_store.path()).unwrap();
+    let recipient_kids = (0..ROOM).map(|index| format!("{index:032}")).collect();
+
+    let error = trust_store
+        .apply_approvals_with_conflict_handling(
+            vec![TrustApproval::recipient_set_for_test(
+                uuid::Uuid::new_v4(),
+                recipient_kids,
+            )],
+            &load_key_context(&temp, ALICE),
+            ApprovalConflictHandling::merge(),
+        )
+        .unwrap_err();
+
+    assert_eq!(error.kind(), ErrorKind::InvalidOperation);
+    assert_eq!(error.recovery(), None);
+    assert_eq!(fs::read(trust_store.path()).unwrap(), stored);
+
+    let session = build_test_trust_command_session(&temp, ALICE);
+    remove_recipient_set_command(&session, &removed_sid.to_string()).unwrap();
+    let session = build_test_trust_command_session(&temp, ALICE);
+    let reviewed =
+        list_recipient_set_purge_candidates(&session, time::OffsetDateTime::now_utc()).unwrap();
+    assert_eq!(execute_recipient_set_purge(&reviewed).unwrap().removed, 1);
 }
 
 #[test]

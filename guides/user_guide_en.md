@@ -507,6 +507,14 @@ kapsaro import -n staging staging.env
 
 Existing keys are overwritten with imported values.
 
+Write each value on one line. A value that starts with a quote must end with the same quote at the end of that line; otherwise the import reports an error. Comments after a value are not supported, so put each comment on its own line. For a value that contains line breaks, write `\n` inside double quotes. If the value itself starts with a quote character, enclose the whole value in double quotes and write `\"` for each `"` and `\\` for each `\`.
+
+```bash
+PRIVATE_NOTE="first line\nsecond line"
+```
+
+If a line is malformed, the import stops without writing anything and reports only the line number. It does not show the line, so that no part of a value ends up in a log. The import may not detect a value broken across lines if the value does not start with a quote, or if its first line happens to end with the same quote. Part of the continuation line may then be stored as a plaintext key name. After importing, check the key names with `kapsaro list` (for a named store, for example, `kapsaro list -n staging`) before you commit the change.
+
 ---
 
 <a id="9-file-encryption-and-decryption"></a>

@@ -144,9 +144,4 @@ impl VerificationResult {
             verified_github: Some(verified_github),
         }
     }
-
-    /// Returns `true` if verification succeeded.
-    pub fn is_verified(&self) -> bool {
-        self.status == VerificationStatus::Verified
-    }
 }

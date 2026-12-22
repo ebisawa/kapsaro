@@ -200,10 +200,10 @@ fn format_member_approval_item_lines(result: &MemberApprovalItemView<'_>) -> Vec
         } else {
             format!("{}", ok_style.apply_to("\u{2713} approved (manual review)"))
         }
-    } else if result.review_required {
-        "- skipped".to_string()
-    } else {
+    } else if result.failed {
         format!("{}", ng_style.apply_to("\u{2717} not verified"))
+    } else {
+        "- skipped".to_string()
     };
     layout::format_value_lines(
         "",

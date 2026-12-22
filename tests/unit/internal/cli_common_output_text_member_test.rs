@@ -250,6 +250,7 @@ fn test_format_member_approval_results_shows_verified_github_account_id() {
             verified: true,
             approved: true,
             review_required: true,
+            failed: false,
             message: "verified",
             fingerprint: Some("SHA256:test"),
             github_id: Some(42),
@@ -272,6 +273,7 @@ fn test_format_member_approval_results_shows_verified_github_id_without_login() 
             verified: true,
             approved: true,
             review_required: true,
+            failed: false,
             message: "verified",
             fingerprint: Some("SHA256:test"),
             github_id: Some(42),
@@ -298,6 +300,23 @@ fn test_format_member_approval_results_distinguishes_unverified_and_unconfigured
 
     assert!(rendered.contains("GitHub account     not verified"));
     assert!(rendered.contains("GitHub account     not configured"));
+}
+
+#[test]
+#[serial]
+fn test_format_member_approval_results_marks_failed_and_declined_keys() {
+    let _guard = StdoutColorGuard::new(false);
+    let mut failed = build_member_approval_item_view("bob@example.com", "no matching key");
+    failed.failed = true;
+    let declined = build_member_approval_item_view("carol@example.com", "verified");
+    let view = MemberApprovalResultsView {
+        results: vec![failed, declined],
+    };
+
+    let rendered = format_member_approval_results_lines(&view).join("\n");
+
+    assert!(rendered.contains("not verified bob@example.com: no matching key"));
+    assert!(rendered.contains("- skipped carol@example.com: verified"));
 }
 
 fn build_member_show_view(
@@ -328,6 +347,7 @@ fn build_member_approval_item_view<'a>(
         verified: false,
         approved: false,
         review_required: true,
+        failed: false,
         message,
         fingerprint: Some("SHA256:test"),
         github_id: None,

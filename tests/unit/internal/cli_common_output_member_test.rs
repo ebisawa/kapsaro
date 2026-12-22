@@ -104,6 +104,33 @@ fn test_build_member_approval_results_view_skips_already_known_results() {
         .all(|result| result.member_handle != "alice@example.com"));
 }
 
+#[test]
+fn test_build_member_approval_results_view_takes_the_failure_from_the_result() {
+    let build_result = |review_required| MemberApprovalResult {
+        member_handle: "alice@example.com".to_string(),
+        kid: "A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1".to_string(),
+        verified: false,
+        approved: false,
+        review_required,
+        already_known: false,
+        message: "message".to_string(),
+        fingerprint: None,
+        github_id: None,
+        github_login: None,
+        github_binding_configured: true,
+        attestor_pub: None,
+        verified_github: None,
+    };
+    let results = [build_result(false), build_result(true)];
+
+    let view = build_member_approval_results_view(&results);
+
+    for (item, result) in view.results.iter().zip(&results) {
+        assert_eq!(item.failed, result.is_failed());
+    }
+    assert!(view.results[0].failed);
+}
+
 fn member_show_result(kem_algorithm: &str, sig_algorithm: &str) -> MemberShowResult {
     MemberShowResult {
         member: MemberDocumentView {

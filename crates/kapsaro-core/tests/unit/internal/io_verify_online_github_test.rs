@@ -7,7 +7,7 @@ use crate::io::github::http::GitHubKeyRecord;
 use crate::io::verify_online::github::{
     verify_github_account_with_api, GitHubApiFuture, GitHubVerificationApi,
 };
-use crate::io::verify_online::{VerificationStatus, VerifiedGithubIdentity};
+use crate::io::verify_online::VerificationStatus;
 use crate::model::public_key::{
     Attestation, BindingClaims, GithubAccount, IdentityKeys, JwkOkpPublicKey, JwkSigPublicKey,
     PublicKey, PublicKeyProtected,
@@ -188,7 +188,7 @@ async fn test_verify_github_account_with_fake_api() {
         .await
         .unwrap();
 
-    assert!(result.is_verified());
+    assert_eq!(result.status, VerificationStatus::Verified);
     assert_eq!(result.matched_key_id, Some(100));
     assert_eq!(
         result
@@ -280,7 +280,7 @@ async fn test_verify_github_account_skips_malformed_key_records_before_match() {
         .await
         .unwrap();
 
-    assert!(result.is_verified());
+    assert_eq!(result.status, VerificationStatus::Verified);
     assert_eq!(result.matched_key_id, Some(100));
 }
 
@@ -326,7 +326,7 @@ async fn test_verify_github_account_reports_missing_matching_key() {
         .await
         .unwrap();
 
-    assert!(!result.is_verified());
+    assert_eq!(result.status, VerificationStatus::Failed);
     assert_eq!(result.matched_key_id, None);
 }
 
@@ -435,26 +435,4 @@ fn test_github_account_structure_github_has_id_and_login() {
     };
     assert_eq!(github.id, 12345);
     assert_eq!(github.login, "alice");
-}
-
-#[test]
-fn test_verification_result_verified_github_some() {
-    use crate::io::verify_online::{VerificationResult, VerificationStatus};
-    let verified_github =
-        VerifiedGithubIdentity::new(99, "bob".to_string(), "SHA256:fp".to_string(), 100);
-
-    let result = VerificationResult {
-        member_handle: "bob@example.com".to_string(),
-        status: VerificationStatus::Verified,
-        message: "SSH key verified on GitHub".to_string(),
-        fingerprint: Some("SHA256:fp".to_string()),
-        matched_key_id: Some(100),
-        github_claim_present: true,
-        verified_github: Some(verified_github),
-    };
-
-    assert!(result.is_verified());
-    let github = result.verified_github.as_ref().expect("verified_github");
-    assert_eq!(github.login, "bob");
-    assert_eq!(github.matched_key_id, 100);
 }

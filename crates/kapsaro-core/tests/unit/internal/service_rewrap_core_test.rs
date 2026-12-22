@@ -936,7 +936,7 @@ fn non_member_rewrap_exposes_recipient_reviews_only_after_signer_acceptance() {
     let (temp, workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB, CAROL]);
     let key_store = LocalKeyStore::open(temp.path().join("keys")).unwrap();
     let recipients = key_store
-        .load_recipient_keys([member(ALICE), member(CAROL)])
+        .load_recipient_keys([member(ALICE), member(BOB)])
         .unwrap();
     let signer_ctx = KeyContext::from_inner(setup_member_key_context(&temp, BOB, None));
     let artifact = FileEncArtifact::encrypt_bytes(b"secret", &recipients, &signer_ctx)
@@ -964,7 +964,14 @@ fn non_member_rewrap_exposes_recipient_reviews_only_after_signer_acceptance() {
     else {
         panic!("the non-member signer must require review");
     };
-    assert!(signer_review.non_member_signer().is_some());
+    assert_eq!(
+        signer_review
+            .non_member_signer()
+            .unwrap()
+            .recipient_handles(),
+        [member(ALICE), member(CAROL)],
+        "the review names the members the output is encrypted to"
+    );
     assert!(signer_review.requests().is_empty());
     let acceptance = signer_review.accept_non_member().unwrap();
 

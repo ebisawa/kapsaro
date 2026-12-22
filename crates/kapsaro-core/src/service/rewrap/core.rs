@@ -1010,15 +1010,12 @@ impl<'a> RewrapSession<'a> {
             reviewed,
             suite,
         } = input;
+        let snapshot = self.ensure_post_promotion_snapshot()?;
+        let output_handles = sorted_recipient_handles(snapshot.recipients())?;
+        let post_promotion_members = snapshot.members().clone();
         let non_member = input_review.non_member_signer().map(|review| {
-            RewrapNonMemberReview::from_verified(
-                digest,
-                operation.artifact_kind,
-                operation.options,
-                review,
-            )
+            RewrapNonMemberReview::from_verified(digest, operation, review, output_handles)
         });
-        let post_promotion_members = self.ensure_post_promotion_snapshot()?.members().clone();
         Ok(RewrapReviewPlan::Review(Box::new(RewrapReview {
             target,
             digest,
@@ -1245,26 +1242,29 @@ fn into_session_decision<'a>(
     }
 }
 
+fn sorted_recipient_handles(recipients: &RecipientKeys) -> Result<Vec<MemberHandle>> {
+    let mut handles = recipients.handles().to_vec();
+    handles.sort();
+    handles.into_iter().map(MemberHandle::new).collect()
+}
+
 impl RewrapNonMemberReview {
-    pub(crate) fn from_verified(
+    fn from_verified(
         digest: [u8; 32],
-        artifact_kind: EncArtifactKind,
-        options: RewrapOptions,
+        operation: RewrapOperationBinding,
         review: &NonMemberSignerReview,
+        recipient_handles: Vec<MemberHandle>,
     ) -> Self {
         Self {
             review_id: Uuid::new_v4(),
             digest,
-            operation: RewrapOperationBinding {
-                artifact_kind,
-                options,
-            },
+            operation,
             signer: (
                 review.candidate().subject_handle().clone(),
                 review.candidate().kid().clone(),
             ),
             candidate: review.candidate().clone(),
-            recipient_handles: review.recipient_handles().to_vec(),
+            recipient_handles,
             acceptance_issued: false,
         }
     }
@@ -1274,7 +1274,7 @@ impl RewrapNonMemberReview {
         &self.candidate
     }
 
-    /// Return display-only recipient handles from the reviewed artifact.
+    /// Return the active members the rewrapped artifact is encrypted to, for display.
     pub fn recipient_handles(&self) -> &[MemberHandle] {
         &self.recipient_handles
     }

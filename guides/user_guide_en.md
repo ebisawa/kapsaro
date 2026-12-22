@@ -145,7 +145,7 @@ See [Migrating to Hybrid Keys](#migrating-to-hybrid-keys) for moving from existi
 
 - Never merge pull requests containing unfamiliar public keys
 - Never share Kapsaro or SSH private keys
-- If compromise is suspected, use a trusted workstation to replace affected SSH and Kapsaro keys, exclude compromised keys, rotate content keys, and revoke exposed credentials; follow [key management](#7-key-management-and-rotation)
+- If compromise is suspected, use a trusted workstation to replace affected SSH and Kapsaro keys, exclude compromised keys, rotate content keys, revoke exposed credentials, and delete your own compromised key from all of your workstations; follow [key management](#7-key-management-and-rotation)
 - When using GitHub verification, remove decommissioned SSH keys from GitHub once migration completes
 
 For architectural details, see the [Security Design](security_design_en.md).
@@ -761,6 +761,7 @@ Clearing disclosure metadata records your operational decision; it does not revo
 - Commit public keys under `.kapsaro/members/` and keep private keys in your protected local keystore.
 - Protect the Ed25519 SSH key that protects your Kapsaro private key, including with a strong passphrase.
 - Respond to suspected compromise from a trusted workstation. Replace the affected SSH key as well as the Kapsaro key, revoke the old SSH key where registered, and remove compromised key approvals with `kapsaro trust keys remove <kid>` on affected workstations.
+- If the compromised key is your own, also run `kapsaro key remove <kid>` on all of your workstations once you no longer need it to decrypt. Your workstations accept signatures by your own keys in the local keystore even after a key leaves `active`, and removing the approval alone does not stop that.
 
 The regular workflow below replaces the member key. If that key may have leaked, also ensure the compromised key is absent from both `active` and `incoming`, run `rewrap --rotate-key` on every affected file, and revoke exposed credentials at their issuing services. A `rewrap` that replaces a key under the same handle regenerates the content master key of kv-enc files, so the old private key and the old MK in Git history cannot decrypt entries added after the replacement (see [Regular Key Rotation Workflow](#regular-key-rotation)). A file-enc file keeps its MK, but its plaintext never changes after creation, so the old key can read nothing beyond what it could read before. A kv-enc file whose key was replaced by a Kapsaro release that kept the MK on key replacement may still use the same MK as its earlier versions. If the old key may have leaked, run `rewrap --rotate-key` on such a file. Do not retain compromised keys for the routine transition period.
 

@@ -118,6 +118,7 @@ fn test_non_member_verifier_failure_allows_one_shot_confirmation() {
     let result = review_non_member_with_confirmation(
         &candidate(true),
         &[],
+        NonMemberUse::Read,
         |_| {
             Err(Error::build_config_error_with_rule(
                 "E_TEST_VERIFIER_FAILED",

@@ -8,6 +8,7 @@ use kapsaro_core::api::member::approval::MemberApprovalResult;
 use kapsaro_core::api::member::types::{
     MemberListResult, MemberShowResult, MemberVerificationResult,
 };
+use kapsaro_core::api::online::OnlineVerificationStatus;
 
 pub(crate) struct MemberListEntryView<'a> {
     pub(crate) member_handle: &'a str,
@@ -42,7 +43,7 @@ pub(crate) struct MemberShowView<'a> {
 
 pub(crate) struct MemberVerificationItemView<'a> {
     pub(crate) member_handle: &'a str,
-    pub(crate) verified: bool,
+    pub(crate) status: OnlineVerificationStatus,
     pub(crate) message: &'a str,
     pub(crate) fingerprint: Option<&'a str>,
     pub(crate) matched_key_id: Option<i64>,
@@ -126,7 +127,7 @@ pub(crate) fn build_member_verification_results_view(
             .iter()
             .map(|result| MemberVerificationItemView {
                 member_handle: &result.member_handle,
-                verified: result.verified,
+                status: result.status,
                 message: &result.message,
                 fingerprint: result.fingerprint.as_deref(),
                 matched_key_id: result.matched_key_id,

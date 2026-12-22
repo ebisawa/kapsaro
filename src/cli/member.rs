@@ -127,12 +127,13 @@ pub(crate) struct VerifyArgs {
     pub member_handles: Vec<String>,
 }
 
-pub(crate) fn run(args: MemberArgs) -> Result<(), Error> {
+pub(crate) fn run(args: MemberArgs) -> Result<i32, Error> {
     match args.command {
-        MemberCommands::Add(args) => add::run(args),
-        MemberCommands::List(args) => list::run(args),
-        MemberCommands::Remove(args) => remove::run(args),
-        MemberCommands::Show(args) => show::run(args),
-        MemberCommands::Verify(args) => verify::run(args),
+        MemberCommands::Add(args) => add::run(args)?,
+        MemberCommands::List(args) => list::run(args)?,
+        MemberCommands::Remove(args) => remove::run(args)?,
+        MemberCommands::Show(args) => show::run(args)?,
+        MemberCommands::Verify(args) => return verify::run(args),
     }
+    Ok(0)
 }

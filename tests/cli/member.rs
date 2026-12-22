@@ -14,6 +14,9 @@ use crate::test_utils::{
 use kapsaro_core::test_support::helpers::kid::format_kid_display;
 use kapsaro_test_support::crypto_context::setup_member_key_context;
 use kapsaro_test_support::fixture::setup_test_workspace;
+use kapsaro_test_support::trust_store_state::{
+    build_known_key, save_trust_store_signed_by_key_context,
+};
 use predicates::prelude::*;
 use serde_json::Value;
 use std::fs;
@@ -806,6 +809,108 @@ fn test_member_verify_ignores_invalid_incoming_member_when_verifying_all() {
     let stdout = String::from_utf8_lossy(&assert.get_output().stdout);
     let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert!(parsed["results"].as_array().is_some());
+}
+
+/// Build a `member verify` command that reads Alice's side of a fixture workspace.
+fn member_verify_cmd(home: &TempDir, workspace_dir: &std::path::Path) -> assert_cmd::Command {
+    let mut command = cmd();
+    command
+        .args(["member", "verify", "--workspace"])
+        .arg(workspace_dir)
+        .env("KAPSARO_HOME", home.path())
+        .env("KAPSARO_MEMBER_HANDLE", ALICE_MEMBER_HANDLE)
+        .env("KAPSARO_SSH_IDENTITY", fixture_ssh_key_path(home));
+    command
+}
+
+fn setup_workspace_with_tampered_bob() -> (TempDir, std::path::PathBuf) {
+    let (home, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let bob_file = workspace_dir.join(format!("members/active/{BOB_MEMBER_HANDLE}.json"));
+    save_tampered_member_file(&bob_file, |value| {
+        value["protected"]["expires_at"] = Value::String("2099-01-01T00:00:00Z".to_string());
+    });
+    (home, workspace_dir)
+}
+
+#[test]
+fn test_member_verify_fails_when_one_of_the_members_fails_verification() {
+    let (home, workspace_dir) = setup_workspace_with_tampered_bob();
+
+    member_verify_cmd(&home, &workspace_dir)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(ALICE_MEMBER_HANDLE))
+        .stderr(predicate::str::contains("Offline verification failed"))
+        .stderr(predicate::str::contains(
+            "Verified 0/2 members, 1 skipped, 1 failed",
+        ));
+}
+
+#[test]
+fn test_member_verify_json_reports_every_member_when_one_fails() {
+    let (home, workspace_dir) = setup_workspace_with_tampered_bob();
+
+    let assert = member_verify_cmd(&home, &workspace_dir)
+        .arg("--json")
+        .assert()
+        .code(1);
+
+    let parsed: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    let statuses = parsed["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| {
+            (
+                result["member_handle"].as_str().unwrap(),
+                result["status"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        statuses,
+        [
+            (ALICE_MEMBER_HANDLE, "skipped"),
+            (BOB_MEMBER_HANDLE, "failed")
+        ]
+    );
+}
+
+#[test]
+fn test_member_verify_succeeds_when_members_have_no_github_account() {
+    let (home, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+
+    member_verify_cmd(&home, &workspace_dir)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Verified 0/2 members, 2 skipped"));
+}
+
+#[test]
+fn test_member_verify_approve_fails_when_a_key_contradicts_the_trust_store() {
+    let (home, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let key_ctx = setup_member_key_context(&home, ALICE_MEMBER_HANDLE, None);
+    let recorded_at = "2026-01-01T00:00:00Z";
+    let bob_kid = active_member_kid(&workspace_dir, BOB_MEMBER_HANDLE);
+    save_trust_store_signed_by_key_context(
+        home.path(),
+        ALICE_MEMBER_HANDLE,
+        recorded_at,
+        vec![build_known_key(
+            &bob_kid,
+            "carol@example.com",
+            Some(recorded_at),
+        )],
+        Vec::new(),
+        &key_ctx,
+    );
+
+    member_verify_cmd(&home, &workspace_dir)
+        .args(["--approve", BOB_MEMBER_HANDLE])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Integrity anomaly"))
+        .stderr(predicate::str::contains("Approved 0/1 members"));
 }
 
 #[cfg(unix)]

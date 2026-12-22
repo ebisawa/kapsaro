@@ -256,7 +256,7 @@ impl Commands {
             Commands::Join(args) => join::run(args).map(|_| 0),
             Commands::Key(args) => key::run(args).map(|_| 0),
             Commands::List(args) => list::run(args).map(|_| 0),
-            Commands::Member(args) => member::run(args).map(|_| 0),
+            Commands::Member(args) => member::run(args),
             Commands::Rewrap(args) => rewrap::run(args).map(|_| 0),
             Commands::Run(args) => run::run(args),
             Commands::Set(args) => set::run(args).map(|_| 0),

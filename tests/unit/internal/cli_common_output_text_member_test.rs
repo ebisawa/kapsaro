@@ -10,6 +10,7 @@ use crate::cli::common::output::member::view::{
     MemberListView, MemberShowView, MemberVerificationItemView, MemberVerificationResultsView,
 };
 use crate::test_utils::StdoutColorGuard;
+use kapsaro_core::api::online::OnlineVerificationStatus;
 use serde_json::json;
 use serial_test::serial;
 
@@ -169,7 +170,7 @@ fn test_format_member_verification_results_keeps_long_handle_message_and_fingerp
     let view = MemberVerificationResultsView {
         results: vec![MemberVerificationItemView {
             member_handle: &member_handle,
-            verified: false,
+            status: OnlineVerificationStatus::Failed,
             message: &message,
             fingerprint: Some(&fingerprint),
             matched_key_id: None,
@@ -182,7 +183,40 @@ fn test_format_member_verification_results_keeps_long_handle_message_and_fingerp
     assert!(rendered.contains(&member_handle));
     assert!(rendered.contains(&message));
     assert!(rendered.contains(&fingerprint));
-    assert!(lines.iter().any(|line| line == "Verified 0/1 members"));
+    assert!(lines
+        .iter()
+        .any(|line| line == "Verified 0/1 members, 1 failed"));
+}
+
+#[test]
+#[serial]
+fn test_format_member_verification_results_marks_each_outcome() {
+    let _guard = StdoutColorGuard::new(false);
+    let build_item = |member_handle, status| MemberVerificationItemView {
+        member_handle,
+        status,
+        message: "checked",
+        fingerprint: None,
+        matched_key_id: None,
+    };
+    let view = MemberVerificationResultsView {
+        results: vec![
+            build_item("alice@example.com", OnlineVerificationStatus::Verified),
+            build_item("bob@example.com", OnlineVerificationStatus::NotConfigured),
+            build_item("carol@example.com", OnlineVerificationStatus::Failed),
+        ],
+    };
+
+    assert_eq!(
+        format_member_verification_results_lines(&view),
+        [
+            "\u{2713} alice@example.com: checked",
+            "- bob@example.com: checked",
+            "\u{2717} carol@example.com: checked",
+            "",
+            "Verified 1/3 members, 1 skipped, 1 failed",
+        ]
+    );
 }
 
 #[test]

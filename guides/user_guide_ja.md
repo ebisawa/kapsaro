@@ -693,9 +693,16 @@ kapsaro member list
 # 特定メンバーの詳細情報（鍵の種類を含む）を表示
 kapsaro member show bob@example.com
 
+# active メンバーを GitHub と照合
+kapsaro member verify
+
 # active メンバーを GitHub と照合して承認
 kapsaro member verify --approve
 ```
+
+`member verify` の終了ステータスは、検証に失敗したメンバーが 1 人でもいれば `1`、それ以外は `0` です。CI での定期的な確認に使えます。GitHub のレート制限や通信エラーで照合できなかった場合も失敗として扱い、理由を表示します。その場合は時間をおいて再実行してください。GitHub アカウントを登録していないメンバーは、公開鍵の署名などの検証だけを行います。検証に成功すれば `skipped` と数え、終了ステータスには影響しません。
+
+`--approve` を付けた場合も、検証に失敗した鍵や、手元の承認記録と矛盾する鍵があれば `1` になります。確認画面で承認しなかった鍵は、失敗に数えません。
 
 `member show` は Algorithm の行に、暗号化用の鍵に続けて署名用の鍵の種類を表示します。たとえば `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512` です。従来の鍵では `X25519 + Ed25519` と表示されます。
 
@@ -1279,6 +1286,7 @@ KV ストアはキーごとに値を暗号化しますが、電子署名はフ�
 | 診断 | `kapsaro doctor` | ワークスペース、鍵、信頼ストアの健全性を診断 |
 | メンバー管理 | `kapsaro member list` | 全メンバーと各キー ID を一覧表示 |
 | | `kapsaro member show <handle>` | 特定メンバーの詳細情報を表示 |
+| | `kapsaro member verify` | メンバー公開鍵を GitHub と照合 |
 | | `kapsaro member verify --approve` | メンバー公開鍵を GitHub と照合して承認 |
 | | `kapsaro member add <file>` | 公開鍵ファイルを `members/incoming/` に追加 |
 | | `kapsaro member remove <handle>` | メンバーをワークスペースから除外 |

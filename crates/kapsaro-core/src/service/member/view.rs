@@ -67,10 +67,9 @@ fn build_member_github_claim(public_key: &PublicKey) -> Option<MemberGithubClaim
 pub fn build_member_verification_result(
     result: crate::io::verify_online::VerificationResult,
 ) -> MemberVerificationResult {
-    let verified = result.is_verified();
     MemberVerificationResult {
         member_handle: result.member_handle,
-        verified,
+        status: result.status.into(),
         message: result.message,
         fingerprint: result.fingerprint,
         matched_key_id: result.matched_key_id,

@@ -692,9 +692,16 @@ kapsaro member list
 # Show detailed information for a member, including the key types
 kapsaro member show bob@example.com
 
+# Verify active members against GitHub
+kapsaro member verify
+
 # Verify active members against GitHub and approve
 kapsaro member verify --approve
 ```
+
+The exit status of `member verify` is `1` when at least one member fails verification and `0` otherwise, so you can use it for regular checks in CI. A member that could not be checked because of a GitHub rate limit or a network error also counts as failed, and the reason is shown. In that case, wait and run the command again. For a member without a registered GitHub account, only the public key itself is verified, including its signatures. If that succeeds, the member is counted as `skipped` and does not affect the exit status.
+
+With `--approve`, the exit status is also `1` when a key fails verification or contradicts your local approval records. A key that you decline at the prompt does not count as a failure.
 
 `member show` displays the key types in the Algorithm line, as the encryption key followed by the signing key, for example `Algorithm   : MLKEM768-X25519 + MLDSA65-Ed25519-SHA512`. A traditional key shows `X25519 + Ed25519`.
 
@@ -1274,6 +1281,7 @@ Assuming a `git merge` stopped with conflicts:
 | Diagnostics | `kapsaro doctor` | Run health checks on workspace, keys, and trust state |
 | Members | `kapsaro member list` | List all workspace members and their key IDs |
 | | `kapsaro member show <handle>` | Display detailed member metadata |
+| | `kapsaro member verify` | Verify member keys against GitHub |
 | | `kapsaro member verify --approve` | Verify member keys against GitHub and approve |
 | | `kapsaro member add <file>` | Add a public key file to `members/incoming/` |
 | | `kapsaro member remove <handle>` | Remove a member from the workspace |

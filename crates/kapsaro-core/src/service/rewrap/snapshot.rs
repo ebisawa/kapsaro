@@ -46,13 +46,11 @@ impl PostPromotionSnapshot {
 pub fn promote_accepted_incoming_members<D>(
     workspace: &D,
     accepted_promotions: &[IncomingPromotionCandidate],
-) -> Result<Vec<String>>
+    promoted: &mut Vec<String>,
+) -> Result<()>
 where
     D: DirectoryFd,
 {
-    if accepted_promotions.is_empty() {
-        return Ok(Vec::new());
-    }
     let snapshots = accepted_promotions
         .iter()
         .map(|candidate| IncomingMemberPromotionSnapshot {
@@ -62,5 +60,5 @@ where
             destination: candidate.destination.clone(),
         })
         .collect::<Vec<_>>();
-    promote_snapshotted_incoming_members_at(workspace, &snapshots)
+    promote_snapshotted_incoming_members_at(workspace, &snapshots, promoted)
 }

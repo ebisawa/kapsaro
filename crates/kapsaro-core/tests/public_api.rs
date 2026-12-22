@@ -65,7 +65,8 @@ use kapsaro_core::api::online::{
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::process::remove_parent_kapsaro_env_vars;
 use kapsaro_core::api::rewrap::{
-    AuthorizedRewrapInput, RewrapOptions, RewrapReview, RewrapSession, RewrapTarget,
+    AuthorizedRewrapInput, RewrapOptions, RewrapPromotionFailure, RewrapReview, RewrapSession,
+    RewrapTarget,
 };
 use kapsaro_core::api::secret::{SecretBytes, SecretString};
 use kapsaro_core::api::ssh::{
@@ -599,6 +600,10 @@ fn trust_evaluator_exposes_operation_bound_decisions() {
     let _signing_key_warnings = RewrapSession::signing_key_warnings;
     let _begin_promotion_review = RewrapSession::begin_promotion_review;
     let _apply_promotions = RewrapSession::apply_promotions;
+    let _promotion_failure = |failure: RewrapPromotionFailure| {
+        let promoted = failure.promoted_member_handles().to_vec();
+        (promoted, failure.into_error())
+    };
     let _apply_rewrap_approvals = RewrapSession::apply_approvals;
     let _apply_rewrap_review_approval = RewrapSession::apply_review_approval;
     let _begin_rewrap = RewrapSession::begin_rewrap;
@@ -1185,9 +1190,10 @@ mod every_public_name {
     };
     use kapsaro_core::api::rewrap::{
         AuthorizedRewrapInput as _, RewrapAcceptance as _, RewrapDirectories as _,
-        RewrapNonMemberReview as _, RewrapOptions as _, RewrapPromotionOutcome as _,
-        RewrapPromotionReview as _, RewrapReview as _, RewrapSession as _,
-        RewrapSessionDecision as _, RewrapTarget as _, RewrapTargetListing as _,
+        RewrapNonMemberReview as _, RewrapOptions as _, RewrapPromotionFailure as _,
+        RewrapPromotionOutcome as _, RewrapPromotionReview as _, RewrapReview as _,
+        RewrapSession as _, RewrapSessionDecision as _, RewrapTarget as _,
+        RewrapTargetListing as _,
     };
     use kapsaro_core::api::secret::{SecretBytes as _, SecretString as _};
     use kapsaro_core::api::ssh::{

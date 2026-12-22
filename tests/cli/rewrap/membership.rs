@@ -4,7 +4,7 @@
 use super::*;
 use crate::cli::common::{
     add_bob_to_incoming, assert_stderr_order, kapsaro_bin, run_command_with_pty,
-    run_command_with_pty_script, Fixture,
+    run_command_with_pty_script, save_trust_store_signed_by_active_key, Fixture,
 };
 use crate::test_utils::{member_handle, setup_trust_store_for_workspace};
 use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
@@ -21,6 +21,7 @@ use kapsaro_core::test_support::storage::workspace::members::load_member_file_fr
 use kapsaro_core::test_support::wire::public_key::AttestationBodyInput;
 use kapsaro_test_support::crypto_context::setup_member_key_context;
 use kapsaro_test_support::fixture::setup_test_workspace_from_fixtures;
+use kapsaro_test_support::trust_store_state::build_known_key;
 #[cfg(unix)]
 use std::process::Command as StdCommand;
 
@@ -486,4 +487,70 @@ fn test_rewrap_rejected_member_set_reports_promotion_and_rerun_finishes() {
         recipients.contains(&serde_json::json!(BOB_MEMBER_HANDLE)),
         "{parsed:#}"
     );
+}
+
+/// Fill the owner's trust store so that no further approval fits in it.
+#[cfg(unix)]
+fn fill_trust_store(home: &tempfile::TempDir, owner_handle: &str) {
+    const ELEMENT_LIMIT: usize = 350_000;
+    // Covers the document around the padding and leaves less than one record.
+    const DOCUMENT_ELEMENTS: usize = 40;
+    let approved_at = "2026-03-29T12:40:00Z";
+    let mut known_key = build_known_key(
+        "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+        CAROL_MEMBER_HANDLE,
+        None,
+    );
+    known_key.extra.insert(
+        "padding".to_string(),
+        serde_json::Value::from(vec![0; ELEMENT_LIMIT - DOCUMENT_ELEMENTS]),
+    );
+    save_trust_store_signed_by_active_key(
+        home,
+        owner_handle,
+        approved_at,
+        vec![known_key],
+        Vec::new(),
+    );
+}
+
+/// bob is promoted before his approval is stored, so a trust store without room
+/// for it stops rewrap with him already active. The operator is told both.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_reports_promotion_when_trust_store_is_full() {
+    let (temp_dir, workspace_dir) =
+        setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let members = workspace_dir.join("members");
+    let bob_file = format!("{BOB_MEMBER_HANDLE}.json");
+    let bob_active = members.join("active").join(&bob_file);
+    fs::rename(&bob_active, members.join("incoming").join(&bob_file)).unwrap();
+    let mut common_opts = default_common_options();
+    common_opts.home = Some(temp_dir.path().to_path_buf());
+    common_opts.workspace = Some(workspace_dir.clone());
+    set_ssh_key_from_temp_dir(&mut common_opts, &temp_dir);
+    save_kv_file(
+        &workspace_dir,
+        common_opts.clone(),
+        ALICE_MEMBER_HANDLE,
+        "full_store",
+        &[("KEY", "value")],
+    );
+    fill_trust_store(&temp_dir, ALICE_MEMBER_HANDLE);
+
+    let result = run_command_with_pty_script(
+        &mut build_rewrap_command(&common_opts, ALICE_MEMBER_HANDLE, &[]),
+        &[("Accept?", b"y")],
+    );
+
+    assert!(!result.status.success(), "{}", result.output);
+    assert!(bob_active.exists(), "{}", result.output);
+    for expected in [
+        format!("Promoted '{BOB_MEMBER_HANDLE}' from incoming to active"),
+        format!("Note: '{BOB_MEMBER_HANDLE}' is now in members/active"),
+        format!("kapsaro member remove {BOB_MEMBER_HANDLE}"),
+        "Local trust store has no room for this change".to_string(),
+    ] {
+        assert!(result.output.contains(&expected), "{}", result.output);
+    }
 }

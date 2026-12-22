@@ -22,9 +22,12 @@ use crate::api::trust::{
     TrustDecision, TrustPolicyEvaluator,
 };
 use crate::feature::envelope::suite::SuiteNotice;
+use crate::io::trust::store::fail_next_trust_store_save;
 use crate::service::artifact::verified::EncArtifactKind;
 use crate::support::fs::relative::set_pre_publish_hook;
-use crate::test_utils::{setup_member_key_context, setup_test_workspace_from_fixtures};
+use crate::test_utils::{
+    permission_denial_can_be_staged, setup_member_key_context, setup_test_workspace_from_fixtures,
+};
 
 const ALICE: &str = "alice@example.com";
 const BOB: &str = "bob@example.com";
@@ -510,12 +513,83 @@ fn global_promotion_and_rewrap_allow_new_member_to_read_both_formats() {
     assert_promotions_replace_recipients(WorkspaceKind::Global);
 }
 
-fn assert_promotions_replace_recipients(kind: WorkspaceKind) {
+/// A promotion is durable before its approval is stored, so a store that cannot
+/// be written must not hide who was promoted from the caller.
+#[test]
+fn test_apply_promotions_save_failure_names_the_promoted_members() {
+    let (temp, workspace, active_bob) = setup_workspace_with_incoming_bob();
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let session = RewrapSession::open(
+        &WorkspaceAccess::open(&workspace, WorkspaceKind::Regular).unwrap(),
+        Some(temp.path().to_path_buf()),
+        &key_ctx,
+    )
+    .unwrap();
+    let review = session.begin_promotion_review(true).unwrap().unwrap();
+    fail_next_trust_store_save();
+
+    let failure = session
+        .apply_promotions(review, &[BOB.to_string()])
+        .err()
+        .expect("the injected save failure must surface");
+
+    assert_eq!(failure.promoted_member_handles(), [BOB.to_string()]);
+    assert!(active_bob.exists());
+    let error = failure.into_error();
+    assert_eq!(error.kind(), crate::ErrorKind::Io);
+    assert!(error
+        .to_string()
+        .contains("Injected trust store save failure"));
+}
+
+/// Writing the promotion itself can stop after a member became active, here
+/// because the incoming document cannot be removed. That member is named too.
+#[test]
+fn test_apply_promotions_interrupted_write_names_the_promoted_members() {
+    use std::os::unix::fs::PermissionsExt;
+    if !permission_denial_can_be_staged("interrupted promotion write") {
+        return;
+    }
+    let (temp, workspace, active_bob) = setup_workspace_with_incoming_bob();
+    let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
+    let session = RewrapSession::open(
+        &WorkspaceAccess::open(&workspace, WorkspaceKind::Regular).unwrap(),
+        Some(temp.path().to_path_buf()),
+        &key_ctx,
+    )
+    .unwrap();
+    let review = session.begin_promotion_review(true).unwrap().unwrap();
+    let incoming = workspace.join("members/incoming");
+    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let failure = session
+        .apply_promotions(review, &[BOB.to_string()])
+        .err()
+        .expect("the denied removal must surface");
+    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(active_bob.exists());
+    assert_eq!(failure.promoted_member_handles(), [BOB.to_string()]);
+    let message = failure.into_error().to_string();
+    assert!(
+        message.contains("Failed to clean incoming member"),
+        "{message}"
+    );
+}
+
+/// Move bob back to incoming and return the active path a promotion restores.
+fn setup_workspace_with_incoming_bob() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf)
+{
     let (temp, workspace) = setup_test_workspace_from_fixtures(&[ALICE, BOB]);
     let active_bob = workspace.join("members/active").join(format!("{BOB}.json"));
     let incoming = workspace.join("members/incoming");
     fs::create_dir_all(&incoming).unwrap();
     fs::rename(&active_bob, incoming.join(format!("{BOB}.json"))).unwrap();
+    (temp, workspace, active_bob)
+}
+
+fn assert_promotions_replace_recipients(kind: WorkspaceKind) {
+    let (temp, workspace, active_bob) = setup_workspace_with_incoming_bob();
     let key_ctx = KeyContext::from_inner(setup_member_key_context(&temp, ALICE, None));
     if kind == WorkspaceKind::Global {
         let recipients = LocalKeyStore::open(temp.path().join("keys"))

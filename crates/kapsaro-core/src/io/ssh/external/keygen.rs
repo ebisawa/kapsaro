@@ -156,6 +156,7 @@ fn enforce_sign_output_success(output: &Output, is_public_key: bool) -> Result<(
     let hint = if is_public_key {
         "When using a public key file, the corresponding private key must be loaded in ssh-agent.\n\
         Check: ssh-add -l\n\
+        No agent is used when IdentityAgent in ~/.ssh/config is \"none\", even if ssh-add lists the key.\n\
         Or use the private key file (without .pub extension) instead."
     } else {
         // Signing from a private key file runs without the agent, so loading

@@ -88,7 +88,7 @@ fn test_resolve_agent_socket_path_config_priority() {
 }
 
 #[test]
-fn test_resolve_agent_socket_path_none() {
+fn test_resolve_agent_socket_path_disabled_by_config_ignores_the_environment() {
     let temp_dir = TempDir::new().unwrap();
     let home = temp_dir.path();
 
@@ -104,8 +104,32 @@ fn test_resolve_agent_socket_path_none() {
     )
     .unwrap();
 
-    let result = resolve_agent_socket_path(Some(home), None, &BTreeMap::new());
+    let result = resolve_agent_socket_path(
+        Some(home),
+        Some(PathBuf::from("/env/agent.sock")),
+        &BTreeMap::new(),
+    );
     assert_eq!(result.unwrap(), None);
+}
+
+#[test]
+fn test_resolve_agent_socket_path_config_defers_to_the_environment() {
+    let temp_dir = TempDir::new().unwrap();
+    let home = temp_dir.path();
+    let ssh_dir = home.join(".ssh");
+    fs::create_dir_all(&ssh_dir).unwrap();
+    fs::write(
+        ssh_dir.join("config"),
+        "Host *\n    IdentityAgent SSH_AUTH_SOCK\n",
+    )
+    .unwrap();
+
+    for ssh_auth_sock in [Some(PathBuf::from("/env/agent.sock")), None] {
+        let socket =
+            resolve_agent_socket_path(Some(home), ssh_auth_sock.clone(), &BTreeMap::new()).unwrap();
+
+        assert_eq!(socket, ssh_auth_sock);
+    }
 }
 
 #[test]

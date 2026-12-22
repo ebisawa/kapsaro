@@ -5,6 +5,7 @@
 
 use super::{build_ssh_child_env, remove_ssh_agent_socket_from_child};
 use crate::io::process::set_child_env_os;
+use crate::io::ssh::agent::socket::MISSING_AGENT_SOCKET_MESSAGE;
 use crate::io::ssh::SshError;
 use crate::{Error, Result};
 use std::ffi::OsStr;
@@ -165,17 +166,14 @@ impl SshCommandRunner {
             AgentSocketPolicy::Required(Some(agent_socket)) => {
                 set_child_env_os(&mut command, &build_ssh_child_env(Some(agent_socket)));
             }
-            AgentSocketPolicy::Required(None) => return Err(build_missing_agent_socket_error()),
+            AgentSocketPolicy::Required(None) => {
+                return Err(
+                    SshError::build_operation_failed_error(MISSING_AGENT_SOCKET_MESSAGE).into(),
+                )
+            }
         }
         Ok(command)
     }
-}
-
-fn build_missing_agent_socket_error() -> Error {
-    SshError::build_operation_failed_error(
-        "SSH agent socket was not resolved before starting the operation",
-    )
-    .into()
 }
 
 pub(super) fn decode_lossy(bytes: &[u8]) -> String {

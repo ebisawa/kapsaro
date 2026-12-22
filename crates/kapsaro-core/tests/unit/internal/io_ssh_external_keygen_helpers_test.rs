@@ -70,6 +70,7 @@ fn test_check_sign_output_failure_public_key_hint() {
     let message = err.format_user_message();
     assert!(message.contains("ssh-add -l"));
     assert!(message.contains("corresponding private key must be loaded in ssh-agent"));
+    assert!(message.contains("No agent is used when IdentityAgent in ~/.ssh/config is \"none\""));
     // Public-key hint is mutually exclusive with the private-key hint.
     assert!(!message.contains("Check that the private key file is readable"));
 }

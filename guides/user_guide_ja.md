@@ -1188,6 +1188,8 @@ kapsaro doctor
 
 SSH エージェントは SSH 秘密鍵ファイルを Kapsaro に渡さずに署名するために使います。その署名から手元の Kapsaro 鍵を保護・復号します。直接署名する場合は `--ssh-keygen --ssh-identity ~/.ssh/id_ed25519` を指定するか、グローバル設定に `ssh_signing_method = "ssh-keygen"` を保存してください。Windows 側の SSH エージェントを使う場合は [WSL ガイド](wsl_user_guide_ja.md) を参照してください。
 
+使用するエージェントは、`~/.ssh/config` の `IdentityAgent`、環境変数 `SSH_AUTH_SOCK` の順に決まります。Kapsaro が読むのは、`Host` や `Match` より前に書いた `IdentityAgent` と `Host *` の中の `IdentityAgent` だけです。複数ある場合は最初に書かれた値を使います。`Include` で読み込むファイルは参照しません。この範囲で `IdentityAgent none` を指定すると、`SSH_AUTH_SOCK` が設定されていてもエージェントを使いません。この場合、署名方式が `auto` なら `ssh-keygen` で署名します。
+
 #### Q: 将来の量子攻撃に対して保護されていないという警告が出るのはなぜですか？
 
 ファイルに、X25519 の鍵を持つ受信者向けの wrap が残っているためです。X25519 の wrap が 1 つあれば、将来の量子計算機を持つ攻撃者がコンテンツ鍵を取り出せます。このため、全受信者の暗号化用の鍵がハイブリッド（X-Wing）の鍵になって初めてファイルが保護されます。警告には該当する受信者が表示されます。その受信者に鍵の交換を依頼してください。[ハイブリッドの鍵への移行](#migrating-to-hybrid-keys) を参照してください。

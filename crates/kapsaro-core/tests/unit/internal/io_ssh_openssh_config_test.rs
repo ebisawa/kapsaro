@@ -7,12 +7,21 @@
 
 use crate::io::ssh::openssh_config::{
     extract_config_line_before_comment, parse_identity_agent, parse_quoted_value,
+    IdentityAgentSelection,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn parse(content: &str) -> crate::Result<Option<std::path::PathBuf>> {
-    parse_identity_agent(content, Path::new("/home/test"), &BTreeMap::new())
+fn parse_selection(content: &str) -> Option<IdentityAgentSelection> {
+    parse_identity_agent(content, Path::new("/home/test"), &BTreeMap::new()).unwrap()
+}
+
+/// Return the socket path the config names.
+fn parse_socket(content: &str) -> PathBuf {
+    match parse_selection(content) {
+        Some(IdentityAgentSelection::Socket(path)) => path,
+        other => panic!("the config names a socket path, got {other:?}"),
+    }
 }
 
 #[test]
@@ -52,9 +61,7 @@ fn test_parse_identity_agent_host_star() {
 Host *
     IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
-    let path = result.unwrap();
+    let path = parse_socket(config);
     assert!(path.to_string_lossy().contains("1password"));
 }
 
@@ -63,18 +70,38 @@ fn test_parse_identity_agent_global() {
     let config = r#"
 IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
+    assert_eq!(
+        parse_socket(config),
+        PathBuf::from("/home/test/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock")
+    );
 }
 
 #[test]
-fn test_parse_identity_agent_none() {
-    let config = r#"
-Host *
-    IdentityAgent none
-"#;
-    let result = parse(config).unwrap();
-    assert!(result.is_none());
+fn test_parse_identity_agent_none_disables_the_agent() {
+    for value in ["none", "\"none\""] {
+        let selection = parse_selection(&format!("Host *\n    IdentityAgent {value}\n"));
+
+        assert_eq!(selection, Some(IdentityAgentSelection::Disabled));
+    }
+}
+
+#[test]
+fn test_parse_identity_agent_ssh_auth_sock_names_the_environment() {
+    for value in ["SSH_AUTH_SOCK", "\"SSH_AUTH_SOCK\""] {
+        let selection = parse_selection(&format!("Host *\n    IdentityAgent {value}\n"));
+
+        assert_eq!(selection, Some(IdentityAgentSelection::Environment));
+    }
+}
+
+/// OpenSSH matches the reserved words exactly, so any other spelling is a path.
+#[test]
+fn test_parse_identity_agent_other_spelling_of_a_reserved_word_is_a_path() {
+    for value in ["NONE", "ssh_auth_sock"] {
+        let path = parse_socket(&format!("Host *\n    IdentityAgent {value}\n"));
+
+        assert_eq!(path, PathBuf::from(value));
+    }
 }
 
 #[test]
@@ -83,21 +110,31 @@ fn test_parse_identity_agent_case_insensitive() {
 host *
     identityagent "~/test.sock"
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
+    assert_eq!(parse_socket(config), PathBuf::from("/home/test/test.sock"));
+}
+
+/// OpenSSH keeps the first value it reads, whichever scope the value stands in.
+#[test]
+fn test_parse_identity_agent_uses_the_first_value_in_the_file() {
+    for config in [
+        "IdentityAgent /first/sock\nHost *\n    IdentityAgent /second/sock\n",
+        "Host *\n    IdentityAgent /first/sock\n    IdentityAgent /second/sock\n",
+        "Host *\n    IdentityAgent /first/sock\nHost *\n    IdentityAgent none\n",
+        "Host work\n    IdentityAgent /work/sock\nHost *\n    IdentityAgent /first/sock\n",
+    ] {
+        assert_eq!(
+            parse_socket(config),
+            PathBuf::from("/first/sock"),
+            "{config}"
+        );
+    }
 }
 
 #[test]
-fn test_parse_identity_agent_priority_host_star() {
-    let config = r#"
-IdentityAgent "/global/sock"
-Host *
-    IdentityAgent "~/host_star/sock"
-"#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
-    let path = result.unwrap();
-    assert!(path.to_string_lossy().contains("host_star"));
+fn test_parse_identity_agent_first_none_disables_a_later_socket() {
+    let selection = parse_selection("IdentityAgent none\nHost *\n    IdentityAgent /later/sock\n");
+
+    assert_eq!(selection, Some(IdentityAgentSelection::Disabled));
 }
 
 #[test]
@@ -108,8 +145,7 @@ Host *
     # Another comment
     IdentityAgent "~/test.sock"  # Inline comment
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
+    assert_eq!(parse_socket(config), PathBuf::from("/home/test/test.sock"));
 }
 
 #[test]
@@ -118,8 +154,7 @@ fn test_parse_identity_agent_single_quotes() {
 Host *
     IdentityAgent '~/test.sock'
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
+    assert_eq!(parse_socket(config), PathBuf::from("/home/test/test.sock"));
 }
 
 #[test]
@@ -128,8 +163,7 @@ fn test_parse_identity_agent_no_quotes() {
 Host *
     IdentityAgent ~/test.sock
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
+    assert_eq!(parse_socket(config), PathBuf::from("/home/test/test.sock"));
 }
 
 #[test]
@@ -141,9 +175,7 @@ Host example.com
 Host *
     IdentityAgent "~/host_star/sock"
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_some());
-    let path = result.unwrap();
+    let path = parse_socket(config);
     assert!(path.to_string_lossy().contains("host_star"));
 }
 
@@ -155,38 +187,35 @@ fn test_parse_identity_agent_ignores_a_specific_host_block() {
 Host work-server
     IdentityAgent /work/sock
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_none());
+    assert_eq!(parse_selection(config), None);
 }
 
 /// `HostName` opens no block. Reading it as one would end the `Host *` block it
-/// stands in and send that block's agent to the global scope.
+/// stands in and lose that block's agent.
 #[test]
 fn test_parse_identity_agent_reads_host_star_past_a_hostname_line() {
     let config = r#"
-IdentityAgent /global/sock
 Host github.com
     IdentityAgent /other/sock
 Host *
     HostName example.com
     IdentityAgent "~/host_star/sock"
 "#;
-    let result = parse(config).unwrap();
-    let path = result.expect("the Host * block names an agent");
+    let path = parse_socket(config);
     assert!(path.to_string_lossy().contains("host_star"));
 }
 
-/// Keywords are matched without regard to case, so a lower-case block is a
-/// block and the agent inside it wins over the one at global scope.
+/// Keywords are matched without regard to case, so a lower-case `host *` ends the
+/// block before it and its agent is read.
 #[test]
 fn test_parse_identity_agent_reads_a_lowercase_host_star_block() {
     let config = r#"
-IdentityAgent /global/sock
+Host github.com
+    IdentityAgent /other/sock
 host *
     IdentityAgent "~/host_star/sock"
 "#;
-    let result = parse(config).unwrap();
-    let path = result.expect("the host * block names an agent");
+    let path = parse_socket(config);
     assert!(path.to_string_lossy().contains("host_star"));
 }
 
@@ -196,6 +225,5 @@ fn test_parse_identity_agent_not_found() {
 Host example.com
     User alice
 "#;
-    let result = parse(config).unwrap();
-    assert!(result.is_none());
+    assert_eq!(parse_selection(config), None);
 }

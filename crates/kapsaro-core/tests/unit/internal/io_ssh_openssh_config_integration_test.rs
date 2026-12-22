@@ -5,7 +5,7 @@
 //!
 //! These tests require file system operations and environment variable manipulation
 
-use crate::io::ssh::openssh_config::find_identity_agent;
+use crate::io::ssh::openssh_config::{find_identity_agent, IdentityAgentSelection};
 use std::collections::BTreeMap;
 use std::fs;
 use tempfile::TempDir;
@@ -27,10 +27,12 @@ fn test_find_identity_agent_with_config_file() {
     )
     .unwrap();
 
-    let result = find_identity_agent(home, &BTreeMap::new()).unwrap();
-    assert!(result.is_some());
-    let path = result.unwrap();
-    assert!(path.to_string_lossy().contains("test/agent.sock"));
+    let selection = find_identity_agent(home, &BTreeMap::new()).unwrap();
+
+    assert_eq!(
+        selection,
+        Some(IdentityAgentSelection::Socket(home.join("test/agent.sock")))
+    );
 }
 
 #[test]
@@ -39,26 +41,6 @@ fn test_find_identity_agent_no_config_file() {
     let home = temp_dir.path();
 
     // Don't create .ssh/config
-
-    let result = find_identity_agent(home, &BTreeMap::new()).unwrap();
-    assert!(result.is_none());
-}
-
-#[test]
-fn test_find_identity_agent_none_value() {
-    let temp_dir = TempDir::new().unwrap();
-    let home = temp_dir.path();
-
-    let ssh_dir = home.join(".ssh");
-    fs::create_dir_all(&ssh_dir).unwrap();
-    let config_path = ssh_dir.join("config");
-    fs::write(
-        &config_path,
-        r#"Host *
-    IdentityAgent none
-"#,
-    )
-    .unwrap();
 
     let result = find_identity_agent(home, &BTreeMap::new()).unwrap();
     assert!(result.is_none());
@@ -86,10 +68,12 @@ fn test_find_identity_agent_tilde_expansion() {
     )
     .unwrap();
 
-    let result = find_identity_agent(home, &BTreeMap::new()).unwrap();
-    assert!(result.is_some());
-    let path = result.unwrap();
-    assert_eq!(path, expected_path);
+    let selection = find_identity_agent(home, &BTreeMap::new()).unwrap();
+
+    assert_eq!(
+        selection,
+        Some(IdentityAgentSelection::Socket(expected_path))
+    );
 }
 
 #[cfg(unix)]
@@ -112,11 +96,12 @@ fn test_find_identity_agent_reads_symlinked_config_file() {
     .unwrap();
     symlink(&real_config, ssh_dir.join("config")).unwrap();
 
-    let path = find_identity_agent(home, &BTreeMap::new())
-        .unwrap()
-        .unwrap();
+    let selection = find_identity_agent(home, &BTreeMap::new()).unwrap();
 
-    assert_eq!(path, home.join("test").join("agent.sock"));
+    assert_eq!(
+        selection,
+        Some(IdentityAgentSelection::Socket(home.join("test/agent.sock")))
+    );
 }
 
 #[test]
@@ -163,10 +148,12 @@ fn test_find_identity_agent_uses_only_explicit_expansion_values() {
     )]);
     std::env::set_var("KAPSARO_AGENT_DIR", "/tmp/ambient-agent-dir");
 
-    let path = find_identity_agent(home, &values).unwrap().unwrap();
+    let selection = find_identity_agent(home, &values).unwrap();
 
     assert_eq!(
-        path,
-        std::path::PathBuf::from("/tmp/fixed-agent-dir/agent.sock")
+        selection,
+        Some(IdentityAgentSelection::Socket(
+            "/tmp/fixed-agent-dir/agent.sock".into()
+        ))
     );
 }

@@ -101,6 +101,9 @@ impl SshSigningInputs {
 }
 
 /// Resolve an agent socket from a caller-fixed home and environment snapshot.
+///
+/// `IdentityAgent` in the home's SSH config wins over `ssh_auth_sock`. Its value
+/// `none` selects no agent, and `SSH_AUTH_SOCK` selects `ssh_auth_sock`.
 pub fn resolve_ssh_agent_socket(
     home: Option<&Path>,
     ssh_auth_sock: Option<PathBuf>,

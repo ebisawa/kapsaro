@@ -68,19 +68,23 @@ fn load_optional_text_at<D: DirectoryFd>(
 }
 
 /// Serialize a document and publish it under `name`, owner-only.
-///
-/// The serialized text is wiped before it is dropped, matching the wipe the
-/// loading path performs. Like that one it is best effort: serde grows its
-/// buffer as it writes, and a copy left in a freed allocation is out of reach.
 pub(crate) fn save_json_restricted_at<D, T>(dir: &D, name: &str, document: &T) -> Result<()>
 where
     D: DirectoryFd,
     T: Serialize,
 {
-    let json = Zeroizing::new(
-        serde_json::to_string_pretty(document).map_err(Error::build_json_serialization_error)?,
-    );
-    relative::save_text_restricted_at(dir, name, &json)
+    relative::save_text_restricted_at(dir, name, &serialize_document(document)?)
+}
+
+/// Render the text a document is stored as.
+///
+/// The text is wiped before it is dropped, matching the wipe the loading path
+/// performs. Like that one it is best effort: serde grows its buffer as it
+/// writes, and a copy left in a freed allocation is out of reach.
+pub(crate) fn serialize_document<T: Serialize>(document: &T) -> Result<Zeroizing<String>> {
+    serde_json::to_string_pretty(document)
+        .map(Zeroizing::new)
+        .map_err(Error::build_json_serialization_error)
 }
 
 /// The entry name a document path resolves to.

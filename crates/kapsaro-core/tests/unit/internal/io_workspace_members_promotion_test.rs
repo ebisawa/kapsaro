@@ -8,8 +8,11 @@ use super::{
     capture_promotion_destination_at, promote_snapshotted_incoming_members_at,
     IncomingMemberPromotionSnapshot, PromotionDestinationState,
 };
-use crate::support::fs::relative::{open_dir_nofollow, DirectoryScope, OpenDir};
+use crate::support::fs::relative::{
+    fail_next_parent_sync, open_dir_nofollow, DirectoryScope, OpenDir,
+};
 use crate::support::limits::MAX_MEMBER_HANDLE_LENGTH;
+use crate::test_utils::permission_denial_can_be_staged;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -34,6 +37,16 @@ fn snapshot_for(
     }
 }
 
+/// Promote and return the members made active, or only the error.
+fn promote(
+    workspace: &Path,
+    snapshots: &[IncomingMemberPromotionSnapshot],
+) -> crate::Result<Vec<String>> {
+    let mut promoted = Vec::new();
+    promote_snapshotted_incoming_members_at(&open_workspace(workspace), snapshots, &mut promoted)?;
+    Ok(promoted)
+}
+
 #[test]
 fn test_promotion_moves_incoming_member_to_active() {
     let temp_dir = TempDir::new().unwrap();
@@ -43,8 +56,7 @@ fn test_promotion_moves_incoming_member_to_active() {
     fs::write(incoming_dir.join("alice.json"), "{}").unwrap();
 
     let snapshot = snapshot_for(workspace, "alice", "{}");
-    let promoted =
-        promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot]).unwrap();
+    let promoted = promote(workspace, &[snapshot]).unwrap();
 
     assert_eq!(promoted, vec!["alice".to_string()]);
     assert!(workspace
@@ -78,7 +90,7 @@ fn test_promotion_moves_a_member_whose_handle_fills_the_registered_maximum() {
     fs::write(incoming_dir.join(&file_name), "{}").unwrap();
 
     let snapshot = snapshot_for(workspace, &member_handle, "{}");
-    let promoted = promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot])
+    let promoted = promote(workspace, &[snapshot])
         .unwrap_or_else(|error| panic!("the longest registrable handle must promote: {error}"));
 
     assert_eq!(promoted, vec![member_handle]);
@@ -108,7 +120,7 @@ fn test_promotion_rejects_symlinked_incoming_directory() {
     symlink(&outside_dir, workspace.join("members").join("incoming")).unwrap();
 
     let snapshot = snapshot_for(workspace, "alice", "{}");
-    let result = promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot]);
+    let result = promote(workspace, &[snapshot]);
 
     assert!(
         result.is_err(),
@@ -155,8 +167,7 @@ fn test_promotion_stays_bound_to_the_opened_incoming_directory() {
         symlink(&target, &repointed).unwrap();
     });
 
-    let promoted =
-        promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot]).unwrap();
+    let promoted = promote(workspace, &[snapshot]).unwrap();
 
     assert_eq!(promoted, vec!["alice".to_string()]);
     assert_eq!(
@@ -234,8 +245,7 @@ fn test_promotion_refuses_an_active_document_changed_since_review() {
     let snapshot = snapshot_for(workspace, "alice", "{}");
     fs::write(active_dir.join("alice.json"), "{\"rotated\":true}").unwrap();
 
-    let error = promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot])
-        .unwrap_err();
+    let error = promote(workspace, &[snapshot]).unwrap_err();
 
     assert!(
         error.to_string().contains("changed since review"),
@@ -263,8 +273,7 @@ fn test_promotion_refuses_a_new_active_document_that_appeared_after_review() {
     let snapshot = snapshot_for(workspace, "alice", "{}");
     fs::write(active_dir.join("alice.json"), "{\"appeared\":true}").unwrap();
 
-    let error = promote_snapshotted_incoming_members_at(&open_workspace(workspace), &[snapshot])
-        .unwrap_err();
+    let error = promote(workspace, &[snapshot]).unwrap_err();
 
     assert!(
         error.to_string().contains("changed since review"),
@@ -274,4 +283,109 @@ fn test_promotion_refuses_a_new_active_document_that_appeared_after_review() {
         fs::read_to_string(active_dir.join("alice.json")).unwrap(),
         "{\"appeared\":true}"
     );
+}
+
+/// Set up two incoming members with keys of their own and review them in order.
+fn setup_two_incoming_members(
+    workspace: &Path,
+    member_handles: [&str; 2],
+) -> Vec<IncomingMemberPromotionSnapshot> {
+    let incoming_dir = workspace.join("members").join("incoming");
+    fs::create_dir_all(&incoming_dir).unwrap();
+    member_handles
+        .into_iter()
+        .zip([
+            "KAD1AAAA1111BBBB2222CCCC3333DDDD",
+            "KBD1AAAA1111BBBB2222CCCC3333DDDD",
+        ])
+        .map(|(member_handle, kid)| {
+            fs::write(incoming_dir.join(format!("{member_handle}.json")), "{}").unwrap();
+            IncomingMemberPromotionSnapshot {
+                kid: kid.to_string(),
+                ..snapshot_for(workspace, member_handle, "{}")
+            }
+        })
+        .collect()
+}
+
+/// Promote alice and bob through a failure on alice, which leaves her active,
+/// her incoming document in place, and bob untouched.
+fn assert_interrupted_promotion_names_alice(
+    workspace: &Path,
+    snapshots: &[IncomingMemberPromotionSnapshot],
+    reason: &str,
+) {
+    let mut promoted = Vec::new();
+    let error = promote_snapshotted_incoming_members_at(
+        &open_workspace(workspace),
+        snapshots,
+        &mut promoted,
+    )
+    .unwrap_err();
+
+    assert_eq!(promoted, ["alice"]);
+    let members = workspace.join("members");
+    assert!(members.join("active/alice.json").exists());
+    assert!(members.join("incoming/alice.json").exists());
+    assert!(members.join("incoming/bob.json").exists());
+    let message = error.format_user_message();
+    assert!(message.contains(reason), "{message}");
+    assert!(message.contains("Action: Delete "), "{message}");
+    assert!(message.contains("members/incoming/alice.json"), "{message}");
+}
+
+/// The rename that makes a member active comes before the directory sync, so a
+/// failed sync reports the member as promoted.
+#[test]
+fn test_promotion_names_a_member_whose_active_entry_was_not_persisted() {
+    let temp_dir = TempDir::new().unwrap();
+    let snapshots = setup_two_incoming_members(temp_dir.path(), ["alice", "bob"]);
+    fail_next_parent_sync();
+
+    assert_interrupted_promotion_names_alice(
+        temp_dir.path(),
+        &snapshots,
+        "Injected parent sync failure",
+    );
+}
+
+#[test]
+fn test_promotion_names_a_member_whose_incoming_document_could_not_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    if !permission_denial_can_be_staged("incoming cleanup denial") {
+        return;
+    }
+    let temp_dir = TempDir::new().unwrap();
+    let snapshots = setup_two_incoming_members(temp_dir.path(), ["alice", "bob"]);
+    let incoming = temp_dir.path().join("members/incoming");
+    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o500)).unwrap();
+
+    assert_interrupted_promotion_names_alice(
+        temp_dir.path(),
+        &snapshots,
+        "Failed to clean incoming member 'alice'",
+    );
+    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// The batch stops at a member whose document cannot be saved, here because the
+/// name leaves no room to stage the write. Only the member before is active.
+#[test]
+fn test_promotion_names_only_the_members_before_a_failed_save() {
+    let temp_dir = TempDir::new().unwrap();
+    let workspace = temp_dir.path();
+    let members = workspace.join("members");
+    let unsavable = "b".repeat(245);
+    let snapshots = setup_two_incoming_members(workspace, ["alice", &unsavable]);
+    let mut promoted = Vec::new();
+
+    promote_snapshotted_incoming_members_at(&open_workspace(workspace), &snapshots, &mut promoted)
+        .unwrap_err();
+
+    assert_eq!(promoted, ["alice"]);
+    assert!(members.join("active/alice.json").exists());
+    assert!(!members
+        .join("active")
+        .join(format!("{unsavable}.json"))
+        .exists());
 }

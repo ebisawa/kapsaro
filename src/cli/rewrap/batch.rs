@@ -19,8 +19,8 @@ use kapsaro_core::api::diagnostics::take_local_state_warnings;
 use kapsaro_core::api::error_codes::{TRUST_NON_MEMBER_RULE, TRUST_REJECTED_RULE};
 use kapsaro_core::api::operation::OperationOptions;
 use kapsaro_core::api::rewrap::{
-    AuthorizedRewrapInput, RewrapAcceptance, RewrapOptions, RewrapSession, RewrapSessionDecision,
-    RewrapTarget,
+    AuthorizedRewrapInput, RewrapAcceptance, RewrapOptions, RewrapPromotionFailure, RewrapSession,
+    RewrapSessionDecision, RewrapTarget,
 };
 use kapsaro_core::api::suite::SuiteNotice;
 use kapsaro_core::api::trust::recovery::evaluate_trust_store_reset;
@@ -39,9 +39,7 @@ pub(crate) fn run_batch_rewrap(
     promoted: &mut Vec<String>,
 ) -> Result<()> {
     print_warnings(&session.signing_key_warnings()?);
-    let newly_promoted = review_and_apply_promotions(session, review_available)?;
-    print_promotion_summary(&newly_promoted, args.common.quiet.quiet);
-    promoted.extend(newly_promoted);
+    review_and_apply_promotions(session, review_available, args.common.quiet.quiet, promoted)?;
     print_warnings(&session.post_promotion_warnings()?);
     let rewrap_options = RewrapOptions::new()
         .with_rotate_key(args.rotate_key)
@@ -51,19 +49,30 @@ pub(crate) fn run_batch_rewrap(
     print_rewrap_batch_outcome(&outcome, args.common.json.json, args.common.quiet.quiet)
 }
 
+/// Report and record the promoted members before looking at whether the rest of
+/// the operation succeeded, as they are active either way.
 fn review_and_apply_promotions(
     session: &RewrapSession<'_>,
     review_available: bool,
-) -> Result<Vec<String>> {
+    quiet: bool,
+    promoted: &mut Vec<String>,
+) -> Result<()> {
     let Some(review) = session.begin_promotion_review(review_available)? else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let accepted = confirm_incoming_promotions(review.view())?;
-    let outcome = session.apply_promotions(review, &accepted)?;
+    let result = session.apply_promotions(review, &accepted);
+    let newly_promoted = match &result {
+        Ok(outcome) => outcome.promoted_member_handles(),
+        Err(failure) => failure.promoted_member_handles(),
+    };
+    print_promotion_summary(newly_promoted, quiet);
+    promoted.extend_from_slice(newly_promoted);
+    let outcome = result.map_err(RewrapPromotionFailure::into_error)?;
     if let Some(trust) = outcome.trust_outcome() {
         print_local_state_diagnostics(trust.warnings());
     }
-    Ok(outcome.promoted_member_handles().to_vec())
+    Ok(())
 }
 
 pub(super) fn resolve_targets(

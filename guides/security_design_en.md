@@ -1791,10 +1791,13 @@ The remaining thresholds serve as implementation guards. They constrain memory a
 | Implementation Guard | Threshold |
 | --- | --- |
 | Maximum JSON nesting depth | 32 |
-| JSON element allocation budget | Dynamically derived from wrap item limit |
+| JSON element allocation budget (except the local trust store) | Dynamically derived from wrap item limit |
+| JSON element allocation budget (local trust store) | 350,000 |
 | Maximum JSON document read size | 24 MiB |
 
 The JSON element budget is derived dynamically rather than fixed statically, ensuring documents containing up to the maximum permitted wrap items remain parseable. A rigid budget below this boundary would erroneously reject valid documents during pre-parse inspection before wrap counts can be evaluated.
+
+The local trust store gains a record each time you approve an encrypted file. A budget sized for one encrypted file would be reached through ordinary use, so the store has its own. Before each write, Kapsaro verifies that the content to be stored fits the limits applied when it is loaded. A change that exceeds them is not saved, and the existing approvals remain. Removing approvals you no longer need with `kapsaro trust recipients purge` or `kapsaro trust recipients remove` makes room for new ones.
 
 Key implementation audit requirements include:
 

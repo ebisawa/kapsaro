@@ -144,6 +144,17 @@ pub struct RewrapPromotionOutcome {
     trust_outcome: Option<TrustApprovalOutcome>,
 }
 
+/// Failure to apply reviewed promotions, with the members already promoted.
+///
+/// A promoted member stays active when a later step fails, so the caller has to
+/// report it along with the error. There is deliberately no conversion into
+/// [`Error`]: `?` alone would drop the promoted members.
+#[derive(Debug)]
+pub struct RewrapPromotionFailure {
+    promoted_member_handles: Vec<String>,
+    error: Error,
+}
+
 /// One rewrap target fixed to the directory capability used for review.
 #[derive(Clone)]
 pub struct RewrapTarget {
@@ -567,6 +578,18 @@ impl RewrapPromotionOutcome {
     }
 }
 
+impl RewrapPromotionFailure {
+    /// Return the members that became active before the operation failed.
+    pub fn promoted_member_handles(&self) -> &[String] {
+        &self.promoted_member_handles
+    }
+
+    /// Return the error that stopped the operation.
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+}
+
 impl<'a> RewrapSession<'a> {
     /// Fix the workspace and local-state roots and capture pre-promotion members.
     pub fn open(
@@ -717,27 +740,47 @@ impl<'a> RewrapSession<'a> {
         &self,
         review: RewrapPromotionReview,
         accepted_member_handles: &[String],
-    ) -> Result<RewrapPromotionOutcome> {
+    ) -> std::result::Result<RewrapPromotionOutcome, RewrapPromotionFailure> {
+        let mut promoted_member_handles = Vec::new();
+        match self.execute_promotions(
+            review,
+            accepted_member_handles,
+            &mut promoted_member_handles,
+        ) {
+            Ok(trust_outcome) => Ok(RewrapPromotionOutcome {
+                promoted_member_handles,
+                trust_outcome,
+            }),
+            Err(error) => Err(RewrapPromotionFailure {
+                promoted_member_handles,
+                error,
+            }),
+        }
+    }
+
+    /// Promote the accepted members, then store their approvals.
+    ///
+    /// `promoted` names every member that became active, whatever this returns.
+    fn execute_promotions(
+        &self,
+        review: RewrapPromotionReview,
+        accepted_member_handles: &[String],
+        promoted: &mut Vec<String>,
+    ) -> Result<Option<TrustApprovalOutcome>> {
         self.key_ctx.inner().enforce_signing_key_not_expired()?;
         let (candidates, approvals) = review
             .session
             .into_accepted_candidates_and_approvals(accepted_member_handles)?;
-        let promoted_member_handles =
-            super::snapshot::promote_accepted_incoming_members(&self.workspace, &candidates)?;
-        if promoted_member_handles.is_empty() {
+        super::snapshot::promote_accepted_incoming_members(&self.workspace, &candidates, promoted)?;
+        if promoted.is_empty() {
             self.ensure_post_promotion_snapshot()?;
         } else {
             self.refresh_post_promotion_snapshot()?;
         }
-        let trust_outcome = if approvals.is_empty() {
-            None
-        } else {
-            Some(self.apply_approvals(approvals)?)
-        };
-        Ok(RewrapPromotionOutcome {
-            promoted_member_handles,
-            trust_outcome,
-        })
+        if approvals.is_empty() {
+            return Ok(None);
+        }
+        self.apply_approvals(approvals).map(Some)
     }
 
     /// Persist caller-approved trust requests through this session's fixed home.

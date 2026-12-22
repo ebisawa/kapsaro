@@ -138,6 +138,32 @@ const JSON_ELEMENTS_DOCUMENT_OVERHEAD: usize = 2_000;
 pub const MAX_JSON_ELEMENTS: usize =
     MAX_WRAP_ITEMS * JSON_ELEMENTS_PER_WRAP_ITEM + JSON_ELEMENTS_DOCUMENT_OVERHEAD;
 
+/// Recipient-set approvals a trust store holds for a team of
+/// [`TRUST_STORE_TEAM_SIZE`] before old ones have to be purged.
+const TRUST_STORE_RECIPIENT_SETS: usize = 1_000;
+
+/// Recipients per approval that [`TRUST_STORE_RECIPIENT_SETS`] is counted for.
+const TRUST_STORE_TEAM_SIZE: usize = 50;
+
+/// JSON elements one recipient-set approval contributes besides its recipients.
+const JSON_ELEMENTS_PER_RECIPIENT_SET: usize = 13;
+
+/// JSON elements one recipient adds to an approval: its key ID, and the object
+/// that pairs the key ID with a member handle.
+const JSON_ELEMENTS_PER_SET_RECIPIENT: usize = 6;
+
+/// Element budget for a trust store's key approvals and its signature.
+const JSON_ELEMENTS_TRUST_STORE_OVERHEAD: usize = 37_000;
+
+/// Maximum number of JSON elements in a local trust store.
+///
+/// A trust store gains one record for every artifact the operator approves, so
+/// it outgrows [`MAX_JSON_ELEMENTS`], which is sized for one artifact, through
+/// ordinary use. Its budget is derived from the approvals it has to hold.
+pub const MAX_TRUST_STORE_JSON_ELEMENTS: usize = TRUST_STORE_RECIPIENT_SETS
+    * (JSON_ELEMENTS_PER_RECIPIENT_SET + TRUST_STORE_TEAM_SIZE * JSON_ELEMENTS_PER_SET_RECIPIENT)
+    + JSON_ELEMENTS_TRUST_STORE_OVERHEAD;
+
 /// Validate WRAP item count against the global DoS limit.
 pub fn validate_wrap_count(count: usize, context: &str) -> Result<()> {
     if count <= MAX_WRAP_ITEMS {

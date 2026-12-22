@@ -13,7 +13,9 @@ use crate::model::kv_enc::entry::KvEntryValue;
 use crate::model::kv_enc::header::{KvFileAlgorithm, KvHeader, KvWrap};
 use crate::model::signature::ArtifactSignature;
 use crate::model::wire::{algorithm, format};
-use crate::support::limits::{MAX_BASE64_TOKEN_LENGTH, MAX_WRAP_ITEMS, MAX_WRAP_TOKEN_LENGTH};
+use crate::support::limits::{
+    MAX_BASE64_TOKEN_LENGTH, MAX_JSON_ELEMENTS, MAX_WRAP_ITEMS, MAX_WRAP_TOKEN_LENGTH,
+};
 use crate::test_utils::keygen_helpers::{build_dummy_key_possession_proof, build_dummy_public_key};
 use uuid::Uuid;
 
@@ -763,5 +765,25 @@ fn test_parse_kv_tokens_reject_non_canonical_json() {
                 "{scene}: {name}"
             );
         }
+    }
+}
+
+/// The larger budget belongs to the trust store alone; other documents keep the
+/// one sized for a single artifact.
+#[test]
+fn test_parse_documents_besides_trust_store_keep_the_artifact_element_limit() {
+    let content = serde_json::json!({ "padding": vec![0; MAX_JSON_ELEMENTS] }).to_string();
+
+    let errors = [
+        parse_file_enc_str(&content, "file-enc").unwrap_err(),
+        parse_public_key_str(&content, "public key").unwrap_err(),
+    ];
+
+    for error in errors {
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("> {MAX_JSON_ELEMENTS})")),
+            "{message}"
+        );
     }
 }

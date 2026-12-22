@@ -1604,7 +1604,7 @@ thread_local! {
 }
 
 #[cfg(all(test, unix))]
-fn fail_next_parent_sync() {
+pub(crate) fn fail_next_parent_sync() {
     FAIL_NEXT_PARENT_SYNC.with(|flag| flag.set(true));
 }
 

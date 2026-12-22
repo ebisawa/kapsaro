@@ -12,7 +12,7 @@ use crate::model::trust_store::{
     TrustStoreProtected, TrustStoreSignature,
 };
 use crate::model::wire::format::LOCAL_TRUST_V1;
-use crate::support::limits::MAX_JSON_DEPTH;
+use crate::support::limits::{MAX_JSON_DEPTH, MAX_JSON_ELEMENTS, MAX_TRUST_STORE_JSON_ELEMENTS};
 use crate::support::warning::LocalStateWarningGuard;
 use crate::test_utils::{ensure_local_state_dir, local_state_temp_dir, save_local_state_file};
 use std::collections::BTreeMap;
@@ -460,4 +460,112 @@ fn test_save_trust_store_at_reports_a_completed_write_when_the_directory_turns_u
     let message = error.format_user_message();
     assert!(message.contains("was written"), "unexpected: {message}");
     assert!(path.exists(), "the document must stay on disk");
+}
+
+/// Elements `build_test_document_with_elements` spends outside the padding.
+const PADDED_DOCUMENT_BASE_ELEMENTS: usize = 42;
+
+/// A trust store padded through a key record's open metadata to hold exactly
+/// `elements` JSON elements.
+fn build_test_document_with_elements(owner: &str, elements: usize) -> TrustStoreDocument {
+    let mut document = build_test_document(owner);
+    document.protected.known_keys[0].extra.insert(
+        "padding".to_string(),
+        serde_json::Value::from(vec![0; elements - PADDED_DOCUMENT_BASE_ELEMENTS]),
+    );
+    document
+}
+
+fn save_document_at(
+    base_dir: &Path,
+    path: &Path,
+    document: &TrustStoreDocument,
+) -> crate::Result<()> {
+    let (base, trust_dir) = open_trust_directory(base_dir);
+    crate::support::fs::lock::with_exclusive_locked_directory(&trust_dir, |locked| {
+        save_trust_store_at(&base, locked, path, document)
+    })
+}
+
+#[test]
+fn test_load_trust_store_accepts_more_elements_than_one_artifact_may_hold() {
+    let dir = local_state_temp_dir();
+    let trust_dir = dir.path().join("trust");
+    let path = trust_dir.join("alice@example.com.json");
+    ensure_local_state_dir(&trust_dir);
+    let document = build_test_document_with_elements("alice@example.com", MAX_JSON_ELEMENTS + 1);
+    save_local_state_file(&path, serde_json::to_string_pretty(&document).unwrap());
+
+    let (base, opened_trust_dir) = open_trust_directory(dir.path());
+    let loaded = load_trust_store_snapshot(&base, &opened_trust_dir, &path)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(loaded.document, document);
+}
+
+/// The largest store a save accepts is one a load reads back.
+#[test]
+fn test_save_trust_store_at_the_element_limit_loads_back() {
+    let dir = local_state_temp_dir();
+    let trust_dir = dir.path().join("trust");
+    let path = trust_dir.join("alice@example.com.json");
+    ensure_local_state_dir(&trust_dir);
+    let document =
+        build_test_document_with_elements("alice@example.com", MAX_TRUST_STORE_JSON_ELEMENTS);
+
+    save_document_at(dir.path(), &path, &document).unwrap();
+
+    let (base, opened_trust_dir) = open_trust_directory(dir.path());
+    let loaded = load_trust_store_snapshot(&base, &opened_trust_dir, &path)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.document, document);
+}
+
+#[test]
+fn test_save_trust_store_past_the_element_limit_keeps_the_stored_file() {
+    let dir = local_state_temp_dir();
+    let trust_dir = dir.path().join("trust");
+    let path = trust_dir.join("alice@example.com.json");
+    ensure_local_state_dir(&trust_dir);
+    save_document_at(dir.path(), &path, &build_test_document("alice@example.com")).unwrap();
+    let stored = std::fs::read(&path).unwrap();
+    let oversized =
+        build_test_document_with_elements("alice@example.com", MAX_TRUST_STORE_JSON_ELEMENTS + 1);
+
+    let error = save_document_at(dir.path(), &path, &oversized).unwrap_err();
+
+    assert_eq!(error.kind(), crate::ErrorKind::InvalidOperation);
+    assert_eq!(error.recovery(), None);
+    let message = error.format_user_message();
+    assert!(message.contains("element count exceeds limit"), "{message}");
+    assert!(message.contains("trust recipients purge"), "{message}");
+    assert!(message.contains("trust recipients remove"), "{message}");
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+}
+
+#[test]
+fn test_save_trust_store_past_the_file_size_limit_keeps_the_stored_file() {
+    use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
+
+    let dir = local_state_temp_dir();
+    let trust_dir = dir.path().join("trust");
+    let path = trust_dir.join("alice@example.com.json");
+    ensure_local_state_dir(&trust_dir);
+    save_document_at(dir.path(), &path, &build_test_document("alice@example.com")).unwrap();
+    let stored = std::fs::read(&path).unwrap();
+    let mut oversized = build_test_document("alice@example.com");
+    oversized.protected.known_keys[0].extra.insert(
+        "padding".to_string(),
+        serde_json::Value::from("a".repeat(MAX_JSON_DOCUMENT_READ_SIZE)),
+    );
+
+    let error = save_document_at(dir.path(), &path, &oversized).unwrap_err();
+
+    assert_eq!(error.kind(), crate::ErrorKind::InvalidOperation);
+    assert!(error
+        .format_user_message()
+        .contains("exceeds maximum size limit"));
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
 }

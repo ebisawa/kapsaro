@@ -62,15 +62,19 @@ where
 /// the workspace path again here would let a path repointed between the review
 /// and the confirmation promote into another workspace, where the snapshots
 /// would be checked against documents nobody looked at.
+///
+/// Every member that became active is added to `promoted`, also when a later
+/// step fails, because the caller has to report them either way.
 pub fn promote_snapshotted_incoming_members_at<D>(
     workspace: &D,
     snapshots: &[IncomingMemberPromotionSnapshot],
-) -> Result<Vec<String>>
+    promoted: &mut Vec<String>,
+) -> Result<()>
 where
     D: DirectoryFd,
 {
     if snapshots.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
 
     // Ensure the members/ directory exists before attempting to lock it.
@@ -85,18 +89,15 @@ where
 
         // Checking the whole batch first narrows the window in which a batch can
         // be left half applied; it does not close it. A write or an unlink that
-        // fails partway through leaves the members before it promoted and the
-        // rest where they were. The lock rules out a competing command, so what
-        // remains is the filesystem itself failing, and rolling back would add
-        // its own way to fail on top of the failure being reported.
+        // fails partway through leaves the members before it promoted, possibly
+        // the one it failed on as well, and the rest where they were. The lock
+        // rules out a competing command, so what remains is the filesystem itself
+        // failing, and rolling back would add its own way to fail on top of the
+        // failure being reported.
         for snapshot in snapshots {
-            promote_snapshotted_member(&incoming_dir, &active_dir, snapshot)?;
+            promote_snapshotted_member(&incoming_dir, &active_dir, snapshot, promoted)?;
         }
-
-        Ok(snapshots
-            .iter()
-            .map(|snapshot| snapshot.member_handle.clone())
-            .collect())
+        Ok(())
     })
 }
 
@@ -160,19 +161,55 @@ fn promote_snapshotted_member(
     incoming_dir: &OpenDir,
     active_dir: &OpenDir,
     snapshot: &IncomingMemberPromotionSnapshot,
+    promoted: &mut Vec<String>,
 ) -> Result<()> {
     let file_name = member_file_name(&snapshot.member_handle);
-    match snapshot.destination {
+    let saved = match snapshot.destination {
         // A member new to active/ must not take over a name something else
         // created since the review, so the write refuses to replace an entry.
         PromotionDestinationState::Missing => {
-            save_text_noreplace_at(active_dir, &file_name, &snapshot.source_content)?
+            save_text_noreplace_at(active_dir, &file_name, &snapshot.source_content)
         }
         PromotionDestinationState::Present(_) => {
-            save_text_at(active_dir, &file_name, &snapshot.source_content)?
+            save_text_at(active_dir, &file_name, &snapshot.source_content)
         }
+    };
+    if let Err(error) = saved {
+        // The save can fail after its rename, while persisting the directory
+        // entry, and then the member is active all the same.
+        if !check_document_promoted(active_dir, &file_name, snapshot) {
+            return Err(error);
+        }
+        promoted.push(snapshot.member_handle.clone());
+        return Err(build_incoming_left_error(
+            incoming_dir,
+            &file_name,
+            error.format_user_message(),
+        ));
     }
+    promoted.push(snapshot.member_handle.clone());
     report_incoming_cleanup(incoming_dir, &file_name, &snapshot.member_handle)
+}
+
+fn check_document_promoted(
+    active_dir: &OpenDir,
+    file_name: &str,
+    snapshot: &IncomingMemberPromotionSnapshot,
+) -> bool {
+    load_destination_state(active_dir, file_name).is_ok_and(|state| {
+        state == PromotionDestinationState::Present(snapshot.source_content.clone().into_bytes())
+    })
+}
+
+/// Say how to continue when a promoted member's incoming document remains.
+///
+/// The same key then stands in both directories, which every later promotion
+/// refuses as a duplicate, so running the command again is not enough.
+fn build_incoming_left_error(incoming_dir: &OpenDir, file_name: &str, reason: &str) -> Error {
+    Error::build_io_error(format!(
+        "{reason}. Action: Delete {} before running kapsaro rewrap again.",
+        format_path_relative_to_cwd(&incoming_dir.path().join(file_name))
+    ))
 }
 
 /// Report what became of the incoming document the promotion cleaned up.
@@ -187,11 +224,15 @@ fn report_incoming_cleanup(
     member_handle: &str,
 ) -> Result<()> {
     let removed = remove_file_at(incoming_dir, file_name).map_err(|error| {
-        Error::build_io_error(format!(
-            "Failed to clean incoming member '{}': {}",
-            member_handle,
-            error.format_user_message()
-        ))
+        build_incoming_left_error(
+            incoming_dir,
+            file_name,
+            &format!(
+                "Failed to clean incoming member '{}': {}",
+                member_handle,
+                error.format_user_message()
+            ),
+        )
     })?;
     match removed {
         RemovedEntry::Persisted => Ok(()),

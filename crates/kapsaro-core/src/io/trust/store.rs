@@ -14,8 +14,9 @@ use crate::model::trust_store::TrustStoreDocument;
 use crate::support::fs::lock::{self, ExclusiveLockedDir, LockTargetDirectory};
 use crate::support::fs::permission::{collect_open_permission_violations, report_violations};
 use crate::support::fs::relative::{
-    is_write_staging_name, list_child_entries_at, ChildType, DirectoryFd,
+    is_write_staging_name, list_child_entries_at, save_text_restricted_at, ChildType, DirectoryFd,
 };
+use crate::support::json_limits::validate_trust_store_json_limits;
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
 use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
@@ -199,6 +200,10 @@ fn is_canonical_trust_store_name(name: &str) -> bool {
 /// as the trust directory, so a write is not told less than a read. The write
 /// goes ahead either way, so the operator gets the approval they asked for and
 /// is told that the directory holding it is open to others.
+///
+/// A document past the size a load accepts is refused before anything is written:
+/// every later command, the ones that remove approvals included, starts by
+/// loading the store, so publishing it would leave a reset as the only way out.
 pub(crate) fn save_trust_store_at(
     base: &dyn DirectoryFd,
     dir: &ExclusiveLockedDir<'_>,
@@ -209,9 +214,38 @@ pub(crate) fn save_trust_store_at(
     let permission_chain: [&dyn DirectoryFd; 2] = [base, dir];
     report_violations(collect_open_permission_violations(&permission_chain));
     enforce_test_save_allowed()?;
-    document_store::save_json_restricted_at(dir, document_store::file_name(path)?, document)?;
+    let content = document_store::serialize_document(document)?;
+    enforce_loadable_size(&content)?;
+    save_text_restricted_at(dir, document_store::file_name(path)?, &content)?;
     run_post_trust_store_save_hook();
     validate_trust_directory(dir).map_err(|error| build_post_save_validation_error(error, path))
+}
+
+/// Hold the exact text about to be stored to the limits a load applies.
+fn enforce_loadable_size(content: &str) -> Result<()> {
+    if content.len() > MAX_JSON_DOCUMENT_READ_SIZE {
+        return Err(build_store_full_error(&format!(
+            "Trust store exceeds maximum size limit ({} bytes > {} bytes)",
+            content.len(),
+            MAX_JSON_DOCUMENT_READ_SIZE
+        )));
+    }
+    validate_trust_store_json_limits(content.as_bytes())
+        .map_err(|error| build_store_full_error(error.format_user_message()))
+}
+
+/// Refuse a write that would outgrow the store.
+///
+/// This is an operation that cannot be done rather than a content failure. The
+/// stored approvals are intact, and a content failure would be answered with an
+/// offer to delete them.
+fn build_store_full_error(detail: &str) -> Error {
+    Error::build_invalid_operation_error(format!(
+        "Local trust store has no room for this change, so nothing was saved to it: {detail}. \
+         Action: Remove approvals you no longer need with \
+         kapsaro trust recipients purge --older-than <duration> or \
+         kapsaro trust recipients remove <sid>, then run the command again."
+    ))
 }
 
 // Test-only seam: runs once the document is on disk but before the re-check, so

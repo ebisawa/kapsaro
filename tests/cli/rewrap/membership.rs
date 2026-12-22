@@ -4,7 +4,8 @@
 use super::*;
 use crate::cli::common::{
     add_bob_to_incoming, assert_stderr_order, kapsaro_bin, run_command_with_pty,
-    run_command_with_pty_script, save_trust_store_signed_by_active_key, Fixture,
+    run_command_with_pty_script, save_trust_store_signed_by_active_key,
+    setup_unapproved_file_read_fixture, Fixture,
 };
 use crate::test_utils::{member_handle, setup_trust_store_for_workspace};
 use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
@@ -486,6 +487,47 @@ fn test_rewrap_rejected_member_set_reports_promotion_and_rerun_finishes() {
     assert!(
         recipients.contains(&serde_json::json!(BOB_MEMBER_HANDLE)),
         "{parsed:#}"
+    );
+}
+
+/// Bob signed a file for Alice and himself, and is no longer a member. What
+/// Alice accepts is the file her rewrap leaves behind, not the one Bob wrote.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_non_member_review_shows_the_resulting_recipients_and_signer() {
+    let fixture = setup_unapproved_file_read_fixture();
+    let active = fixture.workspace.join("members/active");
+    fs::remove_file(active.join(format!("{BOB_MEMBER_HANDLE}.json"))).unwrap();
+    let mut command = StdCommand::new(kapsaro_bin());
+    command
+        .args(["rewrap", "--allow-non-member", "--member-handle"])
+        .arg(ALICE_MEMBER_HANDLE)
+        .arg("--target")
+        .arg(&fixture.artifact_path)
+        .arg("--workspace")
+        .arg(&fixture.workspace)
+        .env("HOME", fixture.home.path())
+        .env("KAPSARO_HOME", fixture.home.path())
+        .env("KAPSARO_SSH_SIGNING_METHOD", "ssh-keygen")
+        .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_identity);
+
+    let result = run_command_with_pty(&mut command, "Accept this signed artifact once?", b"y\r");
+
+    assert!(result.status.success(), "{}", result.output);
+    let output = result.output.replace('\r', "");
+    assert!(
+        output.contains(&format!(
+            "Recipients after rewrap\n  - {ALICE_MEMBER_HANDLE}\n"
+        )),
+        "{output}"
+    );
+    assert!(
+        !output.contains(&format!("  - {BOB_MEMBER_HANDLE}")),
+        "{output}"
+    );
+    assert!(
+        output.contains("Rewrapping signs its content with your current key"),
+        "{output}"
     );
 }
 

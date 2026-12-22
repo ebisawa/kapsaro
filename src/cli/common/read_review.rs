@@ -29,7 +29,11 @@ pub(crate) fn accept_non_member(review: &mut ReadReview) -> Result<ReadAcceptanc
     let signer = review
         .non_member_signer()
         .ok_or_else(|| build_target_changed_error("non-member signer review disappeared"))?;
-    confirm_non_member(signer.candidate(), signer.recipient_handles())?;
+    confirm_non_member(
+        signer.candidate(),
+        signer.recipient_handles(),
+        NonMemberUse::Read,
+    )?;
     review.accept_non_member()
 }
 
@@ -37,15 +41,54 @@ pub(crate) fn accept_rewrap_non_member(review: &mut RewrapReview) -> Result<Rewr
     let signer = review
         .non_member_signer()
         .ok_or_else(|| build_target_changed_error("non-member signer review disappeared"))?;
-    confirm_non_member(signer.candidate(), signer.recipient_handles())?;
+    confirm_non_member(
+        signer.candidate(),
+        signer.recipient_handles(),
+        NonMemberUse::Rewrap,
+    )?;
     review.accept_non_member()
 }
 
-fn confirm_non_member(candidate: &KnownKeyReviewCandidate, handles: &[MemberHandle]) -> Result<()> {
+/// What accepting a non-member signer leads to, which decides what the review
+/// has to explain and whose handles its recipient list holds.
+#[derive(Clone, Copy)]
+enum NonMemberUse {
+    Read,
+    Rewrap,
+}
+
+impl NonMemberUse {
+    fn guidance(self) -> &'static [&'static str] {
+        match self {
+            Self::Read => &["Accept only if you intentionally want to read this artifact once."],
+            Self::Rewrap => &[
+                "Rewrapping signs its content with your current key, and it is then treated as",
+                "signed by you. Accept only if you have checked where the content came from.",
+            ],
+        }
+    }
+
+    fn recipients_heading(self) -> &'static str {
+        match self {
+            Self::Read => "Current recipients",
+            Self::Rewrap => "Recipients after rewrap",
+        }
+    }
+}
+
+fn confirm_non_member(
+    candidate: &KnownKeyReviewCandidate,
+    handles: &[MemberHandle],
+    purpose: NonMemberUse,
+) -> Result<()> {
     let recipients = handles.iter().map(ToString::to_string).collect::<Vec<_>>();
-    review_non_member_with_confirmation(candidate, &recipients, verify_github_candidate, || {
-        prompt_yes_no("Accept this signed artifact once?", false)
-    })?;
+    review_non_member_with_confirmation(
+        candidate,
+        &recipients,
+        purpose,
+        verify_github_candidate,
+        || prompt_yes_no("Accept this signed artifact once?", false),
+    )?;
     Ok(())
 }
 
@@ -235,6 +278,7 @@ where
 fn review_non_member_with_confirmation<VerifyOnline, Confirm>(
     candidate: &KnownKeyReviewCandidate,
     recipients: &[String],
+    purpose: NonMemberUse,
     verify_online: VerifyOnline,
     confirm: Confirm,
 ) -> Result<GitHubReview>
@@ -243,7 +287,7 @@ where
     Confirm: FnOnce() -> Result<bool>,
 {
     let verification = verify_optional_github(candidate, verify_online);
-    print_non_member_review(candidate, recipients.iter().cloned(), &verification);
+    print_non_member_review(candidate, recipients, purpose, &verification);
     if !confirm()? {
         return Err(build_rejected_error(
             "Non-member signer acceptance was rejected",
@@ -314,7 +358,8 @@ fn verify_github_candidate(candidate: &KnownKeyReviewCandidate) -> Result<Verifi
 
 fn print_non_member_review(
     candidate: &KnownKeyReviewCandidate,
-    recipients: impl Iterator<Item = String>,
+    recipients: &[String],
+    purpose: NonMemberUse,
     verification: &GitHubReview,
 ) {
     print_trust_review_line("Signer outside active members:");
@@ -322,15 +367,16 @@ fn print_non_member_review(
     print_trust_review_line(
         "This secret was signed by a key that is not in the current active member list.",
     );
-    print_trust_review_line("Accept only if you intentionally want to read this artifact once.");
+    for line in purpose.guidance() {
+        print_trust_review_line(line);
+    }
     print_trust_review_line("This decision will not save the signer key as trusted.");
     print_trust_review_line("");
     print_trust_review_line("Signer");
     print_candidate(candidate, verification);
-    let recipients = recipients.collect::<Vec<_>>();
     if !recipients.is_empty() {
         print_trust_review_line("");
-        print_trust_review_line("Current recipients");
+        print_trust_review_line(purpose.recipients_heading());
         for recipient in recipients {
             print_trust_review_line(&format!("  - {recipient}"));
         }

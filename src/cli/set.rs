@@ -141,7 +141,7 @@ fn set_entry(
         |trust_plan| {
             let entry = KvInputEntry::new(key.to_string(), copy_set_value(&value));
             set_kv_command_with_recipient_set_confirmation(trust_plan, vec![entry], |outcome, _| {
-                confirm_recipient_set_approval(outcome)
+                confirm_recipient_set_approval(trust_plan.target_path(), outcome)
             })
         },
     )

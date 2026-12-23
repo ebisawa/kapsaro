@@ -7,6 +7,7 @@ use crate::cli::common::output::text::layout;
 use crate::cli::common::output::trust::review::{
     format_candidate_review_lines, format_github_verification, print_trust_review_line,
 };
+use crate::cli::common::presentation::format_path_relative_to_cwd;
 use crate::cli::common::prompt::prompt_yes_no;
 use console::Style;
 use kapsaro_core::api::key::format_kid_display_lossy;
@@ -17,6 +18,7 @@ use kapsaro_core::api::trust::enforcement::{
 use kapsaro_core::api::trust::{ArtifactRecipientTrustOutcome, TrustApprovalCandidate};
 use kapsaro_core::Result;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 mod recovery;
 
@@ -59,14 +61,16 @@ pub(crate) fn confirm_recipient_approvals(
     Ok(approved)
 }
 
+/// Ask whether the members `target` will be shared with are the expected ones.
 pub(crate) fn confirm_recipient_set_approval(
+    target: &Path,
     outcome: &ArtifactRecipientTrustOutcome,
 ) -> Result<bool> {
     let ArtifactRecipientTrustOutcome::NeedsManualApproval(review) = outcome else {
         return Ok(true);
     };
 
-    for line in format_recipient_set_review_lines(review) {
+    for line in format_recipient_set_review_lines(target, review) {
         print_trust_review_line(&line);
     }
     prompt_yes_no(&recipient_set_review_prompt(review), false)
@@ -190,36 +194,44 @@ pub(crate) fn format_key_approval_review_lines(intro: &str) -> Vec<String> {
     ]
 }
 
-fn format_recipient_set_review_lines(review: &ArtifactRecipientSetReview) -> Vec<String> {
+fn format_recipient_set_review_lines(
+    target: &Path,
+    review: &ArtifactRecipientSetReview,
+) -> Vec<String> {
     let approved = review
         .approved_snapshot()
         .map(|snapshot| build_recipient_rows(&snapshot));
     format_recipient_set_member_review_lines(
+        target,
         &build_recipient_rows(&review.current_snapshot()),
         approved.as_deref(),
     )
 }
 
-/// Recipient-set review body shared by the write, read, and rewrap paths.
+/// Recipient-set review body shared by the write and rewrap paths.
 ///
 /// A set that was approved before is shown as the change against it, so the
 /// operator decides on the members it adds and removes. A first review has no
-/// such set and lists the current members instead.
+/// such set and lists the current members instead. The approval belongs to one
+/// artifact, and a run can ask about several, so each review names its own.
 pub(crate) fn format_recipient_set_member_review_lines(
+    target: &Path,
     current: &[ArtifactRecipientReviewRow],
     approved: Option<&[ArtifactRecipientReviewRow]>,
 ) -> Vec<String> {
-    let Some(approved) = approved else {
-        let mut lines = recipient_set_review_intro(false);
-        lines.push("Current members".to_string());
-        lines.extend(format_recipient_lines(current));
-        return lines;
-    };
-    let mut lines = recipient_set_review_intro(true);
-    lines.push("Member changes".to_string());
-    lines.extend(format_recipient_diff_rows(&build_recipient_diff_rows(
-        current, approved,
-    )));
+    let mut lines = recipient_set_review_intro(approved.is_some());
+    lines.extend(format_review_target_lines(target));
+    match approved {
+        None => {
+            lines.push("Current members".to_string());
+            lines.extend(format_recipient_lines(current));
+        }
+        Some(approved) => {
+            lines.push("Member changes".to_string());
+            let changes = build_recipient_diff_rows(current, approved);
+            lines.extend(format_recipient_diff_rows(&changes));
+        }
+    }
     lines
 }
 
@@ -248,6 +260,14 @@ fn recipient_set_review_intro(changed: bool) -> Vec<String> {
     }
     lines.push(String::new());
     lines
+}
+
+/// Someone else may have named the file, as with the ones a rewrap finds in the
+/// repository, so what a terminal would act on is spelled out before the
+/// question it is shown with.
+pub(crate) fn format_review_target_lines(target: &Path) -> [String; 3] {
+    let name = layout::escape_field(&format_path_relative_to_cwd(target));
+    ["File".to_string(), format!("  {name}"), String::new()]
 }
 
 fn style_changed_message(message: &str) -> String {

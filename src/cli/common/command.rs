@@ -287,10 +287,10 @@ fn format_recipient_trust(outcome: &RecipientTrustOutcome) -> &'static str {
     }
 }
 
-/// What the suite warnings call an artifact that is written to standard output.
+/// What the warnings and reviews call an artifact that is written to standard output.
 const STDOUT_ARTIFACT_LABEL: &str = "standard output";
 
-/// An encryption together with the name its output goes by in the warnings.
+/// An encryption together with the name its output goes by in the warnings and reviews.
 pub(crate) struct EncryptCommandPlan<'a, 'b> {
     command: &'a EncryptFileCommand<'b>,
     output_path: Option<&'a Path>,
@@ -303,6 +303,11 @@ impl<'a, 'b> EncryptCommandPlan<'a, 'b> {
             output_path,
         }
     }
+
+    /// The file the encryption is written to, or the name standard output goes by.
+    pub(crate) fn target_path(&self) -> &Path {
+        self.output_path.unwrap_or(Path::new(STDOUT_ARTIFACT_LABEL))
+    }
 }
 
 impl WriteCommandPlan for EncryptCommandPlan<'_, '_> {
@@ -312,11 +317,7 @@ impl WriteCommandPlan for EncryptCommandPlan<'_, '_> {
 
     fn warnings(&self) -> Vec<String> {
         let mut warnings = self.command.warnings.clone();
-        warnings.extend(
-            self.command
-                .suite_notice
-                .warnings(self.output_path.unwrap_or(Path::new(STDOUT_ARTIFACT_LABEL))),
-        );
+        warnings.extend(self.command.suite_notice.warnings(self.target_path()));
         warnings
     }
 

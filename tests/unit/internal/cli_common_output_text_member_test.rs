@@ -219,6 +219,43 @@ fn test_format_member_verification_results_marks_each_outcome() {
     );
 }
 
+/// The handle of a file that failed to verify is its file name, so it can hold
+/// anything a file name can.
+#[test]
+#[serial]
+fn test_format_member_verification_results_escapes_handle_and_message() {
+    let _guard = StdoutColorGuard::new(false);
+    let view = MemberVerificationResultsView {
+        results: vec![MemberVerificationItemView {
+            member_handle: "x\u{1b}[2K\n\u{2713} bob",
+            status: OnlineVerificationStatus::Failed,
+            message: "bad \u{202e}name\r",
+            fingerprint: None,
+            matched_key_id: None,
+        }],
+    };
+
+    assert_eq!(
+        format_member_verification_results_lines(&view)[0],
+        "\u{2717} x?[2K\\n\u{2713} bob: bad ?name\\r"
+    );
+}
+
+#[test]
+#[serial]
+fn test_format_member_approval_results_escapes_handle_and_message() {
+    let _guard = StdoutColorGuard::new(false);
+    let result = build_member_approval_item_view("x\u{1b}[2K\ny", "bad \u{202e}name");
+    let view = MemberApprovalResultsView {
+        results: vec![result],
+    };
+
+    let lines = format_member_approval_results_lines(&view);
+
+    assert!(lines[0].ends_with(" x?[2K\\ny: bad ?name"), "{}", lines[0]);
+    assert_eq!(lines[1], "  member handle      x?[2K\\ny");
+}
+
 #[test]
 #[serial]
 fn test_format_member_approval_results_keeps_long_handle_and_message_inline() {

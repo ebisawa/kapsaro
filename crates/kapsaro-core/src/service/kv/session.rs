@@ -13,7 +13,7 @@ use crate::service::kv::core::resolve_kv_store_file_name;
 use crate::service::workspace::WorkspaceWriteCapabilities;
 use crate::support::fs::relative::DirectoryFd;
 use crate::support::limits::resolve_encrypted_artifact_read_limit;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 /// Label the KV target carries in messages about a review that no longer holds.
@@ -100,7 +100,7 @@ pub(super) fn capture_reviewed_target(
     if reviewed.content().is_none() && !allow_missing {
         return Err(Error::build_config_error(format!(
             "File not found: {}",
-            target.file_path.display()
+            format_finding_path(&target.file_path)
         )));
     }
     Ok(reviewed)
@@ -114,7 +114,7 @@ pub(super) fn reviewed_kv_content(
     reviewed.content().map(|content| {
         KvEncContent::new_unchecked_with_source(
             content.to_string(),
-            format_path_relative_to_cwd(&target.file_path),
+            format_finding_path(&target.file_path),
         )
     })
 }

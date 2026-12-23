@@ -14,7 +14,7 @@ use crate::support::fs::relative::{
     format_unreplaceable_child_type, optional_child_type_at, save_text_at, ChildType, DirectoryFd,
     OpenDir,
 };
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::sync::Arc;
 
@@ -199,7 +199,7 @@ fn enforce_replaceable_child_type(
     Err(Error::build_invalid_operation_error(format!(
         "refusing to replace {} standing where a member document belongs: {}",
         description,
-        format_path_relative_to_cwd(&dir.path().join(file_name))
+        format_finding_path(&dir.path().join(file_name))
     )))
 }
 

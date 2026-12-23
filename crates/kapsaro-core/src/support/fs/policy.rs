@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::support::path::{format_path_relative_to_cwd, path_or_current_dir};
+use crate::support::path::{format_finding_path, path_or_current_dir};
 use crate::{Error, Result};
 
 use super::relative::{ensure_child_dir_at, open_dir_nofollow, DirectoryScope};
@@ -87,7 +87,7 @@ pub(crate) fn enforce_path_not_symlink(
 ) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => Err(
-            Error::build_invalid_operation_error(message(format_path_relative_to_cwd(path))),
+            Error::build_invalid_operation_error(message(format_finding_path(path))),
         ),
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -143,7 +143,7 @@ fn inspect_directory_error(path: &Path, e: std::io::Error) -> Error {
     Error::build_io_error_with_source(
         format!(
             "Failed to inspect directory {}: {}",
-            format_path_relative_to_cwd(path),
+            format_finding_path(path),
             e
         ),
         e,
@@ -161,21 +161,21 @@ fn creation_root_error(path: &Path, error: Error) -> Error {
 fn resolve_directory_error(path: &Path) -> Error {
     Error::build_io_error(format!(
         "Failed to resolve directory ancestry for {}",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     ))
 }
 
 fn symlink_directory_message(path: &Path) -> String {
     format!(
         "refusing to create directory through symlink: {}",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )
 }
 
 fn non_directory_message(path: &Path) -> String {
     format!(
         "Failed to create directory {}: existing path is not a directory",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )
 }
 

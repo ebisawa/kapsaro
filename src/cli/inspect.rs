@@ -14,7 +14,7 @@ use crate::cli::common::output::json::print_json_output;
 use crate::cli::common::output::text::inspect::{
     build_inspect_output, format_inspect_output, print_inspect_banner,
 };
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use crate::cli::options::OutputOptions;
 use kapsaro_core::api::inspect::inspect_file;
 use kapsaro_core::Result;
@@ -35,7 +35,7 @@ pub(crate) fn run(args: InspectArgs) -> Result<()> {
     if args.common.json.json {
         print_json_output(&build_inspect_view(&inspected.metadata))?;
     } else {
-        print_inspect_banner(&format_path_relative_to_cwd(&args.input));
+        print_inspect_banner(&format_path_for_text(&args.input));
         let output = build_inspect_output(&inspected.metadata);
         print!("{}", format_inspect_output(&output));
     }

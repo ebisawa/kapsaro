@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::format::content::{FileEncContent, KvEncContent};
 use crate::support::fs::atomic::save_text;
 use crate::support::fs::load_text_with_limit;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::Result;
 
 pub(super) trait ArtifactContent: Clone {
@@ -111,7 +111,7 @@ where
     pub(super) fn load(path: impl AsRef<Path>, policy: ArtifactLoadPolicy) -> Result<Self> {
         let path = path.as_ref();
         let content = load_text_with_limit(path, policy.max_bytes, policy.read_subject)?;
-        Self::parse_with_source(content, format_path_relative_to_cwd(path))
+        Self::parse_with_source(content, format_finding_path(path))
     }
 
     pub(super) fn load_reader(

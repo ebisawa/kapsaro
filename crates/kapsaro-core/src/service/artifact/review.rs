@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::support::fs::relative::{self, open_dir_identity, DirectoryFd, OpenDir};
 use crate::support::fs::snapshot::TextFileSnapshot;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 /// A text file held open exactly as the operator reviewed it, together with the
@@ -32,7 +32,7 @@ impl ReviewedTextFile {
         if snapshot.content().is_none() {
             return Err(Error::build_not_found_error(format!(
                 "Failed to read file {}: no such file",
-                format_path_relative_to_cwd(snapshot.path())
+                format_finding_path(snapshot.path())
             )));
         }
         Ok(Self::from_snapshot(snapshot, subject_label, max_bytes))
@@ -161,7 +161,11 @@ impl ReviewedTextFile {
     }
 
     fn subject_display(&self) -> String {
-        format!("{} '{}'", self.subject_label, self.path().display())
+        format!(
+            "{} '{}'",
+            self.subject_label,
+            format_finding_path(self.path())
+        )
     }
 }
 

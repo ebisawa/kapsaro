@@ -10,7 +10,7 @@ use crate::feature::member::verification::{
 use crate::io::workspace::members::{open_member_documents_at, MemberDocuments, MemberStatus};
 use crate::model::identity::MemberHandle;
 use crate::service::workspace::WorkspaceAccess;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::Error;
 use crate::Result;
 
@@ -45,7 +45,7 @@ pub fn load_member_show_result(
         let documents = open_member_documents_at(workspace.directory(), status)?;
         if documents.names().contains(&name) {
             let public_key = documents.load(&name)?;
-            let source_name = format_path_relative_to_cwd(&documents.document_path(&name));
+            let source_name = format_finding_path(&documents.document_path(&name));
             let verified =
                 verify_member_public_key_file(&public_key, Some(member_handle), &source_name)?;
             return Ok(MemberShowResult {
@@ -66,7 +66,7 @@ fn collect_member_entries(
     let mut entries = Vec::new();
     for name in documents.names() {
         let member_path = documents.document_path(name);
-        let source_name = format_path_relative_to_cwd(&member_path);
+        let source_name = format_finding_path(&member_path);
         let expected_member_handle = derive_member_handle_from_path(&member_path);
         let result = documents.load(name).and_then(|public_key| {
             verify_member_public_key_file(&public_key, Some(&expected_member_handle), &source_name)
@@ -75,8 +75,7 @@ fn collect_member_entries(
             Ok(verified) => entries.push(build_member_list_entry(verified.public_key)?),
             Err(error) => warnings.push(format!(
                 "Skipping invalid member file {}: {}",
-                format_path_relative_to_cwd(&member_path),
-                error
+                source_name, error
             )),
         }
     }

@@ -18,7 +18,10 @@ pub(crate) fn print_rewrap_batch_outcome(outcome: &RewrapBatchView) {
 fn format_rewrap_batch_outcome_lines(outcome: &RewrapBatchView) -> Vec<String> {
     let mut lines = Vec::new();
     for file in &outcome.processed_files {
-        lines.extend(layout::format_value_lines("Rewrapped: ", file));
+        lines.extend(layout::format_value_lines(
+            "Rewrapped: ",
+            &layout::escape_field(file),
+        ));
     }
     for file in &outcome.failed_files {
         lines.extend(format_rewrap_failure_lines(file));
@@ -37,7 +40,11 @@ fn format_rewrap_failure_lines(
 ) -> Vec<String> {
     layout::format_value_lines(
         "Error processing ",
-        &format!("{}: {}", file.path, file.error),
+        &format!(
+            "{}: {}",
+            layout::escape_field(&file.path),
+            layout::escape_message(&file.error)
+        ),
     )
     .into_iter()
     .map(|line| format_stderr_error_message(&line))

@@ -8,6 +8,7 @@ mod output;
 
 use crate::cli::common::command::require_member_handle;
 use crate::cli::common::context::CliContext;
+use crate::cli::common::output::text::layout::escape_field;
 use crate::cli::common::output::text::print_warning_line;
 use crate::cli::common::output::text::registration::print_init_noop_summary;
 use crate::cli::common::presentation::tty;
@@ -73,7 +74,7 @@ fn run_existing_init(
             if init_workspace.state == InitWorkspaceState::CompleteStructure {
                 eprintln!(
                     "Completed workspace structure: {}",
-                    workspace.path().display()
+                    escape_field(&workspace.path().display().to_string())
                 );
             }
             print_init_noop_summary(&init_workspace.workspace_path);
@@ -93,7 +94,7 @@ fn validate_registration_workspace(
             .ok_or_else(|| {
                 Error::build_not_found_error(format!(
                     "Workspace does not exist: {}. Initialize it before joining.",
-                    workspace.path().display()
+                    escape_field(&workspace.path().display().to_string())
                 ))
             })?
             .validate()?;

@@ -27,7 +27,7 @@ use crate::service::artifact::verified::{
 };
 use crate::service::artifact_text::{ArtifactLoadPolicy, ArtifactText};
 use crate::support::fs::relative::{load_text_with_limit_at, DirectoryFd};
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::support::warning::push_unique_warning;
 use crate::Result;
 
@@ -103,7 +103,7 @@ impl FileEncArtifact {
             FILE_ENC_LOAD_POLICY.max_bytes(),
             FILE_ENC_LOAD_POLICY.read_subject(),
         )?;
-        let source_name = format_path_relative_to_cwd(&dir.path().join(name));
+        let source_name = format_finding_path(&dir.path().join(name));
         FileEncContent::detect_with_source(content, source_name)
             .map(|content| Self::from_text(ArtifactText::from_content(content)))
     }

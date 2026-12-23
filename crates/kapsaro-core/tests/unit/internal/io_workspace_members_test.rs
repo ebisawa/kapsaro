@@ -82,6 +82,29 @@ fn test_load_verified_member_file_rejects_mismatched_stem() {
     );
 }
 
+/// Whoever can push may have named the file, so its name stays on the line of
+/// the message it is quoted in.
+#[test]
+fn test_load_verified_member_file_spells_out_control_characters_in_a_mismatched_stem() {
+    let (_temp_dir, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE]);
+    let members_dir = workspace_dir.join("members/active");
+    let renamed = members_dir.join("x\u{1b}[2K\nReason: forged.json");
+    fs::rename(
+        members_dir.join(format!("{ALICE_MEMBER_HANDLE}.json")),
+        &renamed,
+    )
+    .unwrap();
+
+    let error = load_verified_member_file_from_path(&renamed).unwrap_err();
+
+    assert_eq!(
+        error.format_user_message(),
+        format!(
+            "Member handle mismatch: file 'x?[2K\\nReason: forged' contains '{ALICE_MEMBER_HANDLE}'"
+        )
+    );
+}
+
 #[test]
 fn test_load_active_member_files_rejects_mismatched_stem_in_bulk() {
     let (temp_dir, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE]);

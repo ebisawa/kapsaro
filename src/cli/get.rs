@@ -8,7 +8,7 @@ use clap::Args;
 use crate::cli::common::command::ReadCommandLabels;
 use crate::cli::common::kv_read::{KvReadSession, NonMemberReviewMode};
 use crate::cli::common::output::kv::{print_kv_read_result, KvReadResult};
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use crate::cli::options::{
     AllowExpiredKeyOption, AllowNonMemberOption, KvStoreNameOption, MemberHandleOption,
     SigningOutputOptions,
@@ -87,7 +87,7 @@ fn annotate_missing_key_error(error: Error, input_path: &std::path::Path, key: &
     Error::build_not_found_error(format!(
         "{} in {}",
         error.format_user_message(),
-        format_path_relative_to_cwd(input_path)
+        format_path_for_text(input_path)
     ))
 }
 

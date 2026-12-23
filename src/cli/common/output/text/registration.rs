@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::LineTarget;
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use kapsaro_core::api::registration::types::RegistrationMode;
 
 pub(crate) fn print_created_workspace_summary(workspace_path: &Path) {
@@ -39,7 +39,7 @@ pub(crate) fn print_registration_next_steps(mode: RegistrationMode, is_new_works
 }
 
 fn format_workspace_display(path: &Path) -> String {
-    format!("{}/", format_path_relative_to_cwd(path))
+    format!("{}/", format_path_for_text(path))
 }
 
 fn format_created_workspace_summary_lines(workspace_path: &Path) -> Vec<String> {

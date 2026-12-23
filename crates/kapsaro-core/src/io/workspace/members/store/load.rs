@@ -13,9 +13,10 @@ use super::super::paths::{
 use super::super::paths::{open_member_document_parent, open_optional_members_dir};
 use crate::format::schema::document::parse_public_key_str;
 use crate::model::public_key::PublicKey;
+use crate::support::display::sanitize_display_field;
 use crate::support::fs::relative::{self, ChildType, DirectoryFd, OpenDir};
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -205,7 +206,7 @@ impl MemberDocuments {
         self.dir.as_ref().ok_or_else(|| {
             Error::build_not_found_error(format!(
                 "Member directory is not present: {}",
-                format_path_relative_to_cwd(&self.dir_path)
+                format_finding_path(&self.dir_path)
             ))
         })
     }
@@ -300,7 +301,7 @@ where
     D: DirectoryFd,
 {
     let source_path = dir.path().join(name);
-    let source_name = format_path_relative_to_cwd(&source_path);
+    let source_name = format_finding_path(&source_path);
     let content = relative::load_text_with_limit_at(
         dir,
         name,
@@ -364,13 +365,14 @@ where
         .ok_or_else(|| {
             Error::build_invalid_argument_error(format!(
                 "Member file has no readable stem: {}",
-                format_path_relative_to_cwd(&dir.path().join(name))
+                format_finding_path(&dir.path().join(name))
             ))
         })?;
     if stem != public_key.protected.subject_handle {
         return Err(Error::build_invalid_argument_error(format!(
             "Member handle mismatch: file '{}' contains '{}'",
-            stem, public_key.protected.subject_handle
+            sanitize_display_field(stem),
+            public_key.protected.subject_handle
         )));
     }
     Ok(())

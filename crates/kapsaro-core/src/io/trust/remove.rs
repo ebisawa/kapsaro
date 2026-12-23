@@ -11,7 +11,7 @@ use crate::support::fs::removal::{
 #[cfg(test)]
 pub(crate) use crate::support::fs::removal::{set_post_quarantine_hook, set_pre_quarantine_hook};
 use crate::support::fs::snapshot::RegularFileSnapshot;
-use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, Result};
 use std::path::Path;
@@ -152,7 +152,7 @@ fn build_restoration_error<D: DirectoryFd>(
 fn build_quarantine_failed_error(path: &Path, error: &Error) -> Error {
     Error::build_io_error(format!(
         "Local trust store '{}' could not be moved aside for deletion: {}. Nothing was deleted.",
-        format_path_relative_to_cwd(path),
+        format_finding_path(path),
         error.format_user_message()
     ))
 }
@@ -162,7 +162,7 @@ fn format_removal_target_replaced(path: &Path, reason: &str) -> String {
     format!(
         "Local trust store '{}' changed since reset confirmation and must be reviewed again: \
          {reason}",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )
 }
 
@@ -191,7 +191,7 @@ where
 fn build_confirmation_changed_error(path: &Path) -> Error {
     Error::build_invalid_operation_error(format!(
         "Local trust store '{}' changed since reset confirmation and must be reviewed again.",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     ))
 }
 
@@ -215,7 +215,7 @@ where
         "Local trust store '{}' was moved aside for deletion but the deletion did not land: {}. It \
          still holds the approvals the reset would have discarded and is at {}; remove that entry \
          to finish the reset, or rename it to '{file_name}' to keep them.",
-        format_path_relative_to_cwd(path),
+        format_finding_path(path),
         error.format_user_message(),
         format_finding_path(&locked_trust_dir.path().join(quarantine))
     ))

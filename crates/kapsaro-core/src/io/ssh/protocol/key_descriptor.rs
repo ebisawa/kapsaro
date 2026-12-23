@@ -10,7 +10,7 @@
 //! reaches them through the `cli-test-support` allow-list. Without that feature
 //! the crate has no caller for them, so dead_code is allowed in that build only.
 
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,7 @@ impl SshKeyDescriptor {
                  Reason: public key was provided.\n\
                  Provided public key: {}\n\
                  Action: Use the key file without the .pub extension.",
-                format_path_relative_to_cwd(&pubk.path)
+                format_finding_path(&pubk.path)
             ))),
         }
     }
@@ -116,7 +116,7 @@ impl SshKeyDescriptor {
             Self::PrivateKey(privk) => Err(Error::build_invalid_operation_error(format!(
                 "Operation requires a public key, but a private key was provided: {}\n\
                     Hint: Use the public key file (with .pub extension) for this operation.",
-                format_path_relative_to_cwd(&privk.path)
+                format_finding_path(&privk.path)
             ))),
         }
     }

@@ -15,7 +15,7 @@ use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::fs::read::FileReader;
 use crate::support::fs::relative::{open_child_dir, open_dir_identity, OpenDir};
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 use super::artifact::verified::{ReadableEncArtifact, VerifiedEncArtifact};
@@ -229,7 +229,7 @@ impl<'a> WorkspaceReadSession<'a> {
         Ok(FileReadTarget {
             source: ReadSource::File {
                 file: input.file().clone(),
-                source_name: format_path_relative_to_cwd(input.path()),
+                source_name: format_finding_path(input.path()),
             },
         })
     }

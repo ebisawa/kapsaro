@@ -32,6 +32,22 @@ fn test_format_error_line_adds_ansi_color_when_stderr_colors_enabled() {
 
 #[test]
 #[serial]
+fn test_format_error_line_replaces_control_characters_in_every_line() {
+    let _guard = StderrColorGuard::new(false);
+    let error = Error::build_invalid_argument_error(
+        "broken \u{1b}[2K\rinput\nmore \u{202e}text\nReason: bad \u{1b}[1mname",
+    );
+
+    let rendered = format_error_line(&error);
+
+    assert_eq!(
+        rendered,
+        "Error: broken ?[2K\\rinput\n       more ?text\nReason: bad ?[1mname"
+    );
+}
+
+#[test]
+#[serial]
 fn test_format_error_line_keeps_detail_block_plain_when_colored() {
     let _guard = StderrColorGuard::new(true);
     let error = Error::build_invalid_operation_error(

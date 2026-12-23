@@ -787,3 +787,20 @@ fn test_parse_documents_besides_trust_store_keep_the_artifact_element_limit() {
         );
     }
 }
+
+/// A member name comes from whoever wrote the document, so an error that quotes
+/// it spells its line breaks out instead of letting it add a line.
+#[test]
+fn test_parse_errors_spell_out_line_breaks_in_a_quoted_member_name() {
+    let mut unexpected = build_file_enc_document();
+    unexpected["protected"]["x\nReason: forged"] = serde_json::json!(1);
+    let duplicate = r#"{"x\nReason: forged": 1, "x\nReason: forged": 2}"#;
+
+    for document in [unexpected.to_string(), duplicate.to_string()] {
+        let error = parse_file_enc_str(&document, "inline file-enc").unwrap_err();
+        let message = error.format_user_message();
+
+        assert!(message.contains("x\\nReason: forged"), "got: {message}");
+        assert!(!message.contains("\nReason: forged"), "got: {message}");
+    }
+}

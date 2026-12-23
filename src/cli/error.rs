@@ -41,7 +41,7 @@ pub(crate) fn format_stderr_error_message(message: &str) -> String {
 }
 
 fn format_error_line(error: &Error) -> String {
-    let lines = format_error_message_lines(error.format_user_message());
+    let lines = format_error_message_lines(&layout::escape_message(error.format_user_message()));
     format_stderr_error_lines(lines).join("\n")
 }
 

@@ -7,7 +7,8 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::output::text::layout::escape_field;
+use crate::cli::common::presentation::{format_path_for_text, format_path_relative_to_cwd};
 use crate::cli::common::prompt::confirm_destructive_action;
 use kapsaro_core::api::file::{save_decrypted_bytes, save_encrypted_text, FileOutputTarget};
 use kapsaro_core::{Error, Result};
@@ -54,13 +55,13 @@ fn extract_input_filename(input_path: &Path) -> Result<&str> {
         .ok_or_else(|| {
             Error::build_invalid_argument_error(format!(
                 "Cannot derive filename from input path: {}",
-                format_path_relative_to_cwd(input_path)
+                format_path_for_text(input_path)
             ))
         })?;
     if input_filename.chars().any(|c| c.is_control()) {
         return Err(Error::build_invalid_argument_error(format!(
             "Invalid input filename: {}",
-            input_filename
+            escape_field(input_filename)
         )));
     }
     Ok(input_filename)
@@ -139,7 +140,7 @@ fn print_output_notice(label: &str, output_path: &Path, quiet: bool) {
 
 fn format_output_notice_lines(label: &str, output_path: &Path) -> Vec<String> {
     let prefix = format!("{label}: ");
-    let display_path = format_path_relative_to_cwd(output_path);
+    let display_path = format_path_for_text(output_path);
     vec![format!("{prefix}{display_path}")]
 }
 

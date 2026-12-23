@@ -7,7 +7,7 @@ use crate::cli::common::output::text::layout;
 use crate::cli::common::output::trust::review::{
     format_candidate_review_lines, format_github_verification, print_trust_review_line,
 };
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use crate::cli::common::prompt::prompt_yes_no;
 use console::Style;
 use kapsaro_core::api::key::format_kid_display_lossy;
@@ -207,7 +207,7 @@ fn recipient_set_review_intro(changed: bool) -> Vec<String> {
 /// repository, so what a terminal would act on is spelled out before the
 /// question it is shown with.
 pub(crate) fn format_review_target_lines(target: &Path) -> [String; 3] {
-    let name = layout::escape_field(&format_path_relative_to_cwd(target));
+    let name = format_path_for_text(target);
     ["File".to_string(), format!("  {name}"), String::new()]
 }
 

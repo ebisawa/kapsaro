@@ -10,7 +10,7 @@ use crate::support::limits::{
     DIRECTORY_LOCK_ACQUIRE_TIMEOUT, DIRECTORY_LOCK_RETRY_MAX_INTERVAL,
     DIRECTORY_LOCK_RETRY_MIN_INTERVAL,
 };
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 #[cfg(unix)]
 use std::cell::RefCell;
@@ -153,7 +153,7 @@ fn lock_failure(path: &Path, error: Errno) -> Error {
     Error::build_io_error_with_source(
         format!(
             "Failed to lock directory {}: {}",
-            format_path_relative_to_cwd(path),
+            format_finding_path(path),
             source
         ),
         source,
@@ -163,22 +163,22 @@ fn lock_failure(path: &Path, error: Errno) -> Error {
 fn format_lock_contention(path: &Path) -> String {
     format!(
         "Waiting for the lock on {} to be released",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )
 }
 
 fn nested_lock_error(path: &Path, held: &Path) -> Error {
     Error::build_invalid_operation_error(format!(
         "refusing to lock {} while {} is already locked on this thread: nested directory locks are not allowed",
-        format_path_relative_to_cwd(path),
-        format_path_relative_to_cwd(held)
+        format_finding_path(path),
+        format_finding_path(held)
     ))
 }
 
 fn lock_timeout(path: &Path) -> Error {
     Error::build_io_error(format!(
         "Gave up waiting for the lock on {} after {} seconds; run the command again after the other kapsaro writer finishes",
-        format_path_relative_to_cwd(path),
+        format_finding_path(path),
         DIRECTORY_LOCK_ACQUIRE_TIMEOUT.as_secs()
     ))
 }

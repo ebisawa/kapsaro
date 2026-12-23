@@ -16,7 +16,7 @@ use crate::support::fs::relative::{
     remove_file_at, save_text_at, save_text_noreplace_at, DirectoryFd, OpenDir, RemovedEntry,
 };
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, Result};
 
@@ -146,7 +146,7 @@ where
     if !regular_file_exists_at(dir, file_name)? {
         return Ok(PromotionDestinationState::Missing);
     }
-    let display = format_path_relative_to_cwd(&dir.path().join(file_name));
+    let display = format_finding_path(&dir.path().join(file_name));
     let mut file = open_regular_file_at(dir, file_name)?;
     let bytes = load_capped_bytes(
         &mut file,
@@ -208,7 +208,7 @@ fn check_document_promoted(
 fn build_incoming_left_error(incoming_dir: &OpenDir, file_name: &str, reason: &str) -> Error {
     Error::build_io_error(format!(
         "{reason}. Action: Delete {} before running kapsaro rewrap again.",
-        format_path_relative_to_cwd(&incoming_dir.path().join(file_name))
+        format_finding_path(&incoming_dir.path().join(file_name))
     ))
 }
 

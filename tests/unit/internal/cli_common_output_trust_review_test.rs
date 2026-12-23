@@ -160,3 +160,16 @@ fn test_format_failed_promotion_review_lines_keeps_long_messages_inline() {
     assert!(rendered.contains("verification failed because"));
     assert!(rendered.contains("a-long-review-diagnostic-fragment-"));
 }
+
+#[test]
+fn test_format_failed_promotion_review_lines_escapes_handle_and_message() {
+    let failure = PromotionReviewFailure {
+        member_handle: "x\u{1b}[2K\ny".to_string(),
+        message: "bad \u{202e}name".to_string(),
+    };
+
+    assert_eq!(
+        format_failed_promotion_review_lines(&[failure]),
+        ["Skipping incoming member 'x?[2K\\ny' due to failed verification: bad ?name"]
+    );
+}

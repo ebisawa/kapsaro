@@ -10,7 +10,7 @@ use crate::support::fs::relative::{
     open_dir_nofollow, optional_child_type_at, save_bytes_at, save_bytes_restricted_at, ChildType,
     DirectoryScope, OpenDir,
 };
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 #[cfg(feature = "cli-test-support")]
 use serde::Serialize;
@@ -159,7 +159,7 @@ fn enforce_replaceable_target(parent: &OpenDir, name: &str, path: &Path) -> Resu
     Err(Error::build_invalid_operation_error(format!(
         "refusing to write: target is a {}: {}",
         name_target_type(occupied),
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )))
 }
 
@@ -183,13 +183,13 @@ fn target_name(path: &Path) -> Result<&str> {
     let name = path.file_name().ok_or_else(|| {
         Error::build_invalid_argument_error(format!(
             "refusing to write: the output path has no final component: {}",
-            format_path_relative_to_cwd(path)
+            format_finding_path(path)
         ))
     })?;
     name.to_str().ok_or_else(|| {
         Error::build_invalid_argument_error(format!(
             "refusing to write: the output path's final component is not valid UTF-8: {}",
-            format_path_relative_to_cwd(path)
+            format_finding_path(path)
         ))
     })
 }

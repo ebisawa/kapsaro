@@ -15,7 +15,7 @@ use crate::io::workspace::setup;
 use crate::model::identity::{Kid, MemberHandle};
 use crate::model::public_key::PublicKey;
 use crate::service::workspace::{WorkspaceAccess, WorkspaceCreationTarget};
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 use super::types::{
@@ -65,7 +65,7 @@ fn verify_registration_members(workspace: &WorkspaceAccess, status: MemberStatus
     let documents = open_member_documents_at(workspace.directory(), status)?;
     for name in documents.names() {
         let document = documents.load_verified_document(name)?;
-        let source_name = format_path_relative_to_cwd(&documents.document_path(name));
+        let source_name = format_finding_path(&documents.document_path(name));
         verify_member_public_key_file(
             &document.public_key,
             Some(&document.public_key.protected.subject_handle),
@@ -142,7 +142,7 @@ pub(crate) fn require_join_workspace(
     let workspace = selection.existing_access().ok_or_else(|| {
         Error::build_not_found_error(format!(
             "Workspace does not exist: {}",
-            format_path_relative_to_cwd(selection.path())
+            format_finding_path(selection.path())
         ))
     })?;
     setup::validate_workspace_exists_at(workspace.directory())?;

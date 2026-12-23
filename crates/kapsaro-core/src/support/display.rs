@@ -47,7 +47,8 @@ pub(crate) fn push_display_escaped(out: &mut String, value: &str) {
     }
 }
 
-/// A path rendered inside prose, with control characters spelled out.
+/// A path, or other text somebody else chose, rendered inside prose with
+/// control characters spelled out.
 ///
 /// An entry name is chosen by whoever can write the directory. A newline in one
 /// would otherwise let it forge a second warning line on standard error.

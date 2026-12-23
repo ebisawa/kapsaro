@@ -20,7 +20,7 @@ pub(crate) fn print_status(message: &str, quiet: bool) {
     if quiet {
         return;
     }
-    eprintln!("{}", message);
+    eprintln!("{}", layout::escape_message(message));
 }
 
 pub(crate) fn format_warning_line(message: &str) -> String {
@@ -67,13 +67,15 @@ fn format_truncation_notice(dropped_at_least: usize, retained_limit: usize) -> S
 }
 
 fn format_warning_text(message: &str) -> String {
-    format_stderr_warning_lines(layout::format_diagnostic_lines("Warning: ", message)).join("\n")
+    let message = layout::escape_message(message);
+    format_stderr_warning_lines(layout::format_diagnostic_lines("Warning: ", &message)).join("\n")
 }
 
 fn format_warning_lines(message: &str) -> Vec<String> {
+    let message = layout::escape_message(message);
     let lines = match message.strip_prefix("Warning: ") {
         Some(body) => layout::format_diagnostic_lines("Warning: ", body),
-        None => layout::format_value_lines("", message),
+        None => layout::format_value_lines("", &message),
     };
     format_stderr_warning_lines(lines)
 }

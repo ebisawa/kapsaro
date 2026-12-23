@@ -9,7 +9,7 @@ use crate::support::display::format_path_for_message;
 use crate::support::fs::permission::report_scoped_open_permission;
 use crate::support::fs::read::{decode_loaded_text, load_capped_bytes};
 use crate::support::limits::MAX_ATOMIC_WRITE_TARGET_NAME_LENGTH;
-use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, Result};
 use std::ffi::{CString, OsStr};
@@ -113,7 +113,10 @@ where
 {
     let file = dir.file().try_clone().map_err(|error| {
         Error::build_io_error_with_source(
-            format!("Failed to duplicate directory: {}", dir.path().display()),
+            format!(
+                "Failed to duplicate directory: {}",
+                format_finding_path(dir.path())
+            ),
             error,
         )
     })?;
@@ -1747,7 +1750,7 @@ fn validate_directory_path(path: &Path, scope: DirectoryScope) -> Result<()> {
 /// shortened against the working directory the way the rest of that path is,
 /// rather than spelled out the way a name read off a directory is.
 fn inspect_directory_path_error(path: &Path, error: std::io::Error) -> Error {
-    let display = format_path_relative_to_cwd(path);
+    let display = format_finding_path(path);
     if error.kind() == std::io::ErrorKind::NotFound {
         return Error::build_not_found_error(format!("Directory not found: {display}"));
     }

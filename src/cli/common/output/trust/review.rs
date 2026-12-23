@@ -66,7 +66,8 @@ pub(crate) fn format_failed_promotion_review_lines(
                 "",
                 &format!(
                     "Skipping incoming member '{}' due to failed verification: {}",
-                    candidate.member_handle, candidate.message
+                    layout::escape_field(&candidate.member_handle),
+                    layout::escape_message(&candidate.message)
                 ),
             )
         })
@@ -75,7 +76,7 @@ pub(crate) fn format_failed_promotion_review_lines(
 
 fn format_candidate_review_field_lines(label: &str, value: &str) -> Vec<String> {
     let prefix = format!("  {label:<REVIEW_LABEL_WIDTH$}");
-    layout::format_value_lines(&prefix, value)
+    layout::format_value_lines(&prefix, &layout::escape_message(value))
 }
 
 fn is_warning_line(line: &str) -> bool {

@@ -279,6 +279,25 @@ fn test_evaluate_member_removal_detects_file_enc_recipient() {
 }
 
 #[test]
+fn test_evaluate_member_removal_spells_out_control_characters_in_a_skipped_artifact_name() {
+    let (_temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    let name = "x\u{1b}[2K\nWarning: forged.kvenc";
+    fs::create_dir_all(workspace_dir.join("secrets")).unwrap();
+    fs::write(workspace_dir.join("secrets").join(name), "broken").unwrap();
+
+    let workspace = WorkspaceAccess::open(&workspace_dir, WorkspaceKind::Regular).unwrap();
+    let result = evaluate_member_removal(&workspace, ALICE_MEMBER_HANDLE, false).unwrap();
+
+    assert_eq!(result.warnings.len(), 1);
+    assert_eq!(result.warnings[0].lines().count(), 1);
+    assert!(
+        result.warnings[0].contains("x?[2K\\nWarning: forged.kvenc"),
+        "unexpected warning: {}",
+        result.warnings[0]
+    );
+}
+
+#[test]
 fn test_evaluate_member_removal_detects_kv_enc_recipient() {
     let (temp_dir, workspace_dir) =
         setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);

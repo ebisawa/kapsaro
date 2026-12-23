@@ -128,6 +128,10 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
         let wraps = WrapSet::parse(artifact.wrap_items(), "Document").unwrap();
         let wrapped = (key_ctx.inner())
             .select_local_decryption_key(&wraps, BOB)
+            .and_then(|key| {
+                let bob = MemberHandle::try_from(BOB)?;
+                wraps.find_by_kid_for_member(&key.info().kid, &bob)
+            })
             .is_ok();
         let subject = artifact.recipient_set_subject().unwrap();
         let verdict =

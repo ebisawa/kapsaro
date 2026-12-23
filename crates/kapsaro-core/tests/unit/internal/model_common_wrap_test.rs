@@ -139,7 +139,7 @@ fn test_wrap_set_find_by_kid_for_member_rejects_recipient_mismatch() {
 }
 
 #[test]
-fn test_wrap_set_self_wrap_kid_names_the_entry_addressed_to_the_member() {
+fn test_wrap_set_labelled_kid_names_the_entry_labelled_with_the_member() {
     let wrap_set = WrapSet::parse(
         &[wrap_item(ALICE, ALICE_KID), wrap_item(BOB, BOB_KID)],
         "Document",
@@ -148,13 +148,27 @@ fn test_wrap_set_self_wrap_kid_names_the_entry_addressed_to_the_member() {
 
     assert_eq!(
         wrap_set
-            .self_wrap_kid(&build_handle(ALICE))
+            .labelled_kid(&build_handle(ALICE))
             .unwrap()
             .as_str(),
         ALICE_KID
     );
     assert_eq!(
-        wrap_set.self_wrap_kid(&build_handle(BOB)).unwrap().as_str(),
+        wrap_set.labelled_kid(&build_handle(BOB)).unwrap().as_str(),
         BOB_KID
     );
+}
+
+#[test]
+fn test_wrap_set_find_held_kid_returns_the_first_held_key_with_an_entry() {
+    let wrap_set = WrapSet::parse(
+        &[wrap_item(ALICE, ALICE_KID), wrap_item(BOB, BOB_KID)],
+        "Document",
+    )
+    .unwrap();
+    let unwrapped = build_kid("2C5D8F3G6H9J4K7M1N0PQRSTVWXYZ2A3");
+    let held = [unwrapped.clone(), build_kid(BOB_KID), build_kid(ALICE_KID)];
+
+    assert_eq!(wrap_set.find_held_kid(&held), Some(&held[1]));
+    assert_eq!(wrap_set.find_held_kid([&unwrapped]), None);
 }

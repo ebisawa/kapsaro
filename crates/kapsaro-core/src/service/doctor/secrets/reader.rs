@@ -64,7 +64,7 @@ pub(in crate::service::doctor) fn check_store_reader(
     // A key of the reader's their keystore cannot read cannot open the wrap
     // either, so the store points at that key rather than at being unshared.
     let wrap_held = reader
-        .wrap_kid(store)
+        .labelled_kid(store)
         .is_some_and(|kid| approval.holds_unreadable_key(kid.as_str()));
     if !wrap_held && !reader.opens(store) {
         log.record(build_unlisted_reader_check(

@@ -12,19 +12,25 @@ use crate::{Error, ErrorKind, Result};
 use tracing::debug;
 
 impl CryptoContext {
+    /// Select the local key that opens one of the set's entries, by key id.
+    ///
+    /// Without an explicit selection, the search starts from the key ids this
+    /// member holds. The caller confirms the recipient handle of the entry that
+    /// carries the selected key id before opening it.
     pub(crate) fn select_local_decryption_key<'a>(
         &'a self,
         wrap_set: &WrapSet,
         member_handle: &str,
     ) -> Result<DecryptionKeyResolution<'a>> {
         let keystore_member_handle = MemberHandle::try_from(member_handle)?;
-        let wrap_kid = wrap_set.self_wrap_kid(&keystore_member_handle);
-        let candidate = select_candidate_kid(wrap_kid, self.selected_kid_override.as_ref());
+        let candidate = match &self.selected_kid_override {
+            Some(kid) => Some(kid.clone()),
+            None => self.find_held_wrap_kid(wrap_set, &keystore_member_handle)?,
+        };
         debug!(
-            "[CRYPTO] local decryption key: select member_handle={}, explicit_kid={}, wrap_kid_count={}, candidate_count={}",
+            "[CRYPTO] local decryption key: select member_handle={}, explicit_kid={}, candidate_count={}",
             member_handle,
             self.selected_kid_override.is_some(),
-            usize::from(wrap_kid.is_some()),
             usize::from(candidate.is_some())
         );
 
@@ -38,12 +44,34 @@ impl CryptoContext {
             }
         }
 
+        let labelled_kid = wrap_set.labelled_kid(&keystore_member_handle);
+        let searched_kid = candidate.as_ref().or(labelled_kid);
         Err(build_missing_decryption_key_error(
             member_handle,
             self.selected_kid_override.as_ref(),
-            candidate.as_ref(),
-            judge_missing_decryption_key(wrap_kid, candidate.as_ref()),
+            searched_kid,
+            judge_missing_decryption_key(labelled_kid, searched_kid),
         ))
+    }
+
+    /// The key id this member holds that an entry is wrapped to, the active
+    /// key's before any other. The keystore is listed only when the active key
+    /// has no entry, and no key is unlocked here.
+    fn find_held_wrap_kid(
+        &self,
+        wrap_set: &WrapSet,
+        keystore_member_handle: &MemberHandle,
+    ) -> Result<Option<Kid>> {
+        if let Some(kid) = wrap_set.find_held_kid([&self.kid]) {
+            return Ok(Some(kid.clone()));
+        }
+        let Some(local_key_access) = self.local_key_access.as_ref() else {
+            return Ok(None);
+        };
+        let held = local_key_access
+            .keystore_access
+            .list_kids(keystore_member_handle)?;
+        Ok(wrap_set.find_held_kid(&held).cloned())
     }
 
     /// The key this context already holds, when the search settled on its id.
@@ -117,11 +145,6 @@ fn build_fallback_resolution<'a>(
     }
 }
 
-/// The one key id worth opening, which an explicit selection overrides.
-fn select_candidate_kid(wrap_kid: Option<&Kid>, explicit_kid: Option<&Kid>) -> Option<Kid> {
-    explicit_kid.or(wrap_kid).cloned()
-}
-
 /// Which half of the pair a decryption needs was the one that was missing.
 ///
 /// The two are repaired in different places, so a report that does not tell
@@ -137,16 +160,16 @@ enum MissingDecryptionKey {
 
 /// Say which of the two was missing, from what the search had to work with.
 ///
-/// The searched key id is the wrap's own only when no explicit selection
-/// overrode it, and that is the single case where a wrap for it is known to
-/// exist. An explicit selection naming another key, or a search with no wrap to
-/// go on, has no wrap behind it whatever the keystore holds.
+/// A wrap for the searched key id is known to exist when the entry labelled with
+/// this member carries it. An explicit selection naming another key, or an
+/// artifact with no entry for this member, has no wrap behind it whatever the
+/// keystore holds.
 fn judge_missing_decryption_key(
-    wrap_kid: Option<&Kid>,
+    labelled_kid: Option<&Kid>,
     searched_kid: Option<&Kid>,
 ) -> MissingDecryptionKey {
-    match (wrap_kid, searched_kid) {
-        (Some(wrap_kid), Some(searched_kid)) if wrap_kid == searched_kid => {
+    match (labelled_kid, searched_kid) {
+        (Some(labelled_kid), Some(searched_kid)) if labelled_kid == searched_kid => {
             MissingDecryptionKey::LocalKey
         }
         _ => MissingDecryptionKey::Wrap,
@@ -179,8 +202,8 @@ fn build_missing_decryption_key_error(
             searched, member_handle
         ),
         (MissingDecryptionKey::Wrap, None) => format!(
-            "No wrap found for any local kid [{}] (member: {})",
-            searched, member_handle
+            "No wrap found for any local kid (member: {})",
+            member_handle
         ),
     };
     Error::build_crypto_error(message)

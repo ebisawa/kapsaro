@@ -119,11 +119,13 @@ While Kapsaro cryptographically protects secret payloads and file contents, oper
 
 - Key names in kv-enc stores
 - Recipient lists (`member_handle` and `kid`)
-- Signer `kid`
+- The full contents of the signer's public key file: member handle, `kid`, Kapsaro public keys, SSH public key, and creation and expiration times, plus the GitHub account ID and login if one is linked
 - Creation and modification timestamps
 - Historical disclosure records
 
-`kapsaro list` displays key names, while `kapsaro inspect` displays metadata and signature results without decrypting values. Disclosure records show prior recipient access, not whether anyone actually read a value. If key names, timestamps, or member identities are sensitive, restrict repository access or use separate workspaces.
+The signer's SSH public key keeps its trailing comment, which may contain an email address or host name. The length of the ciphertext also reveals the exact size in bytes of each kv-enc value and of the file content in file-enc. Kapsaro adds no padding to hide it.
+
+`kapsaro list` displays key names, while `kapsaro inspect` displays metadata and signature results without decrypting values. Disclosure records show prior recipient access, not whether anyone actually read a value. If key names, timestamps, value lengths, or member identities are sensitive, restrict repository access or use separate workspaces.
 
 ### The Role of the SSH Key
 
@@ -908,7 +910,9 @@ CI jobs can load a password-protected private key from environment variables. Th
 
 Environment-key mode supports `run`, `get`, `decrypt`, `list`, and the read-only diagnostic command `doctor`. Perform key generation, rewrapping, and member management on developer workstations. The exported key itself still has cryptographic signing capabilities; these are CLI command restrictions. You can run `member verify` for regular checks in a separate job or step that does not set `KAPSARO_PRIVATE_KEY`.
 
-For trusted jobs without persistent approvals, set `KAPSARO_STRICT_KEY_CHECKING=no`. This skips the local key approval cache on reads. Signatures, key-possession proofs during decryption, public key validation, active-member authorization, and recipient consistency still apply. Existing unsafe local state or invalid trust stores still cause errors.
+For trusted jobs without persistent approvals, set `KAPSARO_STRICT_KEY_CHECKING=no`. This skips the local key approval cache on reads. Signatures, key-possession proofs during decryption, public key validation, active-member authorization, and recipient consistency still apply. Existing unsafe local state or invalid trust stores still cause errors. While it is set to `no`, `encrypt`, `set`, `unset`, `import`, and `rewrap` stop with an error before writing any encrypted file.
+
+In CI, we recommend selecting the workspace with `--workspace`. If this option, `KAPSARO_WORKSPACE`, and the `workspace` configuration value are all unset, Kapsaro detects the workspace from the working directory. As a result, in a repository with several workspaces the one it uses depends on the working directory of the step.
 
 Inject CI secrets only when all three conditions hold: maintainers control the workflow, the checkout uses a protected branch/tag or trusted post-merge commit, and the runner is trusted and isolated from untrusted workloads. Do not inject them into fork or untrusted PR jobs, `pull_request_target`, jobs that check out attacker-controlled code, or untrusted runners. After injection, keep the checkout on a trusted revision.
 
@@ -1020,8 +1024,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          kapsaro run -- true
-          kapsaro run -- ./deploy.sh
+          kapsaro run --workspace "${GITHUB_WORKSPACE}/.kapsaro" -- true
+          kapsaro run --workspace "${GITHUB_WORKSPACE}/.kapsaro" -- ./deploy.sh
 ```
 
 ---
@@ -1355,7 +1359,7 @@ allow_non_member = "no"
 
 ### Workspace
 
-The directory containing member public keys and encrypted files, usually `.kapsaro/`. Inside Git, Kapsaro detects the workspace at the repository root. Outside Git, it detects `.kapsaro/` directly under the current directory. Use `-w` / `--workspace` to select another location.
+The directory containing member public keys and encrypted files, usually `.kapsaro/`. Inside Git, Kapsaro searches from the current directory up to the repository root and uses the first valid `.kapsaro/` it finds, meaning one that contains `members/active/` and `secrets/`. If a subdirectory also has a workspace, the one Kapsaro uses depends on where you run the command. Outside Git, it detects only `.kapsaro/` directly under the current directory. Use `-w` / `--workspace` to select another location. In CI, we recommend `--workspace` so that the result does not depend on the working directory.
 
 ### `active` and `incoming`
 

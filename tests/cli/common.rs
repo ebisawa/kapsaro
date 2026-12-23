@@ -25,7 +25,9 @@ pub const TRADITIONAL_KEY_SUMMARY: &str = "  KEM: X25519\n  Signature: Ed25519";
 
 pub use artifact::{assert_stderr_order, tamper_kv_signature, zeroed_signature_for_alg};
 #[cfg(unix)]
-pub use artifact::{setup_unapproved_file_read_fixture, setup_unapproved_kv_read_fixture};
+pub use artifact::{
+    setup_unapproved_file_read_fixture, setup_unapproved_kv_read_fixture, UnapprovedReadFixture,
+};
 pub use execution::cmd;
 #[cfg(unix)]
 pub use execution::{

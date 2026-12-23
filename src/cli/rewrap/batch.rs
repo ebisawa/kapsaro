@@ -172,8 +172,8 @@ fn execute_target(
                             "Non-member signer acceptance requires an interactive terminal.",
                         ));
                     }
-                    acceptance = Some(accept_rewrap_non_member(&mut review)?);
-                } else if !approve_next_rewrap_request(session, &mut review)? {
+                    acceptance = Some(accept_rewrap_non_member(&target_path, &mut review)?);
+                } else if !approve_next_rewrap_request(session, &target_path, &mut review)? {
                     return Err(Error::build_verification_error(
                         TRUST_REJECTED_RULE,
                         "Rewrap trust review could not be completed.",

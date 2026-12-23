@@ -76,7 +76,7 @@ fn import_entries(
         },
         |trust_plan| {
             import_kv_command_with_recipient_set_confirmation(trust_plan, entries, |outcome, _| {
-                confirm_recipient_set_approval(outcome)
+                confirm_recipient_set_approval(trust_plan.target_path(), outcome)
             })
         },
     )

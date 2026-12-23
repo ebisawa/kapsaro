@@ -4,8 +4,8 @@
 //! Integration tests for `set` command
 
 use crate::cli::common::{
-    cmd, kapsaro_std_cmd, run_command_with_optional_prompt_pty, run_command_with_pty,
-    run_command_with_pty_script, set_stdin_with_member_set_review,
+    assert_stderr_order, cmd, kapsaro_std_cmd, run_command_with_optional_prompt_pty,
+    run_command_with_pty, run_command_with_pty_script, set_stdin_with_member_set_review,
     set_value_with_member_set_review, setup_workspace, PtyScript, ALICE_MEMBER_HANDLE,
     BOB_MEMBER_HANDLE,
 };
@@ -177,6 +177,11 @@ fn test_set_existing_kv_approves_recipient_set_before_update() {
     assert!(result.status.success(), "set failed:\n{}", result.output);
     assert!(result.output.contains(BOB_MEMBER_HANDLE));
     assert!(!result.output.contains("unknown"));
+    assert_stderr_order(
+        result.output.as_bytes(),
+        "secrets/default.kvenc",
+        "Trust this member set",
+    );
 }
 
 #[cfg(unix)]

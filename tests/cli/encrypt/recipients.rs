@@ -8,7 +8,8 @@
 //! tests instead, which can read the document without parsing CLI output.
 
 use crate::cli::common::{
-    cmd, encrypt_file_with_member_set_review, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
+    assert_stderr_order, cmd, encrypt_file_with_member_set_review,
+    encrypt_stdin_with_member_set_review, ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE,
     CAROL_MEMBER_HANDLE,
 };
 use crate::test_utils::setup_trust_store_for_workspace;
@@ -35,7 +36,7 @@ fn test_encrypt_with_all_active_members_approved() {
     let output_path = workspace_dir.join("secret.encrypted");
 
     let ssh_identity = temp_dir.path().join(".ssh").join("test_ed25519");
-    encrypt_file_with_member_set_review(
+    let output = encrypt_file_with_member_set_review(
         &workspace_dir,
         temp_dir.path(),
         &ssh_identity,
@@ -45,6 +46,41 @@ fn test_encrypt_with_all_active_members_approved() {
     );
 
     assert!(output_path.exists());
+    assert_stderr_order(
+        output.as_bytes(),
+        "secret.encrypted",
+        "Trust this member set",
+    );
+}
+
+/// An artifact written to standard output has no file to name, so the review
+/// says where it goes instead.
+#[test]
+fn test_encrypt_to_stdout_names_standard_output_in_member_set_review() {
+    let (temp_dir, workspace_dir) = setup_test_workspace(&[ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE]);
+    let key_ctx = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, None);
+    setup_trust_store_for_workspace(
+        temp_dir.path(),
+        &workspace_dir,
+        ALICE_MEMBER_HANDLE,
+        &key_ctx,
+    );
+
+    let output = encrypt_stdin_with_member_set_review(
+        &workspace_dir,
+        temp_dir.path(),
+        &temp_dir.path().join(".ssh").join("test_ed25519"),
+        b"secret data",
+        None,
+        true,
+        ALICE_MEMBER_HANDLE,
+    );
+
+    assert_stderr_order(
+        output.as_bytes(),
+        "standard output",
+        "Trust this member set",
+    );
 }
 
 #[test]

@@ -103,8 +103,9 @@ fn encrypt_under_trust_review(
             session.options(),
             input_bytes.to_vec(),
         )?;
+        let plan = EncryptCommandPlan::new(&command, output_path);
         run_write_command_with_trust(
-            &EncryptCommandPlan::new(&command, output_path),
+            &plan,
             WriteCommandLabels {
                 signer_context: None,
                 recipient_context: "encrypt recipients",
@@ -112,7 +113,7 @@ fn encrypt_under_trust_review(
             || {
                 execute_encrypt_file_command_with_recipient_set_confirmation(
                     &command,
-                    |outcome, _| confirm_recipient_set_approval(outcome),
+                    |outcome, _| confirm_recipient_set_approval(plan.target_path(), outcome),
                 )
             },
         )

@@ -15,8 +15,12 @@ use kapsaro_core::test_support::domain::trust_store::{
     RecipientHandleHint, RecipientSetApprovalVia, RecipientSetRecord,
 };
 use kapsaro_core::test_support::operations::trust::recipient_sets::ArtifactRecipientSet;
+use kapsaro_test_support::guards::with_temp_cwd;
 use serial_test::serial;
+use std::path::Path;
 use uuid::Uuid;
+
+const TARGET: &str = "secrets/app.kvenc";
 
 #[test]
 fn test_format_signer_key_review_lines_uses_user_facing_copy_and_github_account() {
@@ -107,7 +111,7 @@ fn test_format_recipient_set_review_lines_uses_user_facing_copy_and_member_handl
     .unwrap();
     let review = ArtifactRecipientSetReview::new(current, None);
 
-    let rendered = format_recipient_set_review_lines(&review).join("\n");
+    let rendered = format_recipient_set_review_lines(Path::new(TARGET), &review).join("\n");
 
     assert!(rendered.contains("Secret sharing review"));
     assert!(rendered.contains("This secret is shared with the members below."));
@@ -141,7 +145,7 @@ fn test_format_recipient_set_review_lines_keeps_long_member_handle_and_dashed_ki
     .unwrap();
     let review = ArtifactRecipientSetReview::new(current, None);
 
-    let lines = format_recipient_set_review_lines(&review);
+    let lines = format_recipient_set_review_lines(Path::new(TARGET), &review);
     let rendered = lines.join("\n");
 
     assert!(rendered.contains(&format!("{member_handle}  {kid}")));
@@ -161,7 +165,7 @@ fn test_format_recipient_set_review_lines_shows_colored_diff_for_changed_set() {
     let review =
         ArtifactRecipientSetReview::new(current, Some(recipient_set_record(&approved_kid, None)));
 
-    let rendered = format_recipient_set_review_lines(&review).join("\n");
+    let rendered = format_recipient_set_review_lines(Path::new(TARGET), &review).join("\n");
     let plain = strip_ansi_codes(&rendered);
 
     assert!(plain.contains("This secret's member set differs from your last review."));
@@ -193,7 +197,7 @@ fn test_format_recipient_set_review_lines_keeps_colored_diff_inline_after_stripp
     let review =
         ArtifactRecipientSetReview::new(current, Some(recipient_set_record(&approved_kid, None)));
 
-    let rendered = format_recipient_set_review_lines(&review).join("\n");
+    let rendered = format_recipient_set_review_lines(Path::new(TARGET), &review).join("\n");
     let plain = strip_ansi_codes(&rendered);
     assert!(plain.contains(&format!(
         "{member_handle}  KAD1-AAAA-1111-BBBB-2222-CCCC-3333-DDDD"
@@ -214,7 +218,7 @@ fn test_format_recipient_set_review_lines_keeps_diff_readable_without_color() {
     let review =
         ArtifactRecipientSetReview::new(current, Some(recipient_set_record(&approved_kid, None)));
 
-    let rendered = format_recipient_set_review_lines(&review).join("\n");
+    let rendered = format_recipient_set_review_lines(Path::new(TARGET), &review).join("\n");
 
     assert!(!rendered.contains("\u{1b}["));
     assert!(rendered.contains("+ alice@example.com  KAD1-AAAA-1111-BBBB-2222-CCCC-3333-DDDD"));
@@ -232,13 +236,13 @@ fn test_format_recipient_set_review_lines_keeps_long_handles_inline() {
     .unwrap();
     let review = ArtifactRecipientSetReview::new(current, None);
 
-    let rendered = format_recipient_set_review_lines(&review).join("\n");
+    let rendered = format_recipient_set_review_lines(Path::new(TARGET), &review).join("\n");
 
     assert!(rendered.contains(&long_handle));
     assert!(rendered.contains("KAD1-AAAA-1111-BBBB-2222-CCCC-3333-DDDD"));
 }
 
-/// The read and rewrap paths reach the review with the set the last approval
+/// The write and rewrap paths reach the review with the set the last approval
 /// stored, so a changed set is listed as the members it adds and removes.
 #[test]
 fn test_format_recipient_set_member_review_lines_lists_the_changed_members() {
@@ -263,7 +267,9 @@ fn test_format_recipient_set_member_review_lines_lists_the_changed_members() {
         ),
     ];
 
-    let rendered = format_recipient_set_member_review_lines(&current, Some(&approved)).join("\n");
+    let rendered =
+        format_recipient_set_member_review_lines(Path::new(TARGET), &current, Some(&approved))
+            .join("\n");
     let plain = strip_ansi_codes(&rendered);
 
     assert!(plain.contains("This secret's member set differs from your last review."));
@@ -282,11 +288,81 @@ fn test_format_recipient_set_member_review_lines_introduces_a_first_review() {
         "KAD1AAAA1111BBBB2222CCCC3333DDDD".to_string(),
     )];
 
-    let rendered = format_recipient_set_member_review_lines(&rows, None).join("\n");
+    let rendered =
+        format_recipient_set_member_review_lines(Path::new(TARGET), &rows, None).join("\n");
 
     assert!(rendered.contains("This secret is shared with the members below."));
     assert!(rendered.contains("Approve only if this member set is expected for this secret."));
     assert!(rendered.contains("Current members"));
+}
+
+/// Several files can be waiting for approval in one run, so a review names the
+/// file it asks about, before the members that file is shared with.
+#[test]
+fn test_format_recipient_set_member_review_lines_names_the_file_of_a_first_review() {
+    let lines =
+        format_recipient_set_member_review_lines(Path::new(TARGET), &[alice_review_row()], None);
+
+    let file_at = lines.iter().position(|line| line == "File").unwrap();
+    assert_eq!(
+        &lines[file_at..file_at + 4],
+        ["File", "  secrets/app.kvenc", "", "Current members"]
+    );
+}
+
+#[test]
+fn test_format_recipient_set_member_review_lines_names_the_file_of_a_changed_review() {
+    let approved = [ArtifactRecipientReviewRow::new(
+        "bob@example.com".to_string(),
+        "KBD2AAAA1111BBBB2222CCCC3333DDDD".to_string(),
+    )];
+
+    let lines = format_recipient_set_member_review_lines(
+        Path::new(TARGET),
+        &[alice_review_row()],
+        Some(&approved),
+    );
+
+    let file_at = lines.iter().position(|line| line == "File").unwrap();
+    assert_eq!(
+        &lines[file_at..file_at + 4],
+        ["File", "  secrets/app.kvenc", "", "Member changes"]
+    );
+}
+
+/// A path below the working directory is shown the way the summary of a run
+/// shows it, so the two can be matched.
+#[test]
+fn test_format_recipient_set_member_review_lines_shortens_the_file_to_the_working_directory() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let lines = with_temp_cwd(directory.path(), || {
+        let target = std::env::current_dir().unwrap().join(TARGET);
+        format_recipient_set_member_review_lines(&target, &[alice_review_row()], None)
+    });
+
+    assert!(lines.contains(&format!("  {TARGET}")), "{lines:?}");
+}
+
+/// A file name is chosen by whoever committed the file. It must stay on its
+/// own line and read in the order it is stored.
+#[test]
+fn test_format_recipient_set_member_review_lines_escapes_the_file_name() {
+    let target = Path::new("secrets/a\nCurrent members\u{1b}[2K\u{202e}cnevk.kvenc");
+
+    let lines = format_recipient_set_member_review_lines(target, &[alice_review_row()], None);
+
+    assert!(
+        lines.contains(&"  secrets/a\\nCurrent members?[2K?cnevk.kvenc".to_string()),
+        "{lines:?}"
+    );
+}
+
+fn alice_review_row() -> ArtifactRecipientReviewRow {
+    ArtifactRecipientReviewRow::new(
+        "alice@example.com".to_string(),
+        "KAD1AAAA1111BBBB2222CCCC3333DDDD".to_string(),
+    )
 }
 
 fn recipient_set_record(kid: &str, hints: Option<Vec<RecipientHandleHint>>) -> RecipientSetRecord {

@@ -5,7 +5,7 @@ use super::*;
 use crate::cli::common::{
     add_bob_to_incoming, assert_stderr_order, kapsaro_bin, run_command_with_pty,
     run_command_with_pty_script, save_trust_store_signed_by_active_key,
-    setup_unapproved_file_read_fixture, Fixture,
+    setup_unapproved_file_read_fixture, Fixture, UnapprovedReadFixture,
 };
 use crate::test_utils::{member_handle, setup_trust_store_for_workspace};
 use kapsaro_core::test_support::domain::ssh::SshDeterminismStatus;
@@ -456,6 +456,11 @@ fn test_rewrap_rejected_member_set_reports_promotion_and_rerun_finishes() {
         &promoted,
         "member set for this secret?",
     );
+    assert_stderr_order(
+        rejected.output.as_bytes(),
+        "secrets/default.kvenc",
+        "member set for this secret?",
+    );
     assert!(rejected.output.contains(&note), "{}", rejected.output);
     assert!(rejected.output.contains(&action), "{}", rejected.output);
     let bob_active = fixture
@@ -490,14 +495,14 @@ fn test_rewrap_rejected_member_set_reports_promotion_and_rerun_finishes() {
     );
 }
 
-/// Bob signed a file for Alice and himself, and is no longer a member. What
-/// Alice accepts is the file her rewrap leaves behind, not the one Bob wrote.
 #[cfg(unix)]
-#[test]
-fn test_rewrap_non_member_review_shows_the_resulting_recipients_and_signer() {
-    let fixture = setup_unapproved_file_read_fixture();
+fn remove_bob_from_active_members(fixture: &UnapprovedReadFixture) {
     let active = fixture.workspace.join("members/active");
     fs::remove_file(active.join(format!("{BOB_MEMBER_HANDLE}.json"))).unwrap();
+}
+
+#[cfg(unix)]
+fn build_non_member_rewrap_command(fixture: &UnapprovedReadFixture) -> StdCommand {
     let mut command = StdCommand::new(kapsaro_bin());
     command
         .args(["rewrap", "--allow-non-member", "--member-handle"])
@@ -510,6 +515,17 @@ fn test_rewrap_non_member_review_shows_the_resulting_recipients_and_signer() {
         .env("KAPSARO_HOME", fixture.home.path())
         .env("KAPSARO_SSH_SIGNING_METHOD", "ssh-keygen")
         .env("KAPSARO_SSH_IDENTITY", &fixture.ssh_identity);
+    command
+}
+
+/// Bob signed a file for Alice and himself, and is no longer a member. What
+/// Alice accepts is the file her rewrap leaves behind, not the one Bob wrote.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_non_member_review_shows_the_resulting_recipients_and_signer() {
+    let fixture = setup_unapproved_file_read_fixture();
+    remove_bob_from_active_members(&fixture);
+    let mut command = build_non_member_rewrap_command(&fixture);
 
     let result = run_command_with_pty(&mut command, "Accept this signed artifact once?", b"y\r");
 
@@ -528,6 +544,30 @@ fn test_rewrap_non_member_review_shows_the_resulting_recipients_and_signer() {
     assert!(
         output.contains("Rewrapping signs its content with your current key"),
         "{output}"
+    );
+}
+
+/// One run can ask about several files, so each question names the file that is
+/// about to be signed again.
+#[cfg(unix)]
+#[test]
+fn test_rewrap_non_member_review_names_the_file() {
+    let fixture = setup_unapproved_file_read_fixture();
+    remove_bob_from_active_members(&fixture);
+
+    let result = run_command_with_pty(
+        &mut build_non_member_rewrap_command(&fixture),
+        "Accept this signed artifact once?",
+        b"n\r",
+    );
+
+    assert!(!result.status.success(), "{}", result.output);
+    let output = result.output.replace('\r', "");
+    let file = format!("File\n  {}\n\nSigner\n", fixture.artifact_path.display());
+    assert_stderr_order(
+        output.as_bytes(),
+        &file,
+        "Accept this signed artifact once?",
     );
 }
 

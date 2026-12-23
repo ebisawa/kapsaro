@@ -95,7 +95,7 @@ fn remove_entry(session: &CliWriteSession, store_name: Option<&str>, key: &str) 
         },
         |trust_plan| {
             unset_kv_command_with_recipient_set_confirmation(trust_plan, key, |outcome, _| {
-                confirm_recipient_set_approval(outcome)
+                confirm_recipient_set_approval(trust_plan.target_path(), outcome)
             })
         },
     )

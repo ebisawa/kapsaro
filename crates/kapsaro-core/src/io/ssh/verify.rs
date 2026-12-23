@@ -13,6 +13,7 @@ use crate::format::public_key::{build_attestation_body_bytes, AttestationBodyInp
 use crate::io::ssh::protocol::constants as ssh;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::io::ssh::SshError;
+use crate::support::display::format_path_for_message;
 use crate::Result;
 use ed25519_dalek::VerifyingKey;
 
@@ -62,7 +63,7 @@ fn extract_ed25519_pubkey_from_ssh(ssh_pubkey: &str) -> Result<VerifyingKey> {
         return Err(SshError::build_operation_failed_error(format!(
             "Unsupported key type: expected '{}', got '{}'",
             ssh::KEY_TYPE_ED25519,
-            String::from_utf8_lossy(key_type)
+            format_path_for_message(&String::from_utf8_lossy(key_type))
         ))
         .into());
     }

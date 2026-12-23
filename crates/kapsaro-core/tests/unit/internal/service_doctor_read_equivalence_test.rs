@@ -10,7 +10,7 @@ use std::fs;
 
 use super::{collect_workspace, WorkspaceContext};
 use crate::api::key::KeyContext;
-use crate::feature::envelope::wrap_set::WrapSet;
+use crate::feature::envelope::unwrap::unwrap_master_key_for_kv_with_context;
 use crate::io::keystore::access::KeystoreAccess;
 use crate::io::trust::paths::TRUST_DIR_NAME;
 use crate::model::identity::MemberHandle;
@@ -20,8 +20,8 @@ use crate::service::artifact::verified::VerifiedEncArtifact;
 use crate::service::doctor::local::{collect_local_state, LocalInput};
 use crate::service::doctor::reader::StoreReach;
 use crate::service::doctor::service_doctor_fixtures::{
-    kid_of, relabel_wrap_suite, scene_with_former_signer, scene_with_listed_second_key,
-    scene_with_listed_signer_key, Scene,
+    kid_of, relabel_wrap_handle, relabel_wrap_suite, scene_with_former_signer,
+    scene_with_listed_second_key, scene_with_listed_signer_key, Scene,
 };
 use crate::service::doctor::types::DoctorCheckLog;
 use crate::service::kv::VerifiedKvEncArtifact;
@@ -110,7 +110,7 @@ fn judge_as_doctor(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
 /// What a read concludes about each store, verified and judged as a read
 /// verifies and judges it: refused outright, or allowed once the keys it asks
 /// about are approved, which only a reader with a prompt can do, and only
-/// when the read finds a key of bob's for the wrap addressed to him.
+/// when the read unwraps the store's master key with a key of bob's.
 fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let workspace = WorkspaceAccess::open(&scene.workspace, WorkspaceKind::Regular).unwrap();
     let members = CurrentMemberSnapshot::load_at(workspace.directory()).unwrap();
@@ -125,14 +125,10 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
     let listing = list_workspace_encrypted_artifacts_at(workspace.directory()).unwrap();
     let judge = |text: &str| {
         let artifact = VerifiedKvEncArtifact::verify_text(text, OperationOptions::new()).unwrap();
-        let wraps = WrapSet::parse(artifact.wrap_items(), "Document").unwrap();
-        let wrapped = (key_ctx.inner())
-            .select_local_decryption_key(&wraps, BOB)
-            .and_then(|key| {
-                let bob = MemberHandle::try_from(BOB)?;
-                wraps.find_by_kid_for_member(&key.info().kid, &bob)
-            })
-            .is_ok();
+        let sid = &artifact.inner().document().head().sid;
+        let wraps = artifact.wrap_items();
+        let unwrapped =
+            unwrap_master_key_for_kv_with_context(sid, wraps, BOB, key_ctx.inner()).is_ok();
         let subject = artifact.recipient_set_subject().unwrap();
         let verdict =
             evaluator.evaluate_read_trust(artifact.proof(), &subject, &self_trust, &exceptions);
@@ -140,7 +136,7 @@ fn judge_as_read(scene: &Scene, reader: Reader) -> BTreeMap<String, bool> {
             Err(_) => false,
             Ok(requests) => requests.is_empty() || matches!(reader, Reader::Keystore { .. }),
         };
-        wrapped && allowed
+        unwrapped && allowed
     };
     (listing.artifacts.iter())
         .map(|artifact| {
@@ -196,6 +192,11 @@ fn build_states() -> Vec<State> {
     let alice = kid_of(ALICE);
     let mutate = |wrap: &mut KvWrap| relabel_wrap_suite(wrap, &alice);
     wrap_mismatch.write_store_with(STORE, (ALICE, &[ALICE, BOB]), mutate);
+    let removed_mislabelled = scene_with(&[ALICE, BOB], &[ALICE]);
+    let bob = kid_of(BOB);
+    let mutate = |wrap: &mut KvWrap| relabel_wrap_handle(wrap, &bob, CAROL);
+    removed_mislabelled.write_store_with(STORE, (ALICE, &[ALICE, BOB]), mutate);
+    removed_mislabelled.remove_member(BOB);
     let anomaly = scene_with(&[ALICE, BOB], &[]);
     anomaly.record_known_key(BOB, CAROL, &kid_of(ALICE));
     anomaly.write_store(STORE, ALICE, &[ALICE, BOB]);
@@ -268,6 +269,11 @@ fn build_states() -> Vec<State> {
             [false, false, false, false],
         ),
         state("wrap mismatch", wrap_mismatch, [false, false, false, false]),
+        state(
+            "removed reader's wrap under another handle",
+            removed_mislabelled,
+            [false, false, false, false],
+        ),
         state("identity anomaly", anomaly, [false, false, false, false]),
         state(
             "reader not a recipient",

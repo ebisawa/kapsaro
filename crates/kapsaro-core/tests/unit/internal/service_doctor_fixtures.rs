@@ -532,6 +532,13 @@ pub(crate) fn relabel_wrap_suite(wrap: &mut KvWrap, kid: &str) {
     item.enc = encode_base64url_nopad(&vec![7; size]);
 }
 
+/// Name `handle` on the wrap addressed to `kid`, which still opens with the
+/// key of that kid.
+pub(crate) fn relabel_wrap_handle(wrap: &mut KvWrap, kid: &str, handle: &str) {
+    let item = (wrap.wrap.iter_mut()).find(|item| item.kid == kid).unwrap();
+    item.recipient_handle = handle.to_string();
+}
+
 /// A workspace where a store encrypted for bob's second key, which
 /// members/active lists for bob, is read by bob with his first key. `broken`
 /// breaks the public key file of the second key in bob's keystore.

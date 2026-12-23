@@ -664,6 +664,8 @@ Key expiration establishes an administrative boundary against generating new cip
 
 Kapsaro does not employ traditional Certificate Revocation Lists (CRLs) or online OCSP responders. Revoking operational trust from a compromised key requires removing it from `members/active/`, rewrapping workspace artifacts, and updating the local approval database (`known_keys`; see §8.8.4).
 
+If your own key is compromised, you must also delete it from the local keystore on all of your endpoints, because they keep accepting signatures by a self key after it leaves `members/active/` (step 5 of §8.8.2).
+
 <a id="441-immutability-of-key-statement-id-kid"></a>
 
 ##### 2.10.4.2 Immutability of Key Statement ID (kid)
@@ -1566,6 +1568,8 @@ While self-signatures prevent unauthorized modification of existing PublicKeys, 
 | Primary Defense | (1) `sid` bound in payload AAD; (2) signature verification |
 | Degradation Condition | Implementation fails to bind `sid` in AAD |
 | Expected Failure Point | AEAD decryption failure or signature verification failure |
+
+These defenses do not detect the replacement of a whole encrypted file with another one. For example, if the staging store overwrites the production store, verification succeeds and the staging values are read. The substituted file carries a valid signature and valid context bindings, and the signature does not cover the file name. Prevent this replacement with branch protection and pull request review.
 
 <a id="114-entry-swapping-within-the-same-kv-enc"></a>
 

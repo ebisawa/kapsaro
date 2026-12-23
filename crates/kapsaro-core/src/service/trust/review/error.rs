@@ -1,8 +1,8 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-//! Error builders for rejected trust approvals during review.
-//! Centralizes the wording so signer and recipient rejections stay consistent.
+//! Error builder for a signer key whose trust approval was rejected.
+//! Names the rejected member and key in the error the review returns.
 
 use crate::error::codes::TRUST_REJECTED_RULE;
 use crate::service::trust::TrustApprovalCandidate;

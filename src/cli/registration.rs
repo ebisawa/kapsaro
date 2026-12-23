@@ -8,10 +8,9 @@ mod output;
 
 use crate::cli::common::command::require_member_handle;
 use crate::cli::common::context::CliContext;
-use crate::cli::common::output::text::layout::escape_field;
 use crate::cli::common::output::text::print_warning_line;
 use crate::cli::common::output::text::registration::print_init_noop_summary;
-use crate::cli::common::presentation::tty;
+use crate::cli::common::presentation::{format_full_path_for_text, tty};
 use crate::cli::common::ssh::resolve_ssh_context;
 use crate::cli::identity_prompt;
 use crate::cli::options::ToCommonOptions;
@@ -74,7 +73,7 @@ fn run_existing_init(
             if init_workspace.state == InitWorkspaceState::CompleteStructure {
                 eprintln!(
                     "Completed workspace structure: {}",
-                    escape_field(&workspace.path().display().to_string())
+                    format_full_path_for_text(workspace.path())
                 );
             }
             print_init_noop_summary(&init_workspace.workspace_path);
@@ -94,7 +93,7 @@ fn validate_registration_workspace(
             .ok_or_else(|| {
                 Error::build_not_found_error(format!(
                     "Workspace does not exist: {}. Initialize it before joining.",
-                    escape_field(&workspace.path().display().to_string())
+                    format_full_path_for_text(workspace.path())
                 ))
             })?
             .validate()?;

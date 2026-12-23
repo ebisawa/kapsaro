@@ -13,6 +13,12 @@ pub(crate) fn format_path_for_text(path: &Path) -> String {
     escape_field(&format_path_relative_to_cwd(path))
 }
 
+/// Like [`format_path_for_text`], but not shortened against the working
+/// directory, for a message that names where a workspace is.
+pub(crate) fn format_full_path_for_text(path: &Path) -> String {
+    escape_field(&path.display().to_string())
+}
+
 /// A path as a value, for JSON output and logs.
 pub(crate) fn format_path_relative_to_cwd(path: &Path) -> String {
     DisplayBase::resolve().relative(path)

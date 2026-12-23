@@ -4,7 +4,7 @@
 //! Path display contracts for available and unavailable working directories.
 //! Exercises fallback formatting without changing the process working directory.
 
-use super::DisplayBase;
+use super::{format_full_path_for_text, DisplayBase};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -36,4 +36,13 @@ fn test_path_display_preserves_locations_with_or_without_a_working_directory() {
         };
         assert_eq!(base.relative(Path::new(path)), expected, "{name}");
     }
+}
+
+#[test]
+fn test_full_path_for_text_keeps_the_working_directory_on_one_line() {
+    let cwd = std::env::current_dir().unwrap();
+    let path = cwd.join("x\nWarning: forged");
+
+    let expected = format!(r"{}/x\nWarning: forged", cwd.display());
+    assert_eq!(format_full_path_for_text(&path), expected);
 }

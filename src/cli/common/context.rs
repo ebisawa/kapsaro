@@ -8,8 +8,9 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::cli::common::output::text::layout::escape_field;
-use crate::cli::common::presentation::{format_path_for_text, format_path_relative_to_cwd};
+use crate::cli::common::presentation::{
+    format_full_path_for_text, format_path_for_text, format_path_relative_to_cwd,
+};
 use crate::cli::options::{CommonOptions, ToCommonOptions};
 use kapsaro_core::api::config::LocalStateSession;
 use kapsaro_core::api::doctor::{DoctorWorkspaceResolution, DoctorWorkspaceSource};
@@ -136,7 +137,7 @@ impl CliContext {
                 if target.kind() == WorkspaceKind::Global {
                     Error::build_not_found_error(format!(
                         "Global workspace {} is not initialized. Run kapsaro init --global.",
-                        escape_field(&path.display().to_string())
+                        format_full_path_for_text(&path)
                     ))
                 } else {
                     Error::build_config_error(format!(

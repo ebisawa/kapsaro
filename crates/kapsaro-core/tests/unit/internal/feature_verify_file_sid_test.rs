@@ -12,7 +12,7 @@ use crate::feature::envelope::key_schedule::FileKeySchedule;
 use crate::feature::envelope::signature::sign_file_document;
 use crate::feature::envelope::unwrap::unwrap_master_key_for_file_with_context;
 use crate::feature::rewrap::{rewrap_content, RewrapRequest};
-use crate::feature::verify::file::verify_file_document;
+use crate::feature::verify::file::{verify_file_document, verify_file_document_report};
 use crate::format::content::{EncContent, FileEncContent};
 use crate::model::file_enc::FileEncDocument;
 use crate::test_support::storage::keystore::storage::{list_kids, load_public_key};
@@ -78,6 +78,20 @@ fn test_verify_file_document_rejects_sid_mismatch_with_valid_signature() {
     assert!(
         error.to_string().contains("sid"),
         "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn test_verify_file_document_report_fails_on_sid_mismatch_with_valid_signature() {
+    let (document, _key_ctx, _temp_dir, _kid) = build_signed_document_with_sid_mismatch();
+
+    let report = verify_file_document_report(&document);
+
+    assert!(!report.verified);
+    assert!(
+        report.message.contains("SID mismatch"),
+        "unexpected message: {}",
+        report.message
     );
 }
 

@@ -88,7 +88,7 @@ Certain security properties cannot be established through cryptographic primitiv
 
 | Operational Area | Required Operational Assumption |
 |------------------|---------------------------------|
-| Key Identity Attribution | Rigorous TOFU verification, out-of-band fingerprint confirmation, and optional GitHub online verification |
+| Key Identity Attribution | Rigorous TOFU verification, out-of-band `kid` and fingerprint confirmation, and optional GitHub online verification |
 | Active Membership Integrity | Strict repository access control, mandatory pull request reviews, branch protection rules, and audit logging |
 | Local Trusted Boundary Isolation | Hardened operator workstations, restricted filesystem permissions (`0700`/`0600`), and secure SSH agent/key handling |
 | CI/CD Key Ingestion | Execution confined to trusted refs (protected branches/tags), maintainer-controlled pipelines, and isolated runners |
@@ -213,9 +213,9 @@ graph TB
 
 Within this architecture, the user's SSH private key performs two distinct functions:
 1. Public Key Attestation: Binds the Kapsaro public key to an established SSH identity via an OpenSSH SSHSIG signature (`kapsaro-attestation` namespace).
-2. Private Key Protection: Generates an ephemeral SSH signature (`kapsaro-key-protection` namespace) on demand, from which the symmetric decryption key for `private.json` is derived (see §7.2).
+2. Private Key Protection: Generates an SSH signature (`kapsaro-key-protection` namespace) each time it is needed, from which the symmetric decryption key for `private.json` is derived (see §7.2).
 
-For SSH-protected keys, decryption requires both `private.json` and signing capability for the designated SSH key, through an agent or direct access to the SSH private key. Password-protected keys use the separate flow in §7.3. Host compromise is discussed in §7.4.
+For SSH-protected keys, decryption requires both `private.json` and the SSH key's signature that protects that file. Generating the signature uses an agent or direct access to the SSH private key. Password-protected keys use the separate flow in §7.3. Host compromise is discussed in §7.4.
 
 <a id="24-multi-layered-trust-architecture"></a>
 
@@ -843,7 +843,7 @@ The signed message is the JCS-canonicalized JSON representation of the attestati
 - Optional `binding_claims` (e.g., GitHub account)
 - Optional `created_at` and `expires_at`
 
-The `kid`, `attestation`, and `signature` fields are excluded from the attestation body. Attestation proves that the SSH key owner authorized the generation of this Kapsaro key statement. It does not certify human identity, which must be corroborated through administrative review or online checks. The attestation signature itself is always an SSH Ed25519 signature, whatever the kind of the Kapsaro signing key, so it is not post-quantum (§8.8.7).
+The `kid`, `attestation`, and `signature` fields are excluded from the attestation body. Attestation proves that a signature over this Kapsaro key statement was made with the SSH key. Anyone who can request signatures from `ssh-agent` can also obtain a signature over a statement of their choosing, so attestation does not prove that the SSH key owner approved the statement (§8.8.4). Nor does it certify human identity, which must be corroborated through administrative review or online checks. The attestation signature itself is always an SSH Ed25519 signature, whatever the kind of the Kapsaro signing key, so it is not post-quantum (§8.8.7).
 
 <a id="57-online-identity-verification-via-github"></a>
 
@@ -1272,7 +1272,7 @@ The local trust store is an intentional exception to the mandatory `signer_pub` 
 
 Cryptographic signatures and structural validation on the trust store protect against accidental corruption or unauthorized local modification, though they cannot fully defend against an attacker with full write access to the host's local storage. Because silently recreating or discarding an invalid trust store could erase prior security approvals to an attacker's advantage, recovering from a corrupted trust store requires explicit user intervention.
 
-When vetting new workspace members or previously unseen keys, users review the key-statement metadata, the SSH key fingerprint, and any associated GitHub profile data. Online verification provides corroborating identity evidence rather than an authoritative trust anchor. If a candidate PublicKey is expired, `member verify --approve` rejects it immediately without persisting it to `known_keys`. Expired-key recovery flags cannot override this rejection.
+When vetting new workspace members or previously unseen keys, users review the key-statement metadata (including the `kid`), the SSH key fingerprint, and any associated GitHub profile data. Online verification provides corroborating identity evidence rather than an authoritative trust anchor. If a candidate PublicKey is expired, `member verify --approve` rejects it immediately without persisting it to `known_keys`. Expired-key recovery flags cannot override this rejection.
 
 <a id="105-limited-exceptions"></a>
 
@@ -1308,7 +1308,7 @@ Kapsaro's PrivateKey (comprising a KEM private key, either an X-Wing seed or an 
 PrivateKey protection is structured into two distinct defensive layers:
 
 - Layer 1 (Filesystem Isolation): The local keystore resides within the local host trust boundary. Operating system filesystem access controls and directory ownership confine access to `private.json` to processes executing under the user's authority. In routine operation, this is the primary line of defense.
-- Layer 2 (At-Rest Encryption): The contents of `private.json` (the payload holding secret key material) are encrypted under a symmetric key. This symmetric key is an ephemeral, per-operation value re-derived each time the PrivateKey is loaded. This layer provides confidentiality even if the `private.json` file leaks outside the host trust boundary.
+- Layer 2 (At-Rest Encryption): The contents of `private.json` (the payload holding secret key material) are encrypted under a symmetric key. This symmetric key is an ephemeral, per-operation value re-derived each time the PrivateKey is loaded. This layer provides confidentiality even if the `private.json` file leaks outside the host trust boundary, as long as the attacker does not obtain the SSH signature or password needed to derive the symmetric key.
 
 Two distinct modes re-derive this Layer-2 symmetric key. Both modes share the underlying PrivateKey format and directory layout (§7.1.2), as well as the ciphertext structure. However, SSH-based and password-based modes employ separate derivation pipelines and distinct HKDF info strings, ensuring that keys derived under one scheme cannot be cross-reused in the other:
 
@@ -1349,7 +1349,7 @@ Here, `alg.fpr` serves strictly as an identifier for the SSH public key correspo
 
 SSH-based protection re-derives the symmetric encryption key (`enc_key`) that encrypts `private.json` from a deterministic SSH signature each time the PrivateKey is loaded into memory. This transparently protects the PrivateKey at rest without requiring a dedicated Kapsaro password.
 
-The encryption key (`enc_key`) is an HKDF-derived symmetric key generated from raw SSH signature bytes, completely distinct from the SSH private key itself. `enc_key` is treated as a transient, ephemeral value re-derived on each invocation. Successfully deriving `enc_key` requires both operational SSH signing capability and the intact `protected` header of the target `private.json`.
+The encryption key (`enc_key`) is an HKDF-derived symmetric key generated from raw SSH signature bytes, completely distinct from the SSH private key itself. `enc_key` is treated as a transient, ephemeral value re-derived on each invocation. Successfully deriving `enc_key` requires both a signature by the SSH key and the intact `protected` header of the target `private.json`.
 
 <a id="921-key-derivation-pipeline"></a>
 
@@ -1418,7 +1418,7 @@ Execution proceeds through three sequential phases:
 2. Reconstruct IKM and `enc_key` from the target `protected` header (`ikm_salt`, `hkdf_salt`, `kid`) and the SSH signature.
 3. Decrypt ciphertext using `jcs(protected)` as AAD, detecting any metadata tampering.
 
-Any actor possessing access to `private.json` and active signing authority for the designated SSH key can reconstruct `enc_key` and decrypt the PrivateKey. The operational assumptions underpinning this mechanism are examined in §7.4.
+Any actor who has obtained both `private.json` and the designated SSH key's signature over its signing message can reconstruct `enc_key` and decrypt the PrivateKey. The operational assumptions underpinning this mechanism are examined in §7.4.
 
 <a id="93-password-based-protection"></a>
 
@@ -1471,20 +1471,23 @@ As an architectural trade-off, environment variables remain accessible within pr
 
 SSH-based PrivateKey protection re-derives `enc_key` dynamically from SSH signing operations, providing an additional layer of at-rest encryption in the event that `private.json` is exfiltrated independently.
 
-Re-deriving `enc_key` and unlocking the PrivateKey strictly requires concurrent possession of three distinct artifacts:
+Re-deriving `enc_key` and unlocking the PrivateKey requires two things:
 
-1. The `protected` header from the target `private.json`
-2. Active signing authorization for the designated SSH key within the `kapsaro-key-protection` namespace
-3. The encrypted ciphertext (`encrypted.ct`)
+1. The target `private.json`: It holds both the `protected` header used for key derivation and the ciphertext (`encrypted.ct`).
+2. One SSH signature: A signature by the designated SSH key, within the `kapsaro-key-protection` namespace, over the signing message built from `ikm_salt` in the `protected` header.
 
-Under standard operational conditions, all three artifacts reside on the user's primary workstation, allowing seamless legitimate access. Whether an adversary who compromises the workstation can simultaneously acquire all three depends fundamentally on the operational posture of the SSH key:
+The two need not be held at the same time. The signing message is constant for a given `private.json` and Ed25519 signatures are deterministic, so the signature has the same value every time. An attacker who holds a copy of `private.json` and obtains this signature once can decrypt that copy from then on without using the SSH key. The same applies when the copy is exfiltrated first and the signature is obtained later.
 
-- Unrestricted Agent / Unprotected Key: If `ssh-agent` remains resident without per-operation user confirmation, or if the SSH private key has no passphrase, host compromise immediately yields signing authority, uniting all three requirements. In this configuration, the SSH encryption layer offers no independent defense.
+Replacing the SSH key or setting a passphrase restricts only later signing on the user's machine. Once the signature has been obtained, these measures do not protect an exfiltrated copy of `private.json`. The result is the same when the SSH private key itself is stolen, because the attacker can make this signature with the stolen key. If both a copy and the signature may have been obtained, treat the Kapsaro key as compromised and replace it by following §8.8.2.
+
+Under standard operational conditions, both `private.json` and the SSH key reside on the user's primary workstation, allowing seamless legitimate access. Whether an adversary who compromises the workstation can obtain both `private.json` and the signature depends fundamentally on the operational posture of the SSH key:
+
+- Unrestricted Agent / Unprotected Key: If `ssh-agent` remains resident without per-operation user confirmation, or if the SSH private key has no passphrase, host compromise immediately yields signing authority, and with it everything that decryption requires. In this configuration, the SSH encryption layer offers no independent defense.
 - Confirmed agent / passphrase-protected key: Per-signature confirmation (e.g., `ssh-add -c`) and passphrases add a step before signing. A compromised host may still capture a passphrase, mislead the user into approving a request, or read unlocked key material, so these controls do not guarantee protection after host compromise.
 
 SSH signing capability is sensitive because an attacker who also obtains the target `private.json` can derive its protection key. Restrict agent socket access and forwarding even when the encrypted file is currently protected.
 
-Securing the underlying host (OS access controls, filesystem permissions, storage encryption) and maintaining strict SSH operational hygiene (passphrases, confirmation prompts) are foundational responsibilities external to Kapsaro. Provided these operational controls are upheld, the security of this scheme relies on preventing concurrent compromise of the three necessary artifacts.
+Securing the underlying host (OS access controls, filesystem permissions, storage encryption) and maintaining strict SSH operational hygiene (passphrases, confirmation prompts) are foundational responsibilities external to Kapsaro. Provided these operational controls are upheld, the security of this scheme relies on preventing an attacker from obtaining both `private.json` and the SSH signature.
 
 ---
 
@@ -1520,7 +1523,7 @@ The scenarios below use the context-binding rules in Appendix B and the authoriz
 | Attack Vector | Attacker alters fields within `members/active/<id>.json` |
 | Attacker Capability | Write access to the Git repository |
 | Primary Defense | (1) Self-signature verification; (2) SSH attestation verification |
-| Degradation Condition | The victim's original SSH private key is compromised |
+| Degradation Condition | The victim's original SSH private key is compromised, or the attacker can request signatures from the `ssh-agent` that holds it |
 | Expected Failure Point | Rejected with `E_SELF_SIG_INVALID` or `E_ATTESTATION_INVALID` |
 
 <a id="1122-attacker-inserts-a-new-key"></a>
@@ -1533,7 +1536,7 @@ The scenarios below use the context-binding rules in Appendix B and the authoriz
 | Attacker Capability | Write access to the repository and possession of their own SSH Ed25519 key |
 | Self-Signature / Attestation | The attacker produces valid self-signatures and attestations using their own keys |
 | Primary Defense | (1) TOFU-based manual verification; (2) Corroborating evidence from online verification; (3) Anomaly detection for `known_keys` and `kid` collisions |
-| Degradation Condition | Inadvertent approval during manual review, repository governance failure, compromised GitHub account, or leaked SSH attestor private key |
+| Degradation Condition | Inadvertent approval during manual review, repository governance failure, compromised GitHub account, leaked SSH attestor private key, or unauthorized signature requests to `ssh-agent` |
 | Expected Failure Point | Rejection during human review or refusal to promote due to verification anomalies |
 
 While self-signatures prevent unauthorized modification of existing PublicKeys, they cannot prevent an attacker from generating a completely new, structurally valid PublicKey using their own keys. The primary defense against unauthorized key insertion is TOFU manual verification and rigorous repository governance. During initial onboarding or first contact with a collaborator, identity confirmation should be performed through an out-of-band communication channel outside the repository.
@@ -1626,7 +1629,7 @@ These attack scenarios share a common structural defense: context bindings (`sid
 | Domain | Limitation or Non-Goal |
 | --- | --- |
 | Key Compromise and Forward Secrecy | If a recipient's long-term private key is compromised, all historical wraps addressed to that recipient become decryptable |
-| PrivateKey Protection | If an SSH private key (or signing authority) is compromised alongside `private.json`, the protected Kapsaro key is compromised |
+| PrivateKey Protection | If an attacker obtains both `private.json` and the SSH key's signature that protects that file, even at different times, the protected Kapsaro key is compromised. Once the signature has been obtained, replacing the SSH key or setting a passphrase does not protect an exfiltrated `private.json` (§7.4) |
 | Quantum Computers | A mixed or X25519-only artifact is not protected against harvest-now-decrypt-later attacks, and Git history can keep earlier X25519 wraps of the same MK. Signatures resist forgery only while every signing key a reader accepts is a composite key; an Ed25519 signing key, SSH attestation, SSH-signature-based PrivateKey protection, and the 160-bit `kid` remain traditional and are therefore weak against a quantum computer (§8.8.7) |
 | Maturity of the Post-Quantum Components | The hybrid KEM depends on hpke 0.15.2, x-wing 0.1.1, and ml-kem 0.3.4. x-wing and ml-kem have not been independently audited, and hpke has had no paid audit. None of the referenced specifications is an RFC. The standard decapsulation key of x-wing 0.1.1 accepts a non-contributory ciphertext for the X25519 component (all-zero shared secret); confidentiality holds because the ML-KEM shared secret enters the combiner. The implementation must follow the final specification once it is settled (§2.2.5). The composite signature depends on ml-dsa 0.1.2, which has not been independently audited and has not reached 1.0; the composite limits the effect of a defect in it (§2.4.4) |
 | Recipient Addition and Past Versions | A new member can read every entry as of joining. For an artifact to which a recipient was added with the MK kept, before kv-enc began regenerating the MK on addition, running `--rotate-key` later does not restore the boundary for past versions (§5.8.1) |
@@ -1647,7 +1650,7 @@ These attack scenarios share a common structural defense: context bindings (`sid
 
 HPKE Base mode isolates each wrap operation with an ephemeral key pair. However, if a recipient's long-term private key is compromised, an attacker possessing historical repository archives can open every wrap addressed to that recipient. Kapsaro does not claim backward or forward secrecy against long-term private key compromise.
 
-If an SSH private key (or resident `ssh-agent` socket) used for PrivateKey protection is compromised concurrently with access to `private.json`, the underlying Kapsaro private key must be assumed fully compromised. Because an SSH key may safeguard multiple Kapsaro key generations, executing `rewrap --rotate-key` solely on affected files is insufficient.
+If an SSH private key (or resident `ssh-agent` socket) used for PrivateKey protection is compromised and `private.json` is also accessed, even at different times, the underlying Kapsaro private key must be assumed fully compromised. The signature used for protection has the same value every time, so once it has been obtained, replacing the SSH key or setting a passphrase does not protect an exfiltrated copy of `private.json` (§7.4). Because an SSH key may safeguard multiple Kapsaro key generations, executing `rewrap --rotate-key` solely on affected files is insufficient.
 
 `rewrap --rotate-key` functions as a post-compromise damage-containment measure, not a mechanism that retroactively restores secrecy to exposed data. When key compromise is suspected:
 
@@ -1683,9 +1686,15 @@ When offboarding a member:
 
 #### 8.8.4 Initial Approval and Identity Review
 
-Workspace initialization and initial public key onboarding operate under a Trust-On-First-Use (TOFU) trust model. Cryptographic mechanisms cannot prevent first-contact MITM attacks or total workspace spoofing. When approving candidate keys via `member verify --approve` or interactive `rewrap`, administrators must verify key-statement metadata, the SSH key fingerprint, and linked GitHub identity data via an out-of-band communication channel (e.g., secure messaging, video verification, or in-person review).
+Workspace initialization and initial public key onboarding operate under a Trust-On-First-Use (TOFU) trust model. Cryptographic mechanisms cannot prevent first-contact MITM attacks or total workspace spoofing. When approving candidate keys via `member verify --approve` or interactive `rewrap`, administrators must verify key-statement metadata (including the `kid`), the SSH key fingerprint, and linked GitHub identity data via an out-of-band communication channel (e.g., secure messaging, video verification, or in-person review).
 
-If an attestor's GitHub account is compromised, online verification checks become untrustworthy. Similarly, if an SSH attestor private key is stolen, an adversary can synthesize structurally valid public-key documents. These represent residual operational risks. Once compromise is identified, administrators must manually purge untrusted keys from `members/active/` and flush affected entries from the local trust store.
+If an attestor's GitHub account is compromised, online verification checks become untrustworthy.
+
+An adversary who can obtain a signature by the attestor's SSH key can synthesize a structurally valid public-key document that contains the adversary's own keys. This covers theft of the SSH private key and also the ability to request signatures from `ssh-agent`, for example from a host the agent is forwarded to. If that SSH key is registered with a GitHub account, the synthesized document also passes online verification. Its SSH key fingerprint and GitHub account match the genuine ones, so these two cannot reveal the forgery. Confirm a new `kid` with its owner via an out-of-band channel.
+
+Exploiting the synthesized document also requires getting a reader to accept its key. In normal operation, the key is accepted only when the document is committed as a member document and the reader approves the key. Under non-member acceptance, the key is accepted once the reader confirms it interactively. Reads with `KAPSARO_STRICT_KEY_CHECKING=no` accept the key if the document is registered as a member document (§6.5).
+
+These represent residual operational risks. Once compromise is identified, administrators must manually purge untrusted keys from `members/active/` and flush affected entries from the local trust store.
 
 <a id="135-local-trusted-area"></a>
 
@@ -1833,7 +1842,7 @@ Use this checklist to verify the operational prerequisites described in the guid
 #### 9.4.1 Adoption Fit Assessment
 
 - Enforce rigorous Git and PR review controls on all modifications to `members/active/`.
-- Validate key-statement metadata and SSH key fingerprints via out-of-band communication during initial TOFU approval.
+- Validate key-statement metadata (including the `kid`) and SSH key fingerprints via out-of-band communication during initial TOFU approval.
 - Rotate production secret values identified in disclosure history whenever a member is offboarded.
 - Secure the local host environment (workstations, local keystores, local trust stores, and SSH agent configurations) and isolate CI/CD pipelines.
 - Formally accept system boundaries regarding non-recoverable past disclosures and decentralized policy enforcement.
@@ -1859,7 +1868,7 @@ Use this checklist to verify the operational prerequisites described in the guid
 
 #### 9.4.4 TOFU Approval (§1.6.4, §8.8.4)
 
-- Confirm key-statement metadata and SSH key fingerprints via an out-of-band channel (e.g., secure call, video, or in-person) during initial key onboarding.
+- Confirm key-statement metadata (including the `kid`) and SSH key fingerprints via an out-of-band channel (e.g., secure call, video, or in-person) during initial key onboarding.
 - Thoroughly review GitHub account identity binding data during `member verify --approve`.
 - Never approve unverified keys or bypass identity validation.
 

@@ -12,11 +12,7 @@ use super::candidate::TrustApprovalCandidate;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignerTrustOutcome {
     Accepted,
-    NeedsKnownKeyApproval(TrustApprovalCandidate),
-    NeedsNonMemberAcceptance {
-        candidate: TrustApprovalCandidate,
-        current_recipients: Vec<String>,
-    },
+    NeedsKnownKeyApproval(Box<TrustApprovalCandidate>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

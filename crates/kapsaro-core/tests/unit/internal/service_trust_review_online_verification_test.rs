@@ -1,9 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    review_candidate_for_confirmation, verify_trust_candidate_online, InteractiveTrustReviewKind,
-};
+use super::{review_candidate_for_confirmation, verify_trust_candidate_online};
 use crate::service::trust::{TrustApprovalCandidate, TrustApprovalCandidateBuilder};
 
 fn candidate(configured: bool) -> TrustApprovalCandidate {
@@ -24,13 +22,13 @@ fn verified_candidate(candidate: &TrustApprovalCandidate) -> TrustApprovalCandid
     );
     TrustApprovalCandidateBuilder::from_known_key_candidate(candidate.service_candidate())
         .with_verified_service_evidence(evidence)
-        .with_online_verification_context(true, Some("verified".to_string()))
+        .with_online_verification_message(Some("verified".to_string()))
         .build()
 }
 
 fn failed_candidate(candidate: &TrustApprovalCandidate, message: &str) -> TrustApprovalCandidate {
     TrustApprovalCandidateBuilder::from_known_key_candidate(candidate.service_candidate())
-        .with_online_verification_context(true, Some(message.to_string()))
+        .with_online_verification_message(Some(message.to_string()))
         .build()
 }
 
@@ -39,14 +37,10 @@ fn test_review_candidate_for_confirmation_skips_unconfigured_binding() {
     let candidate = candidate(false);
     let mut called = false;
 
-    let reviewed = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::KnownKeyApproval,
-        &mut |_candidate| {
-            called = true;
-            Ok(candidate.clone())
-        },
-    )
+    let reviewed = review_candidate_for_confirmation(&candidate, &mut |_candidate| {
+        called = true;
+        Ok(candidate.clone())
+    })
     .unwrap();
 
     assert_eq!(reviewed, candidate);
@@ -57,11 +51,9 @@ fn test_review_candidate_for_confirmation_skips_unconfigured_binding() {
 fn test_review_candidate_for_confirmation_accepts_verified_result() {
     let candidate = candidate(true);
 
-    let reviewed = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::KnownKeyApproval,
-        &mut |candidate| Ok(verified_candidate(candidate)),
-    )
+    let reviewed = review_candidate_for_confirmation(&candidate, &mut |candidate| {
+        Ok(verified_candidate(candidate))
+    })
     .unwrap();
 
     assert_eq!(reviewed.github_id(), Some(42));
@@ -70,53 +62,12 @@ fn test_review_candidate_for_confirmation_accepts_verified_result() {
 }
 
 #[test]
-fn test_review_candidate_for_confirmation_allows_non_member_failed_online_result() {
-    let candidate = candidate(true);
-
-    let reviewed = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::NonMemberAcceptance,
-        &mut |candidate| Ok(failed_candidate(candidate, "not found")),
-    )
-    .unwrap();
-
-    assert_eq!(reviewed.online_verification_message(), Some("not found"));
-    assert!(!reviewed.is_github_verified());
-}
-
-#[test]
-fn test_review_candidate_for_confirmation_allows_non_member_verifier_error() {
-    let candidate = candidate(true);
-
-    let reviewed = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::NonMemberAcceptance,
-        &mut |_candidate| {
-            Err(crate::Error::build_verification_error(
-                "E_ONLINE_API_ERROR".to_string(),
-                "GitHub API unavailable".to_string(),
-            ))
-        },
-    )
-    .unwrap();
-
-    assert!(reviewed.online_verification_attempted());
-    assert_eq!(
-        reviewed.online_verification_message(),
-        Some("GitHub API unavailable")
-    );
-    assert!(!reviewed.is_github_verified());
-}
-
-#[test]
 fn test_review_candidate_for_confirmation_requires_online_verification_for_known_key() {
     let candidate = candidate(true);
 
-    let error = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::KnownKeyApproval,
-        &mut |candidate| Ok(failed_candidate(candidate, "not found")),
-    )
+    let error = review_candidate_for_confirmation(&candidate, &mut |candidate| {
+        Ok(failed_candidate(candidate, "not found"))
+    })
     .unwrap_err();
 
     assert_eq!(error.kind(), crate::ErrorKind::Verify);
@@ -132,16 +83,12 @@ fn test_review_candidate_for_confirmation_requires_online_verification_for_known
 fn test_review_candidate_for_confirmation_propagates_known_key_verifier_error() {
     let candidate = candidate(true);
 
-    let error = review_candidate_for_confirmation(
-        &candidate,
-        InteractiveTrustReviewKind::KnownKeyApproval,
-        &mut |_candidate| {
-            Err(crate::Error::build_verification_error(
-                "E_ONLINE_API_ERROR".to_string(),
-                "GitHub API unavailable".to_string(),
-            ))
-        },
-    )
+    let error = review_candidate_for_confirmation(&candidate, &mut |_candidate| {
+        Err(crate::Error::build_verification_error(
+            "E_ONLINE_API_ERROR".to_string(),
+            "GitHub API unavailable".to_string(),
+        ))
+    })
     .unwrap_err();
 
     assert_eq!(error.rule(), Some("E_ONLINE_API_ERROR"));

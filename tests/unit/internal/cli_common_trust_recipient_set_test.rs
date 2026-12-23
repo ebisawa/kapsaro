@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::cli::common::trust::{
-    format_member_key_review_lines, format_non_member_signer_review_lines,
-    format_recipient_set_member_review_lines, format_recipient_set_review_lines,
-    format_signer_key_review_lines, recipient_set_review_prompt, ArtifactRecipientReviewRow,
+    format_member_key_review_lines, format_recipient_set_member_review_lines,
+    format_recipient_set_review_lines, format_signer_key_review_lines, recipient_set_review_prompt,
+    ArtifactRecipientReviewRow,
 };
 use crate::cli::stderr_color_guard::StderrColorGuard;
 use console::strip_ansi_codes;
@@ -39,35 +39,6 @@ fn test_format_signer_key_review_lines_uses_user_facing_copy_and_github_account(
     assert!(!rendered.contains("GitHub check"));
     assert!(!rendered.contains("Context:"));
     assert!(!rendered.contains("decrypt signer"));
-}
-
-#[test]
-fn test_format_non_member_signer_review_lines_says_decision_is_one_time_only() {
-    let candidate = candidate_with_verified_github();
-
-    let rendered =
-        format_non_member_signer_review_lines(&candidate, &["alice@example.com".to_string()])
-            .join("\n");
-
-    assert!(rendered.contains("Signer outside active members"));
-    assert!(rendered.contains("Accept only if you intentionally want to read this artifact once."));
-    assert!(rendered.contains("This decision will not save the signer key as trusted."));
-    assert!(rendered.contains("Current recipients"));
-    assert!(rendered.contains("alice@example.com"));
-    assert!(!rendered.contains("Context:"));
-    assert!(!rendered.contains("decrypt signer"));
-}
-
-#[test]
-fn test_format_non_member_signer_review_lines_warns_after_online_verification_failure() {
-    let candidate = candidate_with_failed_github_verification();
-
-    let rendered = format_non_member_signer_review_lines(&candidate, &[]).join("\n");
-
-    assert!(rendered.contains(
-        "Warning: GitHub online verification did not verify this signer: online verification failed"
-    ));
-    assert!(rendered.contains("GitHub account     not verified"));
 }
 
 #[test]
@@ -393,21 +364,7 @@ fn candidate_with_verified_github() -> TrustApprovalCandidate {
         Some("SHA256:test".to_string()),
         true,
         Some((42, "octocat".to_string(), "SHA256:test".to_string(), 12345)),
-        true,
         None,
         false,
-    )
-}
-
-fn candidate_with_failed_github_verification() -> TrustApprovalCandidate {
-    TrustApprovalCandidate::for_test_review(
-        "bob@example.com",
-        "KAD1AAAA1111BBBB2222CCCC3333DDDD",
-        Some("SHA256:test".to_string()),
-        true,
-        None,
-        true,
-        Some("online verification failed".to_string()),
-        true,
     )
 }

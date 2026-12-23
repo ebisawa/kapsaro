@@ -18,8 +18,7 @@ pub use artifact_recipient::{
 pub(crate) use execution::review_and_save_artifact_recipient_set;
 pub use execution::{
     execute_read_with_signer_trust, review_artifact_recipient_set_output,
-    review_write_recipient_trust, ArtifactRecipientSetReviewInput, ReadTrustConfirmations,
-    TrustReviewContext,
+    review_write_recipient_trust, ArtifactRecipientSetReviewInput, TrustReviewContext,
 };
 #[cfg(test)]
 pub use recipient::review_recipient_trust_with_confirmation;
@@ -27,12 +26,10 @@ pub use recipient::review_recipient_trust_with_confirmation;
 // forms are re-exported so the review tests can supply a stub instead.
 #[cfg(test)]
 pub use recipient::review_recipient_trust_with_confirmation_verifier;
-// Both entry points are reached through `execution` in production; the direct
-// re-export is what lets the review tests call them without that orchestration.
+// Production reaches this through `execution`; the direct re-export is what lets
+// the review tests call it without that orchestration.
 #[cfg(test)]
-pub use signer::{
-    enforce_read_trust_member_eligibility, review_signer_trust_with_confirmation_verifier,
-};
+pub use signer::review_signer_trust_with_confirmation_verifier;
 pub use types::{ReadSignerTrustReviewPlan, SignerTrustLabels, WriteRecipientTrustReviewPlan};
 
 #[cfg(test)]

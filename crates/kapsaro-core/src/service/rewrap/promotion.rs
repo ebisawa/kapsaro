@@ -340,10 +340,7 @@ impl TryFrom<&IncomingPromotionCandidate> for TrustApprovalCandidate {
             TrustApprovalCandidateBuilder::from_verified_signing_public_key(
                 &verified.verified_public_key,
             )?
-            .with_online_verification_context(
-                candidate.review.github_binding_configured,
-                Some(candidate.review.message.clone()),
-            )
+            .with_online_verification_message(Some(candidate.review.message.clone()))
             .with_optional_verified_service_evidence(
                 candidate.review.verified_service_evidence.clone(),
             )

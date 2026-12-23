@@ -3,22 +3,15 @@
 
 //! Runs GitHub-binding online verification on a single trust candidate.
 //! Skips candidates with no binding configured or already verified, and
-//! turns an unresolved result into an error unless non-member acceptance allows it.
+//! turns an unresolved result into an error.
 
 use crate::error::codes::TRUST_ONLINE_VERIFY_REQUIRED_RULE;
 use crate::service::online::GitHubOnlineVerifier;
 use crate::service::trust::{TrustApprovalCandidate, TrustApprovalCandidateBuilder};
 use crate::{Error, Result};
 
-#[derive(Clone, Copy)]
-pub(super) enum InteractiveTrustReviewKind {
-    KnownKeyApproval,
-    NonMemberAcceptance,
-}
-
 pub(super) fn review_candidate_for_confirmation<VerifyOnline>(
     candidate: &TrustApprovalCandidate,
-    review_kind: InteractiveTrustReviewKind,
     verify_online: &mut VerifyOnline,
 ) -> Result<TrustApprovalCandidate>
 where
@@ -28,23 +21,8 @@ where
         return Ok(candidate.clone());
     }
 
-    let reviewed = match verify_online(candidate) {
-        Ok(reviewed) => reviewed,
-        Err(error) if matches!(review_kind, InteractiveTrustReviewKind::NonMemberAcceptance) => {
-            TrustApprovalCandidateBuilder::from_known_key_candidate(candidate.service_candidate())
-                .with_online_verification_context(
-                    true,
-                    Some(error.format_user_message().to_string()),
-                )
-                .build()
-        }
-        Err(error) => return Err(error),
-    };
+    let reviewed = verify_online(candidate)?;
     if reviewed.is_github_verified() {
-        return Ok(reviewed);
-    }
-
-    if matches!(review_kind, InteractiveTrustReviewKind::NonMemberAcceptance) {
         return Ok(reviewed);
     }
 
@@ -62,10 +40,7 @@ pub(super) fn verify_trust_candidate_online(
     let evidence = GitHubOnlineVerifier::new().verify_known_key_candidate(service_candidate)?;
     Ok(
         TrustApprovalCandidateBuilder::from_known_key_candidate(service_candidate)
-            .with_online_verification_context(
-                true,
-                Some("GitHub verification succeeded".to_string()),
-            )
+            .with_online_verification_message(Some("GitHub verification succeeded".to_string()))
             .with_verified_service_evidence(evidence)
             .build(),
     )

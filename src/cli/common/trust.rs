@@ -39,16 +39,6 @@ pub(crate) fn confirm_signer_key_approval(candidate: &TrustApprovalCandidate) ->
     prompt_yes_no("Approve this key?", false)
 }
 
-pub(crate) fn confirm_non_member_acceptance(
-    candidate: &TrustApprovalCandidate,
-    recipients: &[String],
-) -> Result<bool> {
-    for line in format_non_member_signer_review_lines(candidate, recipients) {
-        print_trust_review_line(&line);
-    }
-    prompt_yes_no("Accept this signed artifact once?", false)
-}
-
 pub(crate) fn confirm_recipient_approvals(
     candidates: &[TrustApprovalCandidate],
 ) -> Result<Vec<TrustApprovalCandidate>> {
@@ -94,55 +84,6 @@ fn format_signer_key_review_lines(candidate: &TrustApprovalCandidate) -> Vec<Str
     let mut lines = format_key_approval_review_lines("This secret was signed by the member below.");
     lines.extend(format_candidate_review_lines(candidate));
     lines
-}
-
-fn format_non_member_signer_review_lines(
-    candidate: &TrustApprovalCandidate,
-    recipients: &[String],
-) -> Vec<String> {
-    let mut lines = vec![
-        "Signer outside active members:".to_string(),
-        String::new(),
-        "This secret was signed by a key that is not in the current active member list."
-            .to_string(),
-        "Accept only if you intentionally want to read this artifact once.".to_string(),
-        "This decision will not save the signer key as trusted.".to_string(),
-        String::new(),
-        "Signer".to_string(),
-    ];
-    lines.extend(format_candidate_review_lines(candidate));
-    if let Some(warning) = format_non_member_online_verification_warning(candidate) {
-        lines.push(warning);
-    }
-    if !recipients.is_empty() {
-        lines.push(String::new());
-        lines.push("Current recipients".to_string());
-        lines.extend(
-            recipients
-                .iter()
-                .map(|recipient| format!("  - {}", recipient)),
-        );
-    }
-    lines
-}
-
-fn format_non_member_online_verification_warning(
-    candidate: &TrustApprovalCandidate,
-) -> Option<String> {
-    if !candidate.github_binding_configured()
-        || !candidate.online_verification_attempted()
-        || candidate.is_github_verified()
-    {
-        return None;
-    }
-
-    let message = candidate
-        .online_verification_message()
-        .unwrap_or("online verification did not succeed");
-    Some(format!(
-        "Warning: GitHub online verification did not verify this signer: {}",
-        message
-    ))
 }
 
 fn format_recipient_key_review_lines(candidate: &TrustApprovalCandidate) -> Vec<String> {

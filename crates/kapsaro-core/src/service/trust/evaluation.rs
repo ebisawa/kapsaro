@@ -166,7 +166,9 @@ fn signer_outcome_from_requests(
         return Ok(SignerTrustOutcome::Accepted);
     };
     require_review_available(review_available, unknown_signer_review_error(&candidate))?;
-    Ok(SignerTrustOutcome::NeedsKnownKeyApproval(candidate))
+    Ok(SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(
+        candidate,
+    )))
 }
 
 pub(crate) fn artifact_recipient_outcome_from_decision<T>(

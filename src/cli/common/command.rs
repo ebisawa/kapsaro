@@ -9,7 +9,7 @@ use crate::cli::common::key_context::load_signing_key_context;
 use crate::cli::common::output::text::print_warnings;
 use crate::cli::common::presentation::tty;
 use crate::cli::common::trust::{
-    confirm_non_member_acceptance, confirm_recipient_approvals, confirm_signer_key_approval,
+    confirm_recipient_approvals, confirm_signer_key_approval,
     run_with_trust_command_session_reset_recovery,
 };
 use crate::cli::identity_prompt;
@@ -195,11 +195,6 @@ where
         |candidate, _context| {
             confirm_then_ensure_current(plan, || confirm_signer_key_approval(candidate))
         },
-        |candidate, _subject, recipients| {
-            confirm_then_ensure_current(plan, || {
-                confirm_non_member_acceptance(candidate, recipients)
-            })
-        },
         |candidates, _context| {
             confirm_then_ensure_current(plan, || confirm_recipient_approvals(candidates))
         },
@@ -276,7 +271,6 @@ fn format_signer_trust(outcome: &SignerTrustOutcome) -> &'static str {
     match outcome {
         SignerTrustOutcome::Accepted => "accepted",
         SignerTrustOutcome::NeedsKnownKeyApproval(_) => "needs-known-key-approval",
-        SignerTrustOutcome::NeedsNonMemberAcceptance { .. } => "needs-non-member-acceptance",
     }
 }
 

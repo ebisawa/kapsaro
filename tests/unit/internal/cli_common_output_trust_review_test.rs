@@ -12,7 +12,6 @@ fn candidate(
     fingerprint: Option<String>,
     github_binding_configured: bool,
     verified: bool,
-    attempted: bool,
     message: Option<String>,
 ) -> TrustApprovalCandidate {
     let member_handle = member_handle.into();
@@ -22,7 +21,6 @@ fn candidate(
         fingerprint,
         github_binding_configured,
         verified.then(|| (42, "octocat".to_string(), "SHA256:test".to_string(), 12345)),
-        attempted,
         message,
         !verified,
     )
@@ -34,7 +32,6 @@ fn test_format_candidate_review_lines_includes_required_fields() {
         "bob@example.com",
         Some("SHA256:test".to_string()),
         true,
-        false,
         false,
         None,
     );
@@ -61,7 +58,6 @@ fn test_format_candidate_review_lines_warns_when_github_binding_is_missing() {
         Some("SHA256:test".to_string()),
         false,
         false,
-        false,
         None,
     );
 
@@ -74,7 +70,7 @@ fn test_format_candidate_review_lines_warns_when_github_binding_is_missing() {
 
 #[test]
 fn test_format_candidate_review_lines_shows_github_id_without_login() {
-    let candidate = candidate("bob@example.com", None, true, false, false, None);
+    let candidate = candidate("bob@example.com", None, true, false, None);
 
     let lines = format_candidate_review_lines(&candidate);
     let rendered = lines.join("\n");
@@ -90,7 +86,6 @@ fn test_format_candidate_review_lines_shows_online_verification_failure_message(
         Some("SHA256:test".to_string()),
         true,
         false,
-        true,
         Some("online verification failed".to_string()),
     );
 
@@ -105,7 +100,6 @@ fn test_format_candidate_review_lines_shows_verified_github_mark() {
     let candidate = candidate(
         "bob@example.com",
         Some("SHA256:test".to_string()),
-        true,
         true,
         true,
         None,
@@ -129,7 +123,6 @@ fn test_format_candidate_review_lines_keeps_long_member_handles_and_hashes_inlin
         Some(format!("SHA256:{}", "abcdef0123456789".repeat(8))),
         true,
         false,
-        true,
         Some(format!(
             "online verification failed for {}",
             "github-response-fragment-".repeat(5)
@@ -149,7 +142,6 @@ fn test_format_failed_promotion_review_lines_keeps_long_messages_inline() {
     let candidate = candidate(
         format!("{}@example.com", "release.engineering.".repeat(4)),
         None,
-        false,
         false,
         false,
         None,

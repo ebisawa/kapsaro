@@ -9,9 +9,9 @@ use crate::service::trust::approval::ApprovedKnownKey;
 use crate::service::trust::{RecipientTrustOutcome, TrustApprovalCandidate};
 use crate::{Error, Result};
 
+use super::online_verification::review_candidate_for_confirmation;
 #[cfg(test)]
 use super::online_verification::verify_trust_candidate_online;
-use super::online_verification::{review_candidate_for_confirmation, InteractiveTrustReviewKind};
 
 #[cfg(test)]
 pub fn review_recipient_trust_with_confirmation<ConfirmRecipients>(
@@ -66,13 +66,7 @@ where
 {
     let reviewed = candidates
         .iter()
-        .map(|candidate| {
-            review_candidate_for_confirmation(
-                candidate,
-                InteractiveTrustReviewKind::KnownKeyApproval,
-                verify_online,
-            )
-        })
+        .map(|candidate| review_candidate_for_confirmation(candidate, verify_online))
         .collect::<Result<Vec<_>>>()?;
     let approved = confirm_recipients(&reviewed, context_label)?;
     if approved.len() != reviewed.len() {

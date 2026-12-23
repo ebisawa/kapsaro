@@ -51,7 +51,7 @@ Content key encryption and signatures protect the data stored and shared in Git.
 
 The remaining three stay traditional:
 
-- SSH attestation: A signature showing that the public key was created by the owner of the user's SSH key. An attacker with a quantum computer can derive the SSH private key from an SSH public key published on GitHub or elsewhere and forge an attested public key document. That document has a new `kid`, so readers accept it only after approving it. The countermeasure is to check a new `kid` with its owner through a channel other than the repository before approving it.
+- SSH attestation: A signature over the public key statement, made with the user's SSH key. An attacker with a quantum computer can derive the SSH private key from an SSH public key published on GitHub or elsewhere and forge an attested public key document. That document has a new `kid`, so readers accept it only after approving it. The countermeasure is to check a new `kid` with its owner through a channel other than the repository before approving it.
 - SSH signature-based private key protection: When the private key file in the local keystore (`private.json`) is protected with an SSH key, its strength depends on that SSH key. The file is not stored in Git, so an attacker must first obtain it from the user's machine.
 - Key ID: Approvals are recorded per `kid`. Anyone who can create another public key with the same `kid` can substitute it for an approved key. A quantum computer reduces this search to about $2^{80}$ operations, which is weaker than the composite signature.
 

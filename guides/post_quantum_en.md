@@ -45,7 +45,7 @@ Kapsaro does not use post-quantum algorithms on their own; it combines them with
 | Encryption of file content and KV entries, key derivation, and MACs | XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256 | No change needed because they combine with 256-bit keys ([4.6](#sha-256)) |
 | SSH attestation of public keys | Signature by the user's SSH key (Ed25519) | No |
 | SSH signature-based private key protection | Key derived from a signature by the user's SSH key (Ed25519) | No; password-based protection is unaffected |
-| Key ID (`kid`) | First 160 bits of SHA-256 | About $2^{80}$ for a second-preimage search |
+| Key ID (`kid`) | First 160 bits of SHA-256 | About $2^{80}$ for a second-preimage search; about $2^{80}$ for a collision search even without a quantum computer |
 
 Content key encryption and signatures protect the data stored and shared in Git. These two parts use post-quantum cryptography.
 
@@ -53,7 +53,7 @@ The remaining three stay traditional:
 
 - SSH attestation: A signature over the public key statement, made with the user's SSH key. An attacker with a quantum computer can derive the SSH private key from an SSH public key published on GitHub or elsewhere and forge an attested public key document. That document has a new `kid`, so readers accept it only after approving it. The countermeasure is to check a new `kid` with its owner through a channel other than the repository before approving it.
 - SSH signature-based private key protection: When the private key file in the local keystore (`private.json`) is protected with an SSH key, its strength depends on that SSH key. The file is not stored in Git, so an attacker must first obtain it from the user's machine.
-- Key ID: Approvals are recorded per `kid`. Anyone who can create another public key with the same `kid` can substitute it for an approved key. A quantum computer reduces this search to about $2^{80}$ operations, which is weaker than the composite signature.
+- Key ID: Approvals are recorded per `kid`. Anyone who can create another public key with the same `kid` can substitute it for an approved key. A quantum computer reduces this search to about $2^{80}$ operations, which is weaker than the composite signature. If the attacker creates both of two public keys with the same `kid` (a collision search), about $2^{80}$ operations suffice even without a quantum computer. This method cannot produce a key with the same `kid` as another member's approved key.
 
 SSH attestation and SSH signature-based private key protection use signatures by the user's SSH key, so they depend on the SSH specifications. Post-quantum support for these two is future work.
 
@@ -133,7 +133,7 @@ An attacker cannot downgrade an encrypted file to a traditional scheme by editin
 
 - Wrap scheme: Wraps are covered by the signature and by a MAC keyed from the content key. Changing a wrap's scheme to X25519 makes verification fail. The wrap scheme must also match the recipient's KEM key type, and a mismatched wrap is rejected.
 - Signature scheme: `signature.alg` must match the signer's signing key type, and a mismatched signature is rejected without verification. The signing key type is bound to the `kid`, so signing with a different key type requires approval of a new `kid`.
-- Component extraction: An Ed25519 component extracted from a composite signature does not verify as a standalone Ed25519 signature. The Ed25519 component signs a dedicated input that begins with the RFC 10073 prefix, which differs from the input of a standalone Ed25519 signature.
+- Component extraction: Kapsaro does not accept an Ed25519 component extracted from a composite signature as a separate signature. The Ed25519 component signs a dedicated input that begins with the RFC 10073 prefix. The extracted signature does verify on its own over that input, but no input that Kapsaro signs with Ed25519 alone begins with the prefix.
 
 ### 4.5 Implementation and Standards Maturity
 

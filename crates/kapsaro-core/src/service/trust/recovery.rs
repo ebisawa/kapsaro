@@ -29,7 +29,7 @@ use crate::support::fs::snapshot::{
     ensure_regular_file_matches_snapshot_at, load_optional_regular_file_snapshot_at,
     RegularFileSnapshot,
 };
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, ErrorKind, Result};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -317,7 +317,7 @@ fn build_reset_conflict_error(error: Error, path: &Path) -> Error {
 
 /// Name one trust store the way every message about it names it.
 fn format_trust_store_name(path: &Path) -> String {
-    format!("Local trust store '{}'", format_path_relative_to_cwd(path))
+    format!("Local trust store '{}'", format_finding_path(path))
 }
 
 /// Report a store that moved between the failure and the reset offer.
@@ -325,7 +325,7 @@ fn build_recovery_conflict_error(path: &Path) -> Error {
     Error::build_invalid_operation_error(format!(
         "Local trust store '{}' changed after the failure that would reset it, so the document to \
          delete is no longer the one that failed. Run the command again.",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     ))
 }
 

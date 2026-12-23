@@ -7,7 +7,7 @@
 use crate::io::workspace::members::{ACTIVE_DIR_NAME, MEMBERS_DIR_NAME};
 use crate::io::workspace::setup::SECRETS_DIR_NAME;
 use crate::support::fs::policy::is_real_dir;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ pub(super) fn validate_workspace_path(path: &Path) -> Result<WorkspaceRoot> {
     validate_workspace_structure(path)?.ok_or_else(|| {
         Error::build_not_found_error(format!(
             "Path '{}' is not a valid workspace (missing members/ or secrets/ directories)",
-            format_path_relative_to_cwd(path)
+            format_finding_path(path)
         ))
     })
 }
@@ -84,7 +84,7 @@ fn search_workspace_towards_git_root(
             None => {
                 return Err(Error::build_not_found_error(format!(
                     "No workspace found: searched from '{}' to filesystem root",
-                    format_path_relative_to_cwd(start_path)
+                    format_finding_path(start_path)
                 )))
             }
         }
@@ -108,7 +108,7 @@ fn search_worktree_main_repository(
     }
     Err(Error::build_not_found_error(format!(
         "No workspace found within git repository (searched from '{}')",
-        format_path_relative_to_cwd(start_path)
+        format_finding_path(start_path)
     )))
 }
 
@@ -131,7 +131,7 @@ fn detect_current_workspace_without_git(
 
     Err(Error::build_not_found_error(format!(
         "No workspace found from '{}'",
-        format_path_relative_to_cwd(start_path)
+        format_finding_path(start_path)
     )))
 }
 
@@ -147,18 +147,18 @@ fn build_rejected_workspace_dir_error(current: &Path) -> Option<Error> {
     if entry_type.is_symlink() {
         return Some(Error::build_invalid_operation_error(format!(
             "'{}' is a symlink; a workspace directory is not followed through one",
-            format_path_relative_to_cwd(&workspace_dir)
+            format_finding_path(&workspace_dir)
         )));
     }
     if !entry_type.is_dir() {
         return Some(Error::build_not_found_error(format!(
             "'{}' is not a directory and holds no workspace",
-            format_path_relative_to_cwd(&workspace_dir)
+            format_finding_path(&workspace_dir)
         )));
     }
     Some(Error::build_not_found_error(format!(
         "Found .kapsaro at '{}' but missing members/ or secrets/ directories",
-        format_path_relative_to_cwd(current)
+        format_finding_path(current)
     )))
 }
 
@@ -191,7 +191,7 @@ fn has_git_entry(current: &Path) -> Result<bool> {
         Err(error) => Err(Error::build_io_error_with_source(
             format!(
                 "Failed to inspect {}: {}",
-                format_path_relative_to_cwd(&git_entry),
+                format_finding_path(&git_entry),
                 error
             ),
             error,

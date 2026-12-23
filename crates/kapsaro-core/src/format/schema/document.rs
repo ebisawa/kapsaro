@@ -15,6 +15,7 @@ use crate::model::private_key::PrivateKey;
 use crate::model::public_key::PublicKey;
 use crate::model::signature::ArtifactSignature;
 use crate::model::trust_store::TrustStoreDocument;
+use crate::support::display::format_path_for_message;
 use crate::support::json_limits::{validate_json_limits, validate_trust_store_json_limits};
 use crate::support::limits::{MAX_BASE64_TOKEN_LENGTH, MAX_WRAP_TOKEN_LENGTH};
 use crate::{Error, Result};
@@ -216,13 +217,13 @@ fn parse_json_value(bytes: &[u8], source_name: &str, kind: &str) -> Result<Value
         .deserialize(&mut deserializer)
         .map_err(|e| {
             Error::build_parse_error_with_source(
-                format!("Failed to parse {} from {}: {}", kind, source_name, e),
+                build_json_error_message("parse", kind, source_name, &e),
                 e,
             )
         })?;
     deserializer.end().map_err(|e| {
         Error::build_parse_error_with_source(
-            format!("Failed to parse {} from {}: {}", kind, source_name, e),
+            build_json_error_message("parse", kind, source_name, &e),
             e,
         )
     })?;
@@ -332,10 +333,21 @@ where
 {
     serde_json::from_value(value).map_err(|e| {
         Error::build_parse_error_with_source(
-            format!("Failed to deserialize {} from {}: {}", kind, source_name, e),
+            build_json_error_message("deserialize", kind, source_name, &e),
             e,
         )
     })
+}
+
+/// A JSON error can quote a member name of the document, which its author chose.
+fn build_json_error_message(
+    action: &str,
+    kind: &str,
+    source_name: &str,
+    error: &serde_json::Error,
+) -> String {
+    let error = format_path_for_message(&error.to_string());
+    format!("Failed to {action} {kind} from {source_name}: {error}")
 }
 
 fn add_source_to_schema_error(error: Error, source_name: &str) -> Error {

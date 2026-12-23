@@ -3,10 +3,10 @@
 
 use super::online_verification::verify_trust_candidate_online;
 use super::{
-    enforce_read_trust_member_eligibility, execute_read_with_signer_trust,
-    review_recipient_trust_with_confirmation, review_recipient_trust_with_confirmation_verifier,
+    execute_read_with_signer_trust, review_recipient_trust_with_confirmation,
+    review_recipient_trust_with_confirmation_verifier,
     review_signer_trust_with_confirmation_verifier, review_write_recipient_trust,
-    ReadSignerTrustReviewPlan, ReadTrustConfirmations, SignerTrustLabels, TrustReviewContext,
+    ReadSignerTrustReviewPlan, SignerTrustLabels, TrustReviewContext,
     WriteRecipientTrustReviewPlan,
 };
 use crate::service::trust::approval::ApprovedKnownKey;
@@ -38,7 +38,7 @@ fn build_verified_candidate(candidate: &TrustApprovalCandidate) -> TrustApproval
         candidate.service_candidate(),
     )
     .with_verified_service_evidence(evidence)
-    .with_online_verification_context(true, Some("verified".to_string()))
+    .with_online_verification_message(Some("verified".to_string()))
     .build()
 }
 
@@ -49,7 +49,7 @@ fn build_failed_online_candidate(
     crate::service::trust::TrustApprovalCandidateBuilder::from_known_key_candidate(
         candidate.service_candidate(),
     )
-    .with_online_verification_context(true, Some(message.to_string()))
+    .with_online_verification_message(Some(message.to_string()))
     .build()
 }
 
@@ -63,7 +63,7 @@ fn test_execute_read_with_signer_trust_dedupes_signer_and_recipient_key_review()
     let home = setup_test_keystore_from_fixtures("alice@example.com");
     let execution_context = build_test_trust_command_session(&home, "alice@example.com");
     let candidate = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-    let signer_outcome = SignerTrustOutcome::NeedsKnownKeyApproval(candidate.clone());
+    let signer_outcome = SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(candidate.clone()));
     let recipient_outcome = RecipientTrustOutcome::NeedsManualApproval(vec![candidate.clone()]);
     let mut reviewed_count = 0usize;
 
@@ -75,22 +75,12 @@ fn test_execute_read_with_signer_trust_dedupes_signer_and_recipient_key_review()
         ReadSignerTrustReviewPlan {
             trust_outcome: &signer_outcome,
             recipient_trust_outcome: &recipient_outcome,
-            labels: SignerTrustLabels {
-                context: "decrypt keys",
-                subject: "key",
-            },
-            allow_non_member: true,
+            context_label: "decrypt keys",
         },
         |_warnings| {},
-        ReadTrustConfirmations {
-            known_key: |_candidate, _context_label| {
-                panic!("signer-specific approval should not be used")
-            },
-            non_member_signer: |_candidate, _context_label, _recipients| Ok(false),
-            recipients: |candidates, _context_label| {
-                reviewed_count = candidates.len();
-                Ok(candidates.to_vec())
-            },
+        |candidates, _context_label| {
+            reviewed_count = candidates.len();
+            Ok(candidates.to_vec())
         },
         || Ok(()),
     )
@@ -100,11 +90,44 @@ fn test_execute_read_with_signer_trust_dedupes_signer_and_recipient_key_review()
 }
 
 #[test]
+fn test_execute_read_with_signer_trust_stops_when_a_key_is_not_approved() {
+    let home = setup_test_keystore_from_fixtures("alice@example.com");
+    let execution_context = build_test_trust_command_session(&home, "alice@example.com");
+    let signer = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
+    let recipient = build_candidate("carol@example.com", "C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0");
+    let mut executed = false;
+
+    let result = execute_read_with_signer_trust(
+        TrustReviewContext {
+            trust: &execution_context,
+            warnings: &[],
+        },
+        ReadSignerTrustReviewPlan {
+            trust_outcome: &SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(signer)),
+            recipient_trust_outcome: &RecipientTrustOutcome::NeedsManualApproval(vec![recipient]),
+            context_label: "decrypt keys",
+        },
+        |_warnings| {},
+        |candidates, _context_label| Ok(candidates[..1].to_vec()),
+        || {
+            executed = true;
+            Ok(())
+        },
+    );
+
+    let error = result.unwrap_err();
+    assert!(error
+        .format_user_message()
+        .contains("one or more recipients"));
+    assert!(!executed);
+}
+
+#[test]
 fn test_review_write_recipient_trust_reuses_signer_key_approval_for_recipient() {
     let home = setup_test_keystore_from_fixtures("alice@example.com");
     let execution_context = build_test_trust_command_session(&home, "alice@example.com");
     let candidate = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-    let signer_outcome = SignerTrustOutcome::NeedsKnownKeyApproval(candidate.clone());
+    let signer_outcome = SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(candidate.clone()));
     let recipient_outcome = RecipientTrustOutcome::NeedsManualApproval(vec![candidate.clone()]);
     let mut signer_prompt_count = 0usize;
     let mut recipient_prompt_count = 0usize;
@@ -130,7 +153,6 @@ fn test_review_write_recipient_trust_reuses_signer_key_approval_for_recipient() 
             signer_prompt_count += 1;
             Ok(true)
         },
-        |_candidate, _context_label, _recipients| Ok(false),
         |candidates, _context_label| {
             recipient_prompt_count += candidates.len();
             Ok(candidates.to_vec())
@@ -143,125 +165,15 @@ fn test_review_write_recipient_trust_reuses_signer_key_approval_for_recipient() 
 }
 
 #[test]
-fn test_execute_read_with_signer_trust_reviews_recipients_after_non_member_acceptance() {
-    let home = setup_test_keystore_from_fixtures("alice@example.com");
-    let execution_context = build_test_trust_command_session(&home, "alice@example.com");
-    let signer = build_candidate("mallory@example.com", "M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0");
-    let recipient = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-    let signer_outcome = SignerTrustOutcome::NeedsNonMemberAcceptance {
-        candidate: signer,
-        current_recipients: vec!["alice@example.com".to_string()],
-    };
-    let recipient_outcome = RecipientTrustOutcome::NeedsManualApproval(vec![recipient.clone()]);
-    let mut accepted_non_member = false;
-    let mut reviewed_recipient = None;
-    let mut executed = false;
-
-    execute_read_with_signer_trust(
-        TrustReviewContext {
-            trust: &execution_context,
-            warnings: &[],
-        },
-        ReadSignerTrustReviewPlan {
-            trust_outcome: &signer_outcome,
-            recipient_trust_outcome: &recipient_outcome,
-            labels: SignerTrustLabels {
-                context: "decrypt keys",
-                subject: "key",
-            },
-            allow_non_member: true,
-        },
-        |_warnings| {},
-        ReadTrustConfirmations {
-            known_key: |_candidate, _context_label| {
-                panic!("known-key signer approval should not be used")
-            },
-            non_member_signer: |_candidate, _context_label, _recipients| {
-                accepted_non_member = true;
-                Ok(true)
-            },
-            recipients: |candidates, _context_label| {
-                reviewed_recipient = Some((
-                    candidates[0].member_handle().clone(),
-                    candidates[0].kid().clone(),
-                ));
-                Ok(candidates.to_vec())
-            },
-        },
-        || {
-            executed = true;
-            Ok(())
-        },
-    )
-    .unwrap();
-
-    assert!(accepted_non_member);
-    assert_eq!(
-        reviewed_recipient,
-        Some((recipient.member_handle().clone(), recipient.kid().clone()))
-    );
-    assert!(executed);
-}
-
-#[test]
-fn test_execute_read_with_signer_trust_stops_on_recipient_rejection_after_non_member_acceptance() {
-    let home = setup_test_keystore_from_fixtures("alice@example.com");
-    let execution_context = build_test_trust_command_session(&home, "alice@example.com");
-    let signer = build_candidate("mallory@example.com", "M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0");
-    let recipient = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-    let signer_outcome = SignerTrustOutcome::NeedsNonMemberAcceptance {
-        candidate: signer,
-        current_recipients: vec!["alice@example.com".to_string()],
-    };
-    let recipient_outcome = RecipientTrustOutcome::NeedsManualApproval(vec![recipient]);
-    let mut executed = false;
-
-    let result = execute_read_with_signer_trust(
-        TrustReviewContext {
-            trust: &execution_context,
-            warnings: &[],
-        },
-        ReadSignerTrustReviewPlan {
-            trust_outcome: &signer_outcome,
-            recipient_trust_outcome: &recipient_outcome,
-            labels: SignerTrustLabels {
-                context: "decrypt keys",
-                subject: "key",
-            },
-            allow_non_member: true,
-        },
-        |_warnings| {},
-        ReadTrustConfirmations {
-            known_key: |_candidate, _context_label| {
-                panic!("known-key signer approval should not be used")
-            },
-            non_member_signer: |_candidate, _context_label, _recipients| Ok(true),
-            recipients: |_candidates, _context_label| Ok(Vec::new()),
-        },
-        || {
-            executed = true;
-            Ok(())
-        },
-    );
-
-    let error = result.unwrap_err();
-    assert!(error
-        .format_user_message()
-        .contains("one or more recipients"));
-    assert!(!executed);
-}
-
-#[test]
 fn test_review_signer_trust_with_confirmation_accepts_known_key_approval() {
     let candidate = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
 
     let approvals = review_signer_trust_with_confirmation_verifier(
-        &SignerTrustOutcome::NeedsKnownKeyApproval(candidate.clone()),
+        &SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(candidate.clone())),
         "decrypt signer",
         "signer",
         verify_trust_candidate_online,
         |_candidate, _context_label| Ok(true),
-        |_candidate, _context_label, _recipients| Ok(false),
     )
     .unwrap();
 
@@ -280,7 +192,7 @@ fn test_review_signer_trust_with_confirmation_populates_verified_github_for_tofu
     let mut prompted_github = None;
 
     let approvals = review_signer_trust_with_confirmation_verifier(
-        &SignerTrustOutcome::NeedsKnownKeyApproval(candidate.clone()),
+        &SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(candidate.clone())),
         "decrypt signer",
         "signer",
         |_candidate| Ok(build_verified_candidate(&candidate)),
@@ -291,7 +203,6 @@ fn test_review_signer_trust_with_confirmation_populates_verified_github_for_tofu
             ));
             Ok(true)
         },
-        |_candidate, _context_label, _recipients| Ok(false),
     )
     .unwrap();
 
@@ -308,7 +219,7 @@ fn test_review_signer_trust_with_confirmation_rejects_tofu_when_online_verificat
         build_candidate_with_binding("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0", true);
 
     let result = review_signer_trust_with_confirmation_verifier(
-        &SignerTrustOutcome::NeedsKnownKeyApproval(candidate.clone()),
+        &SignerTrustOutcome::NeedsKnownKeyApproval(Box::new(candidate.clone())),
         "decrypt signer",
         "signer",
         |_candidate| {
@@ -318,78 +229,12 @@ fn test_review_signer_trust_with_confirmation_rejects_tofu_when_online_verificat
             ))
         },
         |_candidate, _context_label| panic!("known-key prompt must not run"),
-        |_candidate, _context_label, _recipients| Ok(false),
     );
 
     let error = result.unwrap_err();
     assert!(error
         .format_user_message()
         .contains("online verification failed"));
-}
-
-#[test]
-fn test_review_signer_trust_with_confirmation_rejects_non_member_acceptance() {
-    let candidate = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-
-    let result = review_signer_trust_with_confirmation_verifier(
-        &SignerTrustOutcome::NeedsNonMemberAcceptance {
-            candidate: candidate.clone(),
-            current_recipients: vec!["alice@example.com".to_string()],
-        },
-        "decrypt signer",
-        "signer",
-        verify_trust_candidate_online,
-        |_candidate, _context_label| Ok(false),
-        |_candidate, _context_label, _recipients| Ok(false),
-    );
-
-    let error = result.unwrap_err();
-    assert!(error
-        .format_user_message()
-        .contains("Non-member acceptance rejected"));
-    assert!(error
-        .format_user_message()
-        .contains(candidate.member_handle().as_str()));
-    assert!(error
-        .format_user_message()
-        .contains(candidate.kid().as_str()));
-}
-
-#[test]
-fn test_review_signer_trust_with_confirmation_allows_non_member_after_failed_online_verification() {
-    let candidate = build_candidate_with_binding(
-        "mallory@example.com",
-        "M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0M0",
-        true,
-    );
-    let mut warned_message = None;
-
-    let approvals = review_signer_trust_with_confirmation_verifier(
-        &SignerTrustOutcome::NeedsNonMemberAcceptance {
-            candidate: candidate.clone(),
-            current_recipients: vec!["alice@example.com".to_string()],
-        },
-        "decrypt signer",
-        "signer",
-        |_candidate| {
-            Ok(build_failed_online_candidate(
-                &candidate,
-                "online verification failed",
-            ))
-        },
-        |_candidate, _context_label| Ok(false),
-        |candidate, _context_label, _recipients| {
-            warned_message = candidate.online_verification_message().map(str::to_string);
-            Ok(true)
-        },
-    )
-    .unwrap();
-
-    assert!(approvals.is_empty());
-    assert_eq!(
-        warned_message.as_deref(),
-        Some("online verification failed")
-    );
 }
 
 #[test]
@@ -462,28 +307,4 @@ fn test_review_recipient_trust_with_confirmation_collects_all_approved_candidate
         bob.member_handle().as_str(),
         bob.kid().as_str(),
     );
-}
-
-#[test]
-fn test_enforce_read_trust_member_eligibility_rejects_run_policy() {
-    let candidate = build_candidate("bob@example.com", "B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B0");
-
-    let error = enforce_read_trust_member_eligibility(
-        &SignerTrustOutcome::NeedsNonMemberAcceptance {
-            candidate: candidate.clone(),
-            current_recipients: vec!["alice@example.com".to_string()],
-        },
-        "run",
-    )
-    .unwrap_err();
-
-    assert!(error
-        .format_user_message()
-        .contains("not eligible for run trust approval"));
-    assert!(error
-        .format_user_message()
-        .contains(candidate.member_handle().as_str()));
-    assert!(error
-        .format_user_message()
-        .contains(candidate.kid().as_str()));
 }

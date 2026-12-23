@@ -63,7 +63,6 @@ pub mod resign {
 pub mod review {
     pub use crate::service::trust::review::{
         execute_read_with_signer_trust, review_write_recipient_trust, ReadSignerTrustReviewPlan,
-        ReadTrustConfirmations, SignerTrustLabels, TrustReviewContext,
-        WriteRecipientTrustReviewPlan,
+        SignerTrustLabels, TrustReviewContext, WriteRecipientTrustReviewPlan,
     };
 }

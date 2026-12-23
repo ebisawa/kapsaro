@@ -4,8 +4,16 @@
 //! CLI-local path formatting and terminal capability helpers.
 //! Keeps presentation policy that depends on the invocation out of the core API.
 
+use crate::cli::common::output::text::layout::escape_field;
 use std::path::{Path, PathBuf};
 
+/// A path in text a person reads on a terminal. An entry name is chosen by
+/// whoever can write the directory, so its control characters are spelled out.
+pub(crate) fn format_path_for_text(path: &Path) -> String {
+    escape_field(&format_path_relative_to_cwd(path))
+}
+
+/// A path as a value, for JSON output and logs.
 pub(crate) fn format_path_relative_to_cwd(path: &Path) -> String {
     DisplayBase::resolve().relative(path)
 }

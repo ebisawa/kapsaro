@@ -15,7 +15,6 @@ use crate::service::trust::KnownKeyReviewCandidate;
 pub struct TrustApprovalCandidate {
     service_candidate: KnownKeyReviewCandidate,
     verified_service_evidence: Option<VerifiedGitHubEvidence>,
-    online_verification_attempted: bool,
     online_verification_message: Option<String>,
     pub requires_out_of_band_verification: bool,
 }
@@ -42,7 +41,6 @@ impl TrustApprovalCandidate {
         fingerprint: Option<String>,
         github_binding_configured: bool,
         verified_github: Option<(u64, String, String, i64)>,
-        online_verification_attempted: bool,
         online_verification_message: Option<String>,
         requires_out_of_band_verification: bool,
     ) -> Self {
@@ -69,10 +67,7 @@ impl TrustApprovalCandidate {
         let mut candidate =
             TrustApprovalCandidateBuilder::from_known_key_candidate(&service_candidate)
                 .with_optional_verified_service_evidence(evidence)
-                .with_online_verification_context(
-                    online_verification_attempted,
-                    online_verification_message,
-                )
+                .with_online_verification_message(online_verification_message)
                 .build();
         candidate.requires_out_of_band_verification = requires_out_of_band_verification;
         candidate
@@ -117,10 +112,6 @@ impl TrustApprovalCandidate {
         self.verified_service_evidence.is_some()
     }
 
-    pub fn online_verification_attempted(&self) -> bool {
-        self.online_verification_attempted
-    }
-
     pub fn online_verification_message(&self) -> Option<&str> {
         self.online_verification_message.as_deref()
     }
@@ -151,7 +142,6 @@ impl TrustApprovalCandidateBuilder {
             candidate: TrustApprovalCandidate {
                 service_candidate: candidate.clone(),
                 verified_service_evidence: None,
-                online_verification_attempted: false,
                 online_verification_message: None,
                 requires_out_of_band_verification: true,
             },
@@ -177,17 +167,11 @@ impl TrustApprovalCandidateBuilder {
     }
 
     pub fn with_verification_result(mut self, result: &VerificationResult) -> Self {
-        self.candidate.online_verification_attempted = true;
         self.candidate.online_verification_message = Some(result.message.clone());
         self
     }
 
-    pub fn with_online_verification_context(
-        mut self,
-        attempted: bool,
-        message: Option<String>,
-    ) -> Self {
-        self.candidate.online_verification_attempted = attempted;
+    pub fn with_online_verification_message(mut self, message: Option<String>) -> Self {
         self.candidate.online_verification_message = message;
         self
     }

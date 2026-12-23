@@ -3,7 +3,9 @@
 
 use serial_test::serial;
 
-use crate::cli::common::output::text::{format_truncation_notice, format_warning_line};
+use crate::cli::common::output::text::{
+    format_truncation_notice, format_warning_line, format_warning_text,
+};
 use crate::cli::stderr_color_guard::StderrColorGuard;
 
 #[test]
@@ -25,6 +27,21 @@ fn test_format_warning_line_adds_ansi_color_when_stderr_colors_enabled() {
 
     assert!(rendered.starts_with("\u{1b}[33mWarning: test message"));
     assert!(rendered.ends_with("\u{1b}[0m"));
+}
+
+/// Both warning printers replace what a terminal would act on, and keep the
+/// colour the CLI adds itself.
+#[test]
+#[serial]
+fn test_format_warnings_replace_control_characters_inside_the_cli_colour() {
+    let _guard = StderrColorGuard::new(true);
+
+    for rendered in [
+        format_warning_line("Warning: file x\u{1b}[2K\ry"),
+        format_warning_text("file x\u{1b}[2K\ry"),
+    ] {
+        assert_eq!(rendered, "\u{1b}[33mWarning: file x?[2K\\ry\u{1b}[0m");
+    }
 }
 
 #[test]

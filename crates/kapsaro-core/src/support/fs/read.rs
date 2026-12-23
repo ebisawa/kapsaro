@@ -12,7 +12,7 @@ use std::path::Path;
 
 #[cfg(test)]
 use crate::support::limits::MAX_PLAINTEXT_INPUT_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use zeroize::Zeroize;
 
@@ -49,17 +49,12 @@ pub fn load_bytes(path: &Path) -> Result<Vec<u8>> {
 
 pub fn load_bytes_with_limit(path: &Path, max_bytes: usize, subject: &str) -> Result<Vec<u8>> {
     let mut file = open_regular_file(path)?;
-    load_capped_bytes(
-        &mut file,
-        max_bytes,
-        subject,
-        &format_path_relative_to_cwd(path),
-    )
+    load_capped_bytes(&mut file, max_bytes, subject, &format_finding_path(path))
 }
 
 pub fn load_text_with_limit(path: &Path, max_bytes: usize, subject: &str) -> Result<String> {
     let bytes = load_bytes_with_limit(path, max_bytes, subject)?;
-    decode_loaded_text(bytes, &format_path_relative_to_cwd(path))
+    decode_loaded_text(bytes, &format_finding_path(path))
 }
 
 /// Open a regular file named by path, refusing any other entry type.
@@ -81,11 +76,7 @@ pub(crate) fn open_regular_file(path: &Path) -> Result<File> {
 fn validate_post_open_file_type(path: &Path, file: &File) -> Result<()> {
     let metadata = file.metadata().map_err(|e| {
         Error::build_io_error_with_source(
-            format!(
-                "Failed to read file {}: {}",
-                format_path_relative_to_cwd(path),
-                e
-            ),
+            format!("Failed to read file {}: {}", format_finding_path(path), e),
             e,
         )
     })?;
@@ -99,7 +90,7 @@ fn validate_regular_file_type(path: &Path, file_type: fs::FileType) -> Result<()
 
     Err(Error::build_invalid_operation_error(format!(
         "refusing to read non-regular file: {}",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     )))
 }
 
@@ -118,11 +109,7 @@ fn open_without_blocking(path: &Path) -> Result<File> {
         .open(path)
         .map_err(|e| {
             Error::build_io_error_with_source(
-                format!(
-                    "Failed to read file {}: {}",
-                    format_path_relative_to_cwd(path),
-                    e
-                ),
+                format!("Failed to read file {}: {}", format_finding_path(path), e),
                 e,
             )
         })

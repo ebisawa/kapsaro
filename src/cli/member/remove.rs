@@ -6,11 +6,12 @@
 
 #[cfg(test)]
 use std::io::BufRead;
+use std::path::Path;
 
 use crate::cli::common::context::CliContext;
 use crate::cli::common::output::text::member::print_member_remove_summary;
 use crate::cli::common::output::text::{print_warning, print_warning_line};
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use crate::cli::common::prompt::confirm_destructive_action;
 #[cfg(test)]
 use crate::cli::common::prompt::confirm_destructive_action_with_reader;
@@ -49,11 +50,17 @@ fn print_member_remove_preview(preview: &kapsaro_core::api::member::types::Membe
         preview.affected_artifacts.len()
     ));
     for artifact in &preview.affected_artifacts {
-        eprintln!("  {}", format_path_relative_to_cwd(artifact));
+        eprintln!("{}", format_affected_artifact_line(artifact));
     }
     print_warning_line(
         "Run `kapsaro rewrap` after removal to update recipients in encrypted artifacts.",
     );
+}
+
+/// Anyone who can push may have named the file, so its name is spelled out.
+fn format_affected_artifact_line(artifact: &Path) -> String {
+    let name = format_path_for_text(artifact);
+    format!("  {name}")
 }
 
 fn confirm_member_remove(force: bool, member_handle: &str) -> Result<(), Error> {

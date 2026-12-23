@@ -9,7 +9,7 @@
 use std::io::BufRead;
 
 use crate::cli::common::output::text::print_warning;
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use crate::cli::common::presentation::tty;
 use crate::cli::common::prompt::prompt_yes_no;
 #[cfg(test)]
@@ -194,7 +194,7 @@ fn recover_prepared_trust_store(
     }
 
     let outcome = execute_trust_store_reset(plan)?;
-    let path = format_path_relative_to_cwd(&outcome.path);
+    let path = format_path_for_text(&outcome.path);
     if outcome.deleted {
         eprintln!("Deleted local trust store '{path}'. Continuing with an empty trust cache.");
     } else {
@@ -269,11 +269,11 @@ fn trust_store_reset_question(path: &std::path::Path, cause: TrustStoreResetCaus
     match cause {
         TrustStoreResetCause::InvalidDocument => format!(
             "Delete invalid local trust store '{}' and continue with an empty trust cache?",
-            format_path_relative_to_cwd(path)
+            format_path_for_text(path)
         ),
         TrustStoreResetCause::MissingSignerKey => format!(
             "Delete local trust store '{}' because its signer key is unavailable and continue with an empty trust cache?",
-            format_path_relative_to_cwd(path)
+            format_path_for_text(path)
         ),
     }
 }

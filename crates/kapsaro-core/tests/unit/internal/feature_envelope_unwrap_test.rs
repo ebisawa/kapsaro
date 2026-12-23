@@ -39,14 +39,15 @@ use crate::model::identity::{Kid, MemberHandle};
 use crate::model::kv_enc::document::KvEncDocument;
 use crate::model::public_key::PublicKey;
 use crate::model::wire::algorithm;
+use crate::support::kid::format_kid_display_lossy;
 use crate::test_support::storage::keystore::storage::{
     list_kids, load_private_key, load_public_key,
 };
 use crate::test_utils::keygen_helpers::{
     build_verified_private_key, build_verified_recipient_key, build_verified_recipient_keys,
 };
-use crate::test_utils::ALICE_MEMBER_HANDLE;
 use crate::test_utils::{setup_member_key_context, setup_test_keystore_from_fixtures};
+use crate::test_utils::{ALICE_MEMBER_HANDLE, BOB_MEMBER_HANDLE};
 use tempfile::TempDir;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -76,9 +77,8 @@ fn setup_local_member() -> LocalMember {
 
 /// The same local member, with the key id pinned the way `--key` pins it.
 ///
-/// Pinning makes the wrap lookup start from a key id instead of from the
-/// entries addressed to this member, which is the path the recipient-handle
-/// re-check guards.
+/// Pinning names the key id to look for, where an unpinned lookup goes through
+/// the key ids the member holds. The recipient-handle check follows either one.
 fn setup_local_member_with_pinned_kid() -> LocalMember {
     let temp_dir = setup_test_keystore_from_fixtures(ALICE_MEMBER_HANDLE);
     let kid = setup_member_key_context(&temp_dir, ALICE_MEMBER_HANDLE, None)
@@ -160,6 +160,19 @@ fn foreign_recipient_sharing_local_key(local_public_key: &PublicKey) -> PublicKe
     foreign
 }
 
+/// A public key naming the local member while belonging to somebody else.
+///
+/// Encrypting to it yields what a key rotation leaves behind once the old key is
+/// removed: an entry labelled with the member, under a key id they do not hold.
+fn local_recipient_with_unheld_key() -> PublicKey {
+    let home = setup_test_keystore_from_fixtures(BOB_MEMBER_HANDLE);
+    let keys = home.path().join("keys");
+    let kid = list_kids(&keys, BOB_MEMBER_HANDLE).unwrap().remove(0);
+    let mut unheld = load_public_key(&keys, BOB_MEMBER_HANDLE, &kid).unwrap();
+    unheld.protected.subject_handle = ALICE_MEMBER_HANDLE.to_string();
+    unheld
+}
+
 /// Take the error out of a decryption that must fail.
 ///
 /// `DecryptionResult` carries key material and has no `Debug`, so `unwrap_err` is
@@ -209,71 +222,119 @@ fn test_decrypt_file_selects_wrap_by_kid() {
     assert_eq!(result.key_info.kid, member.key_ctx.kid());
 }
 
-/// Test that a member handle none of the wrap entries name produces an error
-/// containing "No wrap found".
+/// Test that an artifact holding no wrap for any key of the member's is reported
+/// as a missing wrap.
 #[test]
 fn test_decrypt_file_reports_missing_wrap_for_member() {
     let member = setup_local_member();
-    let doc = encrypt_file_for(
-        &member,
-        b"test content",
-        std::slice::from_ref(&member.public_key),
-    );
+    let mut other = local_recipient_with_unheld_key();
+    other.protected.subject_handle = BOB_MEMBER_HANDLE.to_string();
+    let doc = encrypt_file_for(&member, b"test content", &[other]);
     let verified_doc = verify_file_document(&doc).unwrap();
 
     let error = expect_decryption_error(decrypt_file_document_with_context(
         &verified_doc,
-        FOREIGN_MEMBER_HANDLE,
+        ALICE_MEMBER_HANDLE,
         &member.key_ctx,
     ));
 
     let message = error.to_string();
     assert!(
-        message.contains("No wrap found"),
-        "Error should mention 'No wrap found', got: {}",
-        message
+        message.contains("No wrap found for any local kid"),
+        "got: {message}"
     );
+}
+
+/// Test that a wrap labelled with the member under a key id they no longer hold
+/// is reported as a missing key, naming that key id.
+#[test]
+fn test_decrypt_file_reports_the_unheld_key_a_labelled_wrap_names() {
+    let member = setup_local_member();
+    let unheld = local_recipient_with_unheld_key();
+    let doc = encrypt_file_for(&member, b"test content", std::slice::from_ref(&unheld));
+    let verified_doc = verify_file_document(&doc).unwrap();
+
+    let error = expect_decryption_error(decrypt_file_document_with_context(
+        &verified_doc,
+        ALICE_MEMBER_HANDLE,
+        &member.key_ctx,
+    ));
+
+    let message = error.to_string();
+    let shown_kid = format_kid_display_lossy(&unheld.protected.kid);
+    assert!(
+        message.contains(&format!(
+            "Wrap found for kid '{shown_kid}', but no local key"
+        )),
+        "got: {message}"
+    );
+}
+
+/// Test that decryption starts from the key ids the member holds: a wrap that
+/// carries one of them decides the outcome, whatever another wrap is labelled.
+#[test]
+fn test_decrypt_file_searches_by_held_kid_before_recipient_handle() {
+    let member = setup_local_member();
+    let doc = encrypt_file_for(
+        &member,
+        b"test content",
+        &[
+            local_recipient_with_unheld_key(),
+            foreign_recipient_sharing_local_key(&member.public_key),
+        ],
+    );
+    let verified_doc = verify_file_document(&doc).unwrap();
+
+    let error = expect_decryption_error(decrypt_file_document_with_context(
+        &verified_doc,
+        ALICE_MEMBER_HANDLE,
+        &member.key_ctx,
+    ));
+
+    assert_reports_foreign_recipient_handle(error);
 }
 
 /// Test that file decryption rejects a wrap entry whose recipient handle contradicts
 /// the key the context selected, even though the entry carries that key's kid.
 #[test]
 fn test_decrypt_file_rejects_recipient_handle_mismatch() {
-    let member = setup_local_member_with_pinned_kid();
-    let doc = encrypt_file_for(
-        &member,
-        b"recipient handle mismatch test",
-        &[foreign_recipient_sharing_local_key(&member.public_key)],
-    );
-    let verified_doc = verify_file_document(&doc).unwrap();
+    for member in [setup_local_member(), setup_local_member_with_pinned_kid()] {
+        let doc = encrypt_file_for(
+            &member,
+            b"recipient handle mismatch test",
+            &[foreign_recipient_sharing_local_key(&member.public_key)],
+        );
+        let verified_doc = verify_file_document(&doc).unwrap();
 
-    let error = expect_decryption_error(decrypt_file_document_with_context(
-        &verified_doc,
-        ALICE_MEMBER_HANDLE,
-        &member.key_ctx,
-    ));
+        let error = expect_decryption_error(decrypt_file_document_with_context(
+            &verified_doc,
+            ALICE_MEMBER_HANDLE,
+            &member.key_ctx,
+        ));
 
-    assert_reports_foreign_recipient_handle(error);
+        assert_reports_foreign_recipient_handle(error);
+    }
 }
 
 /// Test that kv decryption rejects the same contradiction as the file path.
 #[test]
 fn test_decrypt_kv_document_rejects_recipient_handle_mismatch() {
-    let member = setup_local_member_with_pinned_kid();
-    let doc = encrypt_kv_for(
-        &member,
-        "SECRET_KEY=my-secret-value\n",
-        &[foreign_recipient_sharing_local_key(&member.public_key)],
-    );
-    let verified_doc = verify_kv_document(&doc).unwrap();
+    for member in [setup_local_member(), setup_local_member_with_pinned_kid()] {
+        let doc = encrypt_kv_for(
+            &member,
+            "SECRET_KEY=my-secret-value\n",
+            &[foreign_recipient_sharing_local_key(&member.public_key)],
+        );
+        let verified_doc = verify_kv_document(&doc).unwrap();
 
-    let error = expect_decryption_error(decrypt_kv_document_with_context(
-        &verified_doc,
-        ALICE_MEMBER_HANDLE,
-        &member.key_ctx,
-    ));
+        let error = expect_decryption_error(decrypt_kv_document_with_context(
+            &verified_doc,
+            ALICE_MEMBER_HANDLE,
+            &member.key_ctx,
+        ));
 
-    assert_reports_foreign_recipient_handle(error);
+        assert_reports_foreign_recipient_handle(error);
+    }
 }
 
 /// A key id may appear on more than one wrap entry, so the entry this member's

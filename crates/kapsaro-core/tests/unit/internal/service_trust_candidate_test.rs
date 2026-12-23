@@ -26,7 +26,6 @@ fn test_trust_approval_candidate_projects_verified_service_identity() {
     assert_eq!(candidate.github_id(), None);
     assert_eq!(candidate.github_login(), None);
     assert!(!candidate.is_github_verified());
-    assert!(!candidate.online_verification_attempted());
     assert_eq!(candidate.online_verification_message(), None);
     assert!(candidate.requires_out_of_band_verification);
 }
@@ -43,14 +42,13 @@ fn test_trust_approval_candidate_projects_opaque_verified_github_evidence() {
     );
     let candidate = TrustApprovalCandidateBuilder::from_known_key_candidate(&service_candidate)
         .with_verified_service_evidence(evidence)
-        .with_online_verification_context(true, Some("verified".to_string()))
+        .with_online_verification_message(Some("verified".to_string()))
         .build();
 
     assert_eq!(candidate.fingerprint(), Some("SHA256:verified"));
     assert_eq!(candidate.github_id(), Some(100));
     assert_eq!(candidate.github_login(), Some("current-login"));
     assert!(candidate.is_github_verified());
-    assert!(candidate.online_verification_attempted());
     assert_eq!(candidate.online_verification_message(), Some("verified"));
 }
 
@@ -72,6 +70,5 @@ fn test_failed_online_verification_retains_service_identity() {
     assert_eq!(candidate.member_handle().as_str(), MEMBER_HANDLE);
     assert_eq!(candidate.kid().as_str(), KID);
     assert!(!candidate.is_github_verified());
-    assert!(candidate.online_verification_attempted());
     assert_eq!(candidate.online_verification_message(), Some("not found"));
 }

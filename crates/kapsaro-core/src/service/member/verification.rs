@@ -14,7 +14,7 @@ use crate::io::workspace::members::{open_member_documents_at, MemberDocuments, M
 use crate::model::identity::MemberHandle;
 use crate::service::workspace::WorkspaceAccess;
 use crate::support::display::sanitize_display_field;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::support::runtime::block_on;
 use crate::{Error, Result};
 #[cfg(any(test, feature = "cli-test-support"))]
@@ -49,7 +49,7 @@ async fn verify_workspace_member_online(
     let path = documents.document_path(name);
     let handle = derive_member_handle_from_path(&path);
     let subject = documents.load(name).and_then(|key| {
-        verify_member_public_key_file(&key, Some(&handle), &format_path_relative_to_cwd(&path))
+        verify_member_public_key_file(&key, Some(&handle), &format_finding_path(&path))
     });
     match subject {
         Ok(subject) => {
@@ -127,7 +127,7 @@ fn build_verified_member_file_subject(
 ) -> Result<crate::feature::member::verification::VerifiedMemberFile> {
     let member_handle = derive_member_handle_from_path(member_file);
     let public_key = crate::io::workspace::members::load_member_file_from_path(member_file)?;
-    let source_name = format_path_relative_to_cwd(member_file);
+    let source_name = format_finding_path(member_file);
     verify_member_public_key_file(&public_key, Some(&member_handle), &source_name)
 }
 

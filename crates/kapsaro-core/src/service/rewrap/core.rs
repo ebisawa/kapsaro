@@ -37,7 +37,7 @@ use crate::support::fs::relative::{
     OpenDir,
 };
 use crate::support::limits::resolve_encrypted_artifact_read_limit;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use uuid::Uuid;
 
@@ -373,7 +373,10 @@ impl RewrapTarget {
         let display_path = path.to_path_buf();
         let absolute = std::path::absolute(path).map_err(|error| {
             Error::build_io_error_with_source(
-                format!("Failed to resolve artifact target: {}", path.display()),
+                format!(
+                    "Failed to resolve artifact target: {}",
+                    format_finding_path(path)
+                ),
                 error,
             )
         })?;
@@ -413,7 +416,7 @@ impl RewrapTarget {
         if !regular_file_exists_at(dir.as_ref(), &name)? {
             return Err(Error::build_not_found_error(format!(
                 "Failed to read file {}: no such file",
-                format_path_relative_to_cwd(&display_path)
+                format_finding_path(&display_path)
             )));
         }
         Ok(Self {
@@ -523,7 +526,7 @@ fn target_file_name(path: &Path) -> Result<String> {
         .ok_or_else(|| {
             Error::build_invalid_argument_error(format!(
                 "Artifact target names no UTF-8 file: {}",
-                format_path_relative_to_cwd(path)
+                format_finding_path(path)
             ))
         })
 }
@@ -531,7 +534,7 @@ fn target_file_name(path: &Path) -> Result<String> {
 fn invalid_target_parent(path: &Path) -> Error {
     Error::build_invalid_argument_error(format!(
         "Artifact parent cannot be fixed below an ancestor: {}",
-        format_path_relative_to_cwd(path)
+        format_finding_path(path)
     ))
 }
 

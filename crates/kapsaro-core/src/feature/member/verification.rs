@@ -9,7 +9,8 @@ use crate::feature::verify::public_key::{
 };
 use crate::io::verify_online::VerificationResult;
 use crate::model::public_key::PublicKey;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::display::sanitize_display_field;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -100,7 +101,9 @@ fn validate_member_file_member_handle(
 
     Err(Error::build_invalid_argument_error(format!(
         "Member handle mismatch in {}: expected '{}', found '{}'",
-        source_name, expected_member_handle, public_key.protected.subject_handle
+        source_name,
+        sanitize_display_field(expected_member_handle),
+        public_key.protected.subject_handle
     )))
 }
 
@@ -109,7 +112,7 @@ pub fn derive_member_handle_from_path(member_file: &Path) -> String {
         .file_stem()
         .and_then(OsStr::to_str)
         .map(str::to_string)
-        .unwrap_or_else(|| format_path_relative_to_cwd(member_file))
+        .unwrap_or_else(|| format_finding_path(member_file))
 }
 
 fn build_verified_member_subject_from_public_key(

@@ -80,11 +80,11 @@ impl WrapSet {
 
     /// Find the entry addressed to this member under this key id.
     ///
-    /// Only the recipient handle is unique across a wrap set, so a key id can
-    /// appear on more than one entry. Both fields are matched here, so the entry
-    /// opened is the one `self_wrap_kid` named rather than another that happens
-    /// to carry the same key id. An entry carrying the key id but naming
-    /// somebody else is reported rather than opened.
+    /// The key id is what the caller selected, and the recipient handle is the
+    /// check made on the selection. Only the handle is unique across a wrap set,
+    /// so a key id can appear on more than one entry, and the one that names this
+    /// member is taken. A key id whose entries all name somebody else is
+    /// reported rather than opened.
     pub fn find_by_kid_for_member(
         &self,
         kid: &Kid,
@@ -113,12 +113,19 @@ impl WrapSet {
         }
     }
 
-    /// The key id of the entry addressed to this member, if the set holds one.
+    /// The first of the key ids a member holds that an entry is wrapped to.
+    pub fn find_held_kid<'a>(&self, held: impl IntoIterator<Item = &'a Kid>) -> Option<&'a Kid> {
+        held.into_iter()
+            .find(|kid| self.items.iter().any(|item| &item.kid == *kid))
+    }
+
+    /// The key id of the entry labelled with this member, if the set holds one.
     ///
+    /// The label explains a search that found no key: it names the key the
+    /// member was expected to hold. It never decides which entry is opened.
     /// `parse` accepted the set only after its recipient handles were checked
-    /// for uniqueness, so at most one entry names any given member and the
-    /// answer is a single key id rather than a list of candidates.
-    pub fn self_wrap_kid(&self, member_handle: &MemberHandle) -> Option<&Kid> {
+    /// for uniqueness, so at most one entry carries any given label.
+    pub fn labelled_kid(&self, member_handle: &MemberHandle) -> Option<&Kid> {
         self.items
             .iter()
             .find(|item| &item.recipient_handle == member_handle)

@@ -16,7 +16,7 @@ use super::store::StoreReading;
 /// The key the reader reads with, and the keys a read takes as theirs.
 pub(super) struct ReaderKeyring {
     handle: MemberHandle,
-    kid: String,
+    kid: Kid,
     /// The keystore a read opens the reader's other keys from; none for a
     /// key from the environment.
     keystore: Option<KeystoreAccess>,
@@ -29,7 +29,7 @@ impl ReaderKeyring {
     /// theirs.
     pub(super) fn from_keystore(
         handle: MemberHandle,
-        kid: String,
+        kid: Kid,
         signing: Option<SigPublicKey>,
         keystore: KeystoreAccess,
     ) -> Result<Self> {
@@ -51,14 +51,14 @@ impl ReaderKeyring {
         Ok(Self {
             self_trust: SelfTrustSet::try_new(handle.clone(), signing)?,
             handle,
-            kid: identity.kid.clone(),
+            kid: Kid::try_from(identity.kid.clone())?,
             keystore: None,
         })
     }
 
     /// The kid of the key the reader reads with.
     pub(super) fn kid(&self) -> &str {
-        &self.kid
+        self.kid.as_str()
     }
 
     /// Whether a read takes the store's signer for the reader's own key. A
@@ -82,22 +82,32 @@ impl ReaderKeyring {
         self.self_trust.contains_identity(identity)
     }
 
-    /// The kid of the wrap the store addresses to the reader's handle.
-    pub(super) fn wrap_kid<'a>(&self, store: &'a StoreReading) -> Option<&'a Kid> {
-        store.wraps.self_wrap_kid(&self.handle)
+    /// The kid of the wrap the store labels with the reader's handle.
+    pub(super) fn labelled_kid<'a>(&self, store: &'a StoreReading) -> Option<&'a Kid> {
+        store.wraps.labelled_kid(&self.handle)
     }
 
-    /// Whether a read finds a key of the reader's for the wrap the store
-    /// addresses to them: the key they read with, or another key their
-    /// keystore holds. The key is not unlocked here; its file is only read.
+    /// Whether a read opens one of the store's wraps with a key of the
+    /// reader's: the key they read with, or another key their keystore holds,
+    /// on a wrap that names them. The key is not unlocked here; its file is
+    /// only read.
     pub(super) fn opens(&self, store: &StoreReading) -> bool {
-        let Some(kid) = self.wrap_kid(store) else {
+        if let Some(kid) = store.wraps.find_held_kid([&self.kid]) {
+            return self.is_named_on_wrap(store, kid);
+        }
+        let Some(keystore) = self.keystore.as_ref() else {
             return false;
         };
-        if kid.as_str() == self.kid {
-            return true;
-        }
-        (self.keystore.as_ref())
-            .is_some_and(|keystore| keystore.load_private_key(&self.handle, kid).is_ok())
+        let held = keystore.list_kids(&self.handle).unwrap_or_default();
+        store.wraps.find_held_kid(&held).is_some_and(|kid| {
+            self.is_named_on_wrap(store, kid)
+                && keystore.load_private_key(&self.handle, kid).is_ok()
+        })
+    }
+
+    fn is_named_on_wrap(&self, store: &StoreReading, kid: &Kid) -> bool {
+        (store.wraps)
+            .find_by_kid_for_member(kid, &self.handle)
+            .is_ok()
     }
 }

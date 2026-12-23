@@ -18,7 +18,7 @@ use crate::support::fs::relative::{
 };
 use crate::support::json_limits::validate_trust_store_json_limits;
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
-use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, Result};
 use std::fmt;
@@ -325,7 +325,7 @@ fn enforce_test_save_allowed() -> Result<()> {
 }
 
 fn parse_trust_store(content: &str, path: &Path) -> Result<TrustStoreDocument> {
-    parse_trust_store_str(content, &format_path_relative_to_cwd(path))
+    parse_trust_store_str(content, &format_finding_path(path))
 }
 
 /// Validate that file name stem matches protected.owner_handle.
@@ -384,7 +384,7 @@ pub(crate) fn attach_trust_store_recovery(path: &Path, error: Error) -> Error {
     }
     let message = format!(
         "Local trust store '{}' is invalid and must be reset: {}",
-        format_path_relative_to_cwd(path),
+        format_finding_path(path),
         error.format_user_message()
     );
     error

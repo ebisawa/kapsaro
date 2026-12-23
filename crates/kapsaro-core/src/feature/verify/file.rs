@@ -9,9 +9,7 @@ use crate::feature::envelope::signature::verify_file_signature;
 use crate::format::content::FileEncContent;
 use crate::format::wrap::validate_wrap_items;
 use crate::model::file_enc::FileEncDocument;
-use crate::model::file_enc::FileEncDocumentProtected;
 use crate::model::file_enc::VerifiedFileEncDocument;
-use crate::model::signature::ArtifactSignature;
 use crate::{Error, Result};
 
 use super::report::build_signature_verification_report;
@@ -34,13 +32,13 @@ pub fn verify_file_content_for_operation(
     Ok(verified)
 }
 
-/// Verify signature of FileEncDocument and return report for display.
+/// Verify the signature and the sid consistency of a FileEncDocument and return
+/// a report for display.
 pub fn verify_file_document_report(doc: &FileEncDocument) -> SignatureVerificationReport {
-    let signature = &doc.signature;
-    let protected = doc.extract_protected_for_signing();
-    build_signature_verification_report(build_verifying_key_from_signature(signature), |loaded| {
-        verify_loaded_file_signature(protected, signature, loaded)
-    })
+    build_signature_verification_report(
+        build_verifying_key_from_signature(&doc.signature),
+        |loaded| verify_loaded_file_document(doc, loaded),
+    )
 }
 
 /// Verify signature of FileEncDocument and return VerifiedFileEncDocument wrapper.
@@ -49,12 +47,9 @@ pub fn verify_file_document_report(doc: &FileEncDocument) -> SignatureVerificati
 /// equals the payload sid, error otherwise.
 pub fn verify_file_document(doc: &FileEncDocument) -> Result<VerifiedFileEncDocument> {
     validate_wrap_items(&doc.protected.wrap, "Document")?;
-    let signature = &doc.signature;
-    let protected = doc.extract_protected_for_signing();
-    let proof = verify_signature_with_loaded_key(signature, |loaded| {
-        verify_loaded_file_signature(protected, signature, loaded)
+    let proof = verify_signature_with_loaded_key(&doc.signature, |loaded| {
+        verify_loaded_file_document(doc, loaded)
     })?;
-    validate_sid_consistency(doc)?;
 
     Ok(VerifiedFileEncDocument::new(doc.clone(), proof))
 }
@@ -72,12 +67,17 @@ fn validate_sid_consistency(doc: &FileEncDocument) -> Result<()> {
     ))
 }
 
-fn verify_loaded_file_signature(
-    protected: &FileEncDocumentProtected,
-    signature: &ArtifactSignature,
+/// Check the signature first, so that the sids compared are signed values.
+fn verify_loaded_file_document(
+    doc: &FileEncDocument,
     loaded: &SignatureVerificationKey,
 ) -> Result<()> {
-    verify_file_signature(protected, &loaded.sig_public_key, signature)
+    verify_file_signature(
+        doc.extract_protected_for_signing(),
+        &loaded.sig_public_key,
+        &doc.signature,
+    )?;
+    validate_sid_consistency(doc)
 }
 
 #[cfg(test)]

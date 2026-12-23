@@ -111,6 +111,31 @@ fn test_list_members_skips_invalid_incoming_member_file() {
 }
 
 #[test]
+fn test_list_members_spells_out_control_characters_in_a_skipped_file_name() {
+    let (_temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
+    fs::copy(
+        workspace_dir.join(format!("members/active/{ALICE_MEMBER_HANDLE}.json")),
+        workspace_dir.join("members/incoming/x\u{1b}[2K\nWarning: forged.json"),
+    )
+    .unwrap();
+
+    let result =
+        list_members(&WorkspaceAccess::open(&workspace_dir, WorkspaceKind::Regular).unwrap())
+            .unwrap();
+
+    assert_eq!(result.warnings.len(), 1);
+    assert_eq!(result.warnings[0].lines().count(), 1);
+    assert_eq!(
+        result.warnings[0]
+            .matches("x?[2K\\nWarning: forged")
+            .count(),
+        3,
+        "unexpected warning: {}",
+        result.warnings[0]
+    );
+}
+
+#[test]
 fn test_select_verification_member_names_selects_active_scope_with_invalid_incoming() {
     let (_temp_dir, workspace_dir) = setup_test_workspace_from_fixtures(&[ALICE_MEMBER_HANDLE]);
     save_tampered_incoming_member(&workspace_dir, BOB_MEMBER_HANDLE);

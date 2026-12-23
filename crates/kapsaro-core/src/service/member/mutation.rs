@@ -22,7 +22,7 @@ use crate::service::file::FileInputTarget;
 use crate::service::workspace::WorkspaceAccess;
 use crate::support::fs::anchor::AnchoredDir;
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, ErrorKind, Result};
 use tracing::debug;
 
@@ -39,7 +39,7 @@ pub fn add_member(
     force: bool,
 ) -> Result<String> {
     let content = input.load_text(MAX_JSON_DOCUMENT_READ_SIZE, "PublicKey file")?;
-    let source_name = format_path_relative_to_cwd(input.path());
+    let source_name = format_finding_path(input.path());
     let member_handle = build_member_addition_from_content(&content, &source_name)?;
     let workspace_dir = workspace.directory();
 
@@ -145,7 +145,7 @@ fn artifact_contains_member(
 ) -> Result<ArtifactMemberScan> {
     debug!(
         "[MEMBER] remove scan: verify artifact path={}",
-        format_path_relative_to_cwd(artifact.path())
+        format_finding_path(artifact.path())
     );
     let content = load_artifact_content(artifact)?;
     let result = verified_artifact_recipients(&content, allow_expired_key)?;
@@ -191,7 +191,7 @@ fn verified_artifact_recipients(
 fn format_artifact_warning(path: &Path, error: &Error) -> String {
     format!(
         "Skipping encrypted artifact '{}': {}",
-        format_path_relative_to_cwd(path),
+        format_finding_path(path),
         error.format_user_message()
     )
 }

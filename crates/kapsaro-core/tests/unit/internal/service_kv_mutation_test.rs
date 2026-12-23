@@ -168,7 +168,6 @@ fn approve_recipient_keys_and_reevaluate<'a>(
         },
         |_| {},
         |_, _| Ok(true),
-        |_, _, _| Ok(true),
         |candidates, _| Ok(candidates.to_vec()),
     )
     .unwrap();

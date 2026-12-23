@@ -10,7 +10,7 @@ use crate::support::fs::relative::{
     format_unreplaceable_child_type, optional_child_type_at, save_text_at, DirectoryFd,
     DirectoryScope,
 };
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 /// Name of the workspace secrets directory holding encrypted artifacts.
@@ -43,7 +43,7 @@ pub(crate) fn validate_workspace_exists_at(root: &AnchoredDir) -> Result<()> {
     }
     Err(Error::build_config_error(format!(
         "Workspace not found or incomplete. Path: {}. Action: Run kapsaro init{}.",
-        format_path_relative_to_cwd(root.path()),
+        format_finding_path(root.path()),
         if root.scope() == DirectoryScope::GlobalWorkspace {
             " --global"
         } else {
@@ -78,7 +78,7 @@ fn inspect_layout_child(parent: &AnchoredDir, name: &str) -> Result<Option<Ancho
     {
         return Err(Error::build_invalid_operation_error(format!(
             "Invalid workspace placeholder ({kind}): {}",
-            format_path_relative_to_cwd(&child.path().join(".gitkeep"))
+            format_finding_path(&child.path().join(".gitkeep"))
         )));
     }
     Ok(Some(child))

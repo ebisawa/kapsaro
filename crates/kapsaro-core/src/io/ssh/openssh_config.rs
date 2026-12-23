@@ -13,7 +13,7 @@
 
 use crate::support::fs::load_text_with_limit;
 use crate::support::limits::MAX_SSH_CONFIG_FILE_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ pub fn find_identity_agent(
         .map_err(|e| {
         Error::build_io_error(format!(
             "Failed to read SSH config file {}: {}",
-            format_path_relative_to_cwd(&config_path),
+            format_finding_path(&config_path),
             e
         ))
     })?;

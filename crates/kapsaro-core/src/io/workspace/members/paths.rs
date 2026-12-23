@@ -10,7 +10,7 @@ use crate::support::fs::relative::{
 #[cfg(any(test, feature = "cli-test-support"))]
 use crate::support::fs::relative::{open_dir_nofollow, DirectoryScope};
 #[cfg(any(test, feature = "cli-test-support"))]
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::Result;
 #[cfg(any(test, feature = "cli-test-support"))]
 use crate::{Error, ErrorKind};
@@ -163,7 +163,7 @@ pub(super) fn open_member_document_parent(path: &Path) -> Result<(OpenDir, Strin
         .ok_or_else(|| {
             Error::build_invalid_argument_error(format!(
                 "Member file has no readable name: {}",
-                format_path_relative_to_cwd(path)
+                format_finding_path(path)
             ))
         })?
         .to_string();

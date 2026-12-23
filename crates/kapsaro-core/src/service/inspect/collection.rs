@@ -17,7 +17,7 @@ use crate::io::verify_online::{VerificationResult, VerificationStatus};
 use crate::model::public_key::GithubAccount;
 use crate::support::fs::load_text_with_limit;
 use crate::support::limits::resolve_encrypted_artifact_read_limit;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::support::runtime::block_on_result;
 use crate::Result;
 
@@ -33,7 +33,7 @@ pub(super) fn load_inspect_content(input_path: &Path) -> Result<EncContent> {
             resolve_encrypted_artifact_read_limit(input_path),
             "encrypted artifact",
         )?,
-        format_path_relative_to_cwd(input_path),
+        format_finding_path(input_path),
     )
 }
 

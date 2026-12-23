@@ -26,7 +26,6 @@ fn build_prompt(member_handle: &str) -> PromotionReviewPrompt {
             Some("SHA256:abc".to_string()),
             true,
             None,
-            true,
             Some("verified".to_string()),
             true,
         ),

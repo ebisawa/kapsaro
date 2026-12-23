@@ -1,7 +1,7 @@
 // Copyright 2026 Satoshi Ebisawa
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{escape_field, format_diagnostic_lines, format_pair_row};
+use super::{escape_field, escape_message, format_diagnostic_lines, format_pair_row};
 
 /// Line breaks and tabs are spelled out, and control and format characters
 /// that a terminal would act on, reorder text by, or hide become `?`.
@@ -10,6 +10,18 @@ fn test_escape_field_spells_out_breaks_and_replaces_control_and_format_character
     let value = "a\nb\rc\td\u{1b}e\u{202e}f\u{2066}g\u{200b}h";
 
     assert_eq!(escape_field(value), "a\\nb\\rc\\td?e?f?g?h");
+}
+
+/// The line breaks of a message are its layout, so they stay, whichever way the
+/// tool that wrote it ends a line. Everything else is treated as in a field.
+#[test]
+fn test_escape_message_keeps_line_breaks_and_replaces_other_control_characters() {
+    let message = "first\r\nsecond\u{1b}[2K\rthird\nfourth\u{202e}";
+
+    assert_eq!(
+        escape_message(message),
+        "first\nsecond?[2K\\rthird\nfourth?"
+    );
 }
 
 #[test]

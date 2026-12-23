@@ -119,6 +119,18 @@ pub(crate) fn escape_field(value: &str) -> String {
         .collect()
 }
 
+/// A message that may quote a value chosen by someone else or the output of
+/// another program. Its line breaks are layout and stay; every other character
+/// is treated as in a field.
+pub(crate) fn escape_message(message: &str) -> String {
+    message
+        .replace("\r\n", "\n")
+        .split('\n')
+        .map(escape_field)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The KEM and signing algorithms of one key on a single line.
 pub(crate) fn format_algorithm_pair(kem: &str, sig: &str) -> String {
     format!("{kem} + {sig}")

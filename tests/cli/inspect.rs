@@ -382,3 +382,26 @@ fn test_inspect_colors_disclosed_rotation_warning_when_forced() {
         stdout
     );
 }
+
+/// An entry name is chosen by whoever can write the repository, so an error
+/// that names the file must not let the name add a line of its own.
+#[test]
+fn test_inspect_file_error_keeps_a_name_with_line_breaks_on_one_line() {
+    let dir = TempDir::new().unwrap();
+    let unreadable = dir.path().join("x\nReason: forged.kvenc");
+    let directory = dir.path().join("y\nReason: forged.encrypted");
+    let missing = dir.path().join("z\nReason: forged.encrypted");
+    fs::write(&unreadable, [0xff]).unwrap();
+    fs::create_dir(&directory).unwrap();
+
+    for path in [&unreadable, &directory, &missing] {
+        cmd()
+            .arg("inspect")
+            .arg(path)
+            .env("KAPSARO_HOME", dir.path())
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("\\nReason: forged"))
+            .stderr(predicate::str::contains("\nReason: forged").not());
+    }
+}

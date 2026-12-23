@@ -10,7 +10,7 @@ use super::search::{
     WORKSPACE_DIR_NAME,
 };
 use crate::support::fs::policy::is_real_dir;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 #[cfg(test)]
 use crate::ErrorKind;
 use crate::{Error, Result};
@@ -51,7 +51,7 @@ fn validate_explicit_workspace_path(path: PathBuf) -> Result<WorkspaceRoot> {
     let canonical = path.canonicalize().map_err(|e| {
         Error::build_config_error(format!(
             "Invalid workspace path '{}': {}",
-            format_path_relative_to_cwd(&path),
+            format_finding_path(&path),
             e
         ))
     })?;

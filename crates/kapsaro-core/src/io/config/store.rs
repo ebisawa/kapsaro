@@ -12,7 +12,7 @@ use crate::support::fs::relative::{
     format_unreplaceable_child_type, optional_child_type_at, save_text_restricted_at, DirectoryFd,
 };
 use crate::support::limits::MAX_CONFIG_FILE_SIZE;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -101,7 +101,7 @@ fn parse_toml_table(content: &str, path: &Path) -> Result<toml::Table> {
         Error::build_parse_error_with_source(
             format!(
                 "Invalid TOML in config file '{}': {}",
-                format_path_relative_to_cwd(path),
+                format_finding_path(path),
                 e
             ),
             e,
@@ -141,7 +141,7 @@ where
     Err(Error::build_invalid_operation_error(format!(
         "refusing to replace {} standing where the config file belongs: {}",
         description,
-        format_path_relative_to_cwd(&home.path().join(CONFIG_FILE_NAME))
+        format_finding_path(&home.path().join(CONFIG_FILE_NAME))
     )))
 }
 

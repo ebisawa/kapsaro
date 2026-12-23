@@ -15,7 +15,7 @@ use crate::support::fs::relative::{
     ensure_child_dir_restricted_at, is_write_staging_name, list_child_entries_at,
     open_optional_child_dir, ChildType, DirectoryFd, DirectoryScope, OpenDir,
 };
-use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, ErrorKind, Result};
 
@@ -234,7 +234,7 @@ pub(crate) fn build_local_keystore_capability_error(subject: &str) -> Error {
 pub(crate) fn build_missing_keystore_error(keystore_path: &Path, owner: &MemberHandle) -> Error {
     Error::build_local_keystore_missing_error(format!(
         "Local keystore '{}' is required to verify the trust store for '{}'. Use --home or KAPSARO_HOME to select the local state directory.",
-        format_path_relative_to_cwd(keystore_path),
+        format_finding_path(keystore_path),
         owner
     ))
 }

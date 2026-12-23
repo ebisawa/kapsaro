@@ -5,6 +5,7 @@
 
 use crate::format::number::validate_numbers;
 use crate::model::wire::format::{FILE_ENC_V1, PRIVATE_KEY_V1, PUBLIC_KEY_V1};
+use crate::support::display::format_path_for_message;
 use crate::{Error, Result};
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
@@ -365,10 +366,12 @@ fn collect_best_context_reasons(context: &[Vec<ValidationError<'static>>]) -> Op
         .min_by_key(|reasons| reasons.len())
 }
 
+/// One schema violation on one line. The field path and the reason quote member
+/// names of the document, which its author chose.
 fn format_validation_error(error: &ValidationError<'_>) -> String {
     let field_path = format_instance_path(error.instance_path().as_str());
     let reason = error.masked_with("value").to_string();
-    format!("{}: {}", field_path, reason)
+    format_path_for_message(&format!("{}: {}", field_path, reason))
 }
 
 fn format_instance_path(path: &str) -> String {

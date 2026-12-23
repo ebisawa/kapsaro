@@ -13,7 +13,7 @@ use crate::io::ssh::protocol::parse::decode_ssh_public_key_blob;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::io::ssh::SshError;
 use crate::support::limits::SSH_AGENT_IO_TIMEOUT;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::Result;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -265,7 +265,7 @@ fn build_connect_error(path: &Path, error: std::io::Error) -> crate::Error {
     crate::Error::from(SshError::build_operation_failed_error_with_source(
         format!(
             "ssh-agent connect failed for {}: {}",
-            format_path_relative_to_cwd(path),
+            format_finding_path(path),
             error
         ),
         error,

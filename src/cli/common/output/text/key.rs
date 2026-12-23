@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::cli::common::output::key::view::{CompleteKeyInfoView, KeyInfoView, KeyListView};
 use crate::cli::common::output::text::layout;
 use crate::cli::common::output::text::layout::{KidDisplayFallback, LabelAlignment, LineTarget};
-use crate::cli::common::presentation::format_path_relative_to_cwd;
+use crate::cli::common::presentation::format_path_for_text;
 use kapsaro_core::api::key::generate::IdentityKeyKind;
 use kapsaro_core::api::key::types::KeyAlgorithms;
 use kapsaro_core::api::online::OnlineVerificationStatus;
@@ -288,7 +288,7 @@ fn format_key_export_summary_lines(member_handle: &str, kid: &str, out: &Path) -
     ));
     lines.extend(format_export_field_lines(
         "Output",
-        &format_path_relative_to_cwd(out),
+        &format_path_for_text(out),
     ));
     lines
 }
@@ -305,7 +305,7 @@ fn format_private_key_export_file_summary_lines(
     ));
     lines.extend(format_export_field_lines(
         "Output",
-        &format_path_relative_to_cwd(out),
+        &format_path_for_text(out),
     ));
     lines
 }

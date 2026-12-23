@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Plan structs bundling trust outcomes and labels for read and write trust review.
-//! Groups the outcome, context labels, and eligibility flags a review call needs into one value.
+//! Groups the outcomes and context labels a review call needs into one value.
 
 use crate::service::trust::{RecipientTrustOutcome, SignerTrustOutcome};
 
@@ -16,8 +16,7 @@ pub struct SignerTrustLabels<'a> {
 pub struct ReadSignerTrustReviewPlan<'a> {
     pub trust_outcome: &'a SignerTrustOutcome,
     pub recipient_trust_outcome: &'a RecipientTrustOutcome,
-    pub labels: SignerTrustLabels<'a>,
-    pub allow_non_member: bool,
+    pub context_label: &'a str,
 }
 
 #[derive(Debug, Clone, Copy)]

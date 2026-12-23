@@ -10,7 +10,7 @@ use crate::io::ssh::protocol::key_descriptor::SshKeyDescriptor;
 use crate::io::ssh::protocol::sshsig::parse_sshsig_armored;
 use crate::io::ssh::protocol::types::Ed25519RawSignature;
 use crate::io::ssh::SshError;
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ impl SshKeygen for DefaultSshKeygen {
         let key_path_str = key_path.to_str().ok_or_else(|| {
             Error::from(SshError::build_operation_failed_error(format!(
                 "SSH key path contains invalid UTF-8: {}",
-                format_path_relative_to_cwd(key_path)
+                format_finding_path(key_path)
             )))
         })?;
 

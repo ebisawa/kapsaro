@@ -142,7 +142,7 @@ fn collect_keystore_key(
     let signing = (pair.as_ref().ok()).map(|pair| pair.signing_public_key.clone());
     let keyring = match (&active, &keystore.access) {
         (Ok(active), Some(access)) => {
-            let (owner, kid) = (active.owner.clone(), active.kid.to_string());
+            let (owner, kid) = (active.owner.clone(), active.kid.clone());
             ReaderKeyring::from_keystore(owner, kid, signing, access.clone())
                 .map_err(|_| Blockers::none())
         }

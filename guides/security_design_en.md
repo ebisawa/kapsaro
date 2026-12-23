@@ -664,6 +664,8 @@ Key expiration establishes an administrative boundary against generating new cip
 
 Kapsaro does not employ traditional Certificate Revocation Lists (CRLs) or online OCSP responders. Revoking operational trust from a compromised key requires removing it from `members/active/`, rewrapping workspace artifacts, and updating the local approval database (`known_keys`; see §8.8.4).
 
+If your own key is compromised, you must also delete it from the local keystore on all of your endpoints, because they keep accepting signatures by a self key after it leaves `members/active/` (step 5 of §8.8.2).
+
 <a id="441-immutability-of-key-statement-id-kid"></a>
 
 ##### 2.10.4.2 Immutability of Key Statement ID (kid)
@@ -1567,6 +1569,8 @@ While self-signatures prevent unauthorized modification of existing PublicKeys, 
 | Degradation Condition | Implementation fails to bind `sid` in AAD |
 | Expected Failure Point | AEAD decryption failure or signature verification failure |
 
+These defenses do not detect the replacement of a whole encrypted file with another one. For example, if the staging store overwrites the production store, verification succeeds and the staging values are read. The substituted file carries a valid signature and valid context bindings, and the signature does not cover the file name. Prevent this replacement with branch protection and pull request review.
+
 <a id="114-entry-swapping-within-the-same-kv-enc"></a>
 
 ### 8.4 Entry Swapping (Within the Same kv-enc)
@@ -1709,6 +1713,8 @@ doctor diagnoses the regular workspace, global workspace, and local state by tar
 doctor grades each issue by its effect on the reader. A must-fix issue means that something blocks someone from reading or writing, or that integrity or confidentiality is lost. Examples are a damaged or altered encrypted file, a removed member's key that can still read a store, and a private key that cannot be loaded. A to-do issue becomes a problem if left alone, or marks a procedure stopped halfway, such as a member key not yet approved on this device. A check that could not run, for example because of a network error, is shown as not checked and never as passed, and a result that shows an unsafe state is never lowered to not checked. doctor exits with status 1 only when a must-fix issue exists. To-do and waiting issues, notes, and unchecked results leave the status at 0, with or without --json. In environment-key mode, a store that the key cannot read is a must-fix issue.
 
 The Run and Ask actions that doctor suggests are limited to those that resolve the issue when carried out; a Find command only helps locate the cause. The text output quotes each argument of a suggested command for a POSIX shell. Store names, member handles, and paths are chosen by whoever can write the repository or the local state, and an unquoted name could make the copied line run as a different command. An argument that holds a control character or a Unicode format character, such as a bidirectional override, could make the displayed line differ from the command that would run. doctor then withholds the command and says so on the Detail line; in JSON, the issue's withheld field gives the reason in place of the command. A command with a path that is not valid UTF-8 is withheld the same way.
+
+Errors, warnings, the results of `member verify`, the list of affected files that `member remove` shows, and the results of `rewrap` can also contain file names, member handles, and document field names chosen by whoever can write the repository. When Kapsaro shows them on a terminal, it replaces control characters and Unicode format characters with harmless ones. Line breaks inside a name are replaced as well, so a name cannot erase lines already shown or add false ones.
 
 Kapsaro relies upon the security of the local host operating system. File isolation on the local machine depends on OS-level user permissions and filesystem access controls, assuming proper host configuration by the user or system administrator. Kapsaro operates within and adheres strictly to these underlying permissions.
 

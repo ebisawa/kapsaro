@@ -89,7 +89,12 @@ fn format_member_verification_results_lines(
         let marker = format_verification_marker(result.status);
         lines.extend(layout::format_value_lines(
             "",
-            &format!("{} {}: {}", marker, result.member_handle, result.message),
+            &format!(
+                "{} {}: {}",
+                marker,
+                layout::escape_field(result.member_handle),
+                layout::escape_message(result.message)
+            ),
         ));
         if let Some(fp) = result.fingerprint {
             lines.extend(layout::format_value_lines("  SSH key fingerprint: ", fp));
@@ -173,7 +178,10 @@ fn format_member_approval_results_lines(view: &MemberApprovalResultsView<'_>) ->
 
 fn format_member_approval_candidate_lines(result: &MemberApprovalItemView<'_>) -> Vec<String> {
     vec![
-        format!("  member handle      {}", result.member_handle),
+        format!(
+            "  member handle      {}",
+            layout::escape_field(result.member_handle)
+        ),
         format!("  key id             {}", result.kid),
         format!(
             "  SSH fingerprint    {}",
@@ -207,7 +215,12 @@ fn format_member_approval_item_lines(result: &MemberApprovalItemView<'_>) -> Vec
     };
     layout::format_value_lines(
         "",
-        &format!("{} {}: {}", status, result.member_handle, result.message),
+        &format!(
+            "{} {}: {}",
+            status,
+            layout::escape_field(result.member_handle),
+            layout::escape_message(result.message)
+        ),
     )
 }
 

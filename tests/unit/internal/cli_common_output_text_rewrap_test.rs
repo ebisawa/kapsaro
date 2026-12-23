@@ -45,3 +45,29 @@ fn test_format_rewrap_batch_outcome_lines_keeps_long_paths_and_errors_inline() {
         .iter()
         .any(|line| line == "Rewrapped 1 file(s) successfully, 1 error(s)"));
 }
+
+/// A path takes one line whatever its name holds, while a failure message keeps
+/// the line breaks it was written with.
+#[test]
+#[serial]
+fn test_format_rewrap_batch_outcome_lines_escapes_names_and_messages() {
+    let _guard = StderrColorGuard::new(false);
+    let view = RewrapBatchView {
+        processed_files: vec!["secrets/a\u{1b}[2K\nRewrapped: b".to_string()],
+        failed_files: vec![RewrapFailureView {
+            path: "secrets/c\nd".to_string(),
+            error: "bad \u{1b}[1mvalue\nReason: broken".to_string(),
+        }],
+    };
+
+    assert_eq!(
+        format_rewrap_batch_outcome_lines(&view),
+        [
+            "Rewrapped: secrets/a?[2K\\nRewrapped: b",
+            "Error processing secrets/c\\nd: bad ?[1mvalue",
+            "Error processing Reason: broken",
+            "",
+            "Rewrapped 1 file(s) successfully, 1 error(s)",
+        ]
+    );
+}

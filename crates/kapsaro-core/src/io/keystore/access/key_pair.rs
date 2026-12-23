@@ -27,7 +27,7 @@ use crate::support::fs::relative::{
     DirectoryFd, OpenDir,
 };
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
-use crate::support::path::{format_finding_path, format_path_relative_to_cwd};
+use crate::support::path::format_finding_path;
 use crate::support::post_write::{format_post_change_failure, CompletedChange};
 use crate::{Error, Result};
 use std::fs::File;
@@ -553,7 +553,7 @@ fn ensure_open_private_key_is_owner_only(
 /// loader of a key document wipes it. The wipe is best effort: the read grows
 /// its buffer as it goes, and a copy left in a freed allocation is out of reach.
 fn load_open_private_key(private_file: &mut File, path: &Path) -> Result<PrivateKey> {
-    let display_path = format_path_relative_to_cwd(path);
+    let display_path = format_finding_path(path);
     let bytes = load_capped_bytes(
         private_file,
         MAX_JSON_DOCUMENT_READ_SIZE,
@@ -590,7 +590,7 @@ fn load_optional_public_key_at(
         permission_chain,
         MAX_JSON_DOCUMENT_READ_SIZE,
         "PublicKey file",
-        |content| parse_public_key_str(content, &format_path_relative_to_cwd(&path)),
+        |content| parse_public_key_str(content, &format_finding_path(&path)),
     )?;
     let Some(public_key) = loaded else {
         return Ok(None);
@@ -820,7 +820,7 @@ fn ensure_key_entries_removable(key_dir: &OpenDir, entries: &[(String, ChildType
         if !list_child_entries_at(&child)?.is_empty() {
             return Err(Error::build_local_state_path_unsafe_error(format!(
                 "refusing to remove a key directory holding a non-empty entry: {}",
-                format_path_relative_to_cwd(&key_dir.path().join(name))
+                format_finding_path(&key_dir.path().join(name))
             )));
         }
     }

@@ -20,7 +20,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 use crate::support::limits::MAX_JSON_DOCUMENT_READ_SIZE;
 #[cfg(unix)]
-use crate::support::path::format_path_relative_to_cwd;
+use crate::support::path::format_finding_path;
 use crate::{Error, Result};
 
 #[cfg(unix)]
@@ -162,13 +162,21 @@ impl RegularFileSnapshot {
 fn load_snapshot_bytes(file: &File, path: &Path) -> Result<Vec<u8>> {
     let mut reader = file.try_clone().map_err(|error| {
         Error::build_io_error_with_source(
-            format!("Failed to read file {}: {}", path.display(), error),
+            format!(
+                "Failed to read file {}: {}",
+                format_finding_path(path),
+                error
+            ),
             error,
         )
     })?;
     reader.seek(SeekFrom::Start(0)).map_err(|error| {
         Error::build_io_error_with_source(
-            format!("Failed to read file {}: {}", path.display(), error),
+            format!(
+                "Failed to read file {}: {}",
+                format_finding_path(path),
+                error
+            ),
             error,
         )
     })?;
@@ -176,7 +184,7 @@ fn load_snapshot_bytes(file: &File, path: &Path) -> Result<Vec<u8>> {
         &mut reader,
         MAX_JSON_DOCUMENT_READ_SIZE,
         "Reviewed document",
-        &format_path_relative_to_cwd(path),
+        &format_finding_path(path),
     )
 }
 
@@ -211,7 +219,11 @@ impl From<&std::fs::Metadata> for FileMetadata {
 fn load_file_metadata(file: &File, path: &Path) -> Result<std::fs::Metadata> {
     file.metadata().map_err(|error| {
         Error::build_io_error_with_source(
-            format!("Failed to inspect file {}: {}", path.display(), error),
+            format!(
+                "Failed to inspect file {}: {}",
+                format_finding_path(path),
+                error
+            ),
             error,
         )
     })
@@ -383,7 +395,7 @@ fn load_reviewed_text<D>(
 where
     D: DirectoryFd,
 {
-    let display = format_path_relative_to_cwd(path);
+    let display = format_finding_path(path);
     let mut file = open_regular_file_at(dir, name)?;
     let bytes = load_capped_bytes(&mut file, max_bytes, subject, &display)?;
     let content = decode_loaded_text(bytes, &display)?;

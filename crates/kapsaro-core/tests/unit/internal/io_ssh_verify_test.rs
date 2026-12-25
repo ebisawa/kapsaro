@@ -111,6 +111,22 @@ fn test_verify_attestation_rejects_public_key_blob_trailing_data() {
 }
 
 #[test]
+fn test_verify_attestation_names_an_unsupported_key_type_on_one_line() {
+    let identity_keys = test_identity_keys();
+    let input = test_attestation_input(&identity_keys);
+    let signing_key = test_signing_key();
+    let blob = encode_ssh_string(b"x\nWarning: forged").unwrap();
+    let ssh_pubkey = format!("ssh-ed25519 {} test-key", encode_base64_standard(&blob));
+    let sig = sign_attestation(&input, &signing_key);
+
+    let error =
+        verify_attestation(&input, ATTESTATION_METHOD_SSH_SIGN, &ssh_pubkey, &sig).unwrap_err();
+
+    let message = error.to_string();
+    assert!(message.contains(r"got 'x\nWarning: forged'"), "{message}");
+}
+
+#[test]
 fn test_verify_attestation_rejects_tampered_identity_keys() {
     let identity_keys = test_identity_keys();
     let input = test_attestation_input(&identity_keys);

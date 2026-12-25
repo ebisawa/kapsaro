@@ -32,7 +32,7 @@ production の依存経路は `cli -> api -> service` の一本である。`serv
 | バイト列のエンコード・正規化・パースが主目的か | `format` |
 | 複数箇所で共有するデータの形だけを定義したいか | `model` |
 | 1 回の暗号・署名演算に還元できるか | `crypto` |
-| CLI / env / 設定ファイルのどれが勝つかを決めているか | `config` の resolution |
+| 固定された local state から config ファイルの値を読み、設定キーを正規化しているか | `config` の resolution |
 | 特定ドメインに属さない小さな共有ヘルパか | `support`（意味が付いたら上位へ移す） |
 
 迷う場合の原則。

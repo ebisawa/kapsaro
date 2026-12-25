@@ -148,7 +148,7 @@ security state を表す opaque capability では、暗号学的に検証済み�
 
 ### Proof 型
 
-`*Proof` サフィックスに統一する。`SignatureVerificationProof`、`BindingVerificationProof`、`AttestationProof`、`DecryptionProof`、`SelfSignatureProof`。
+`*Proof` サフィックスに統一する。`SignatureVerificationProof`、`AttestationProof`、`DecryptionProof`、`SelfSignatureProof`。
 
 ### ドキュメント型
 
@@ -160,14 +160,14 @@ security state を表す opaque capability では、暗号学的に検証済み�
 
 | サフィックス | 用途 | 例 |
 | --- | --- | --- |
-| `*Resolution` | 設定・パス・候補の解決結果 | `SshKeyResolution` |
+| `*Resolution` | 設定・パス・候補の解決結果 | `SshSigningContextResolution` |
 | `*LoadResult` | ファイル・ストレージ読み込みの結果 | `TrustStoreLoadResult` |
 | `*Draft` | 署名前・確定前の作業中ドキュメント | `KvDocumentDraft` |
 | `*Material` | 鍵素材など生成・構築された素材一式 | `KeypairMaterial` |
 | `*State` | 現在状態を保持する値 | `TrustStoreState` |
 | `*Snapshot` | ある時点の状態を固定した値 | `ActiveMemberSnapshot` |
 | `*Candidate` | 選択・承認・検証の候補 | `TrustApprovalCandidate` |
-| `*Plan` | 実行前に確定した処理計画 | `RewrapBatchPlan` |
+| `*Plan` | 実行前に確定した処理計画 | `RewrapOperationPlan` |
 | `*Report` | 検証・診断・実行結果の報告 | `SignatureVerificationReport` |
 | `*View` | CLI や表示用の view model | `MemberListView` |
 

@@ -11,7 +11,7 @@ production の依存経路は `cli -> api -> service` の一本である。
 やってよいこと。
 
 - Clap 引数の定義と解釈、対話入力と確認プロンプト
-- `CommonCommandOptions` や CLI 専用 args struct から request を組み立てる
+- `CommonOptions` や CLI 専用 args struct から request を組み立てる
 - CLI・環境変数・設定・既定値の優先順に従った入力解決。実体は `src/cli/common/context.rs`
 - workspace 解決ポリシー（optional / required）の統一
 - review 前後の reload、retry、recovery、競合時の再提示
@@ -97,7 +97,7 @@ production の依存経路は `cli -> api -> service` の一本である。
 やってよいこと。
 
 - 正規化に基づく署名対象バイト列の組み立て、トークンや KV 行のパースと生成
-- `crypto` / `model` / `support`（`wire` と `limits` を含む）への依存
+- `crypto` / `model`（`wire` を含む） / `support`（`limits` を含む）への依存
 
 やってはいけないこと。
 
@@ -126,13 +126,13 @@ CLI > env > config > default の優先順を決めるのは `cli` の役目で�
 
 暗号プリミティブとその型安全なラッパ。AEAD、KDF、KEM、署名（Ed25519 と ML-DSA-65 + Ed25519 複合署名）と検証など、アルゴリズムとバイト列に閉じた処理。
 
-`model` と `support` に依存してよい。オンワイヤ識別子は呼び出し元が引数として渡すため、`crypto` は `model::wire` に依存しない。ファイルパス解決や workspace ポリシー、ユースケース全体の組み立ては持たない。
+`model` と `support` に依存してよい。AAD や HPKE 用のコンテキスト文字列は呼び出し元が引数として渡す。`model::wire` のうち参照してよいのは `jwk` の識別子だけで、`SigKeyKind` と `KemKeyKind` が自分の方式名を返すために使う。ファイルパス解決や workspace ポリシー、ユースケース全体の組み立ては持たない。
 
 1 ステップの暗号演算は `crypto`、複数ステップをドメイン言語でつなぐのは `feature`。
 
 ## support
 
-横断的なユーティリティ。recipients 整形、時刻、ファイルシステム操作、バリデーション、base64url、JSON 深さ制限、オンワイヤ識別子、DoS 上限など、単一ドメインに属さない補助を置く。
+横断的なユーティリティ。表示整形、時刻、ファイルシステム操作、バリデーション、JSON 深さ制限、DoS 上限など、単一ドメインに属さない補助を置く。
 
 必要なら `crypto` のデータ型のみに触れてよい。ユースケースやドメイン規則の本体をここへ集約しない。2 つ以上のレイヤで同じコードが欲しくなったときの候補だが、ビジネス上の意味が付いたら `feature` や `model` を検討する。
 
@@ -173,7 +173,7 @@ api から service へ。
 | 永続化と外部システム | `io` | ファイル、設定、HTTP、SSH |
 | ワイヤー・ファイル形式 | `format` | パース、シリアライズ、JCS、トークン |
 | 共有データ形状 | `model` | ドキュメント、鍵、署名の型 |
-| 設定の解決 | `config` | 優先順に従った値の確定 |
+| 設定ファイルの読み込み | `config` | config ファイル側の値の取得とキーの正規化。優先順の適用は `cli` |
 | 暗号プリミティブ | `crypto` | 演算とバイト列レベル API |
 | 汎用補助 | `support` | FS、時刻、検証ヘルパ。ルール本体は持たない |
 

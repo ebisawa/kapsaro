@@ -118,7 +118,7 @@ production の依存経路は `cli -> api -> service` の一本とする。
   - `github/` — GitHub API クライアント
   - `process.rs` — 子プロセスへ継承する環境変数の分離 helper
   - `document_store.rs` — ドキュメント永続化
-- **`support/`** — ユーティリティ（表示、時刻、ファイルシステム操作、secret、limits、path、runtime、kid、validation、tty、warning、shell、post_write）
+- **`support/`** — ユーティリティ（表示、時刻、ファイルシステム操作、secret、limits、path、runtime、kid、validation、warning、shell、post_write）
 - **`api/`**（kapsaro-core 公開） — 外部アプリケーションと first-party CLI 向けの allow-list facade。`service` の型と操作から外部公開する項目だけを用途別 module で明示的に再公開し、実装、変換、fallback、CLI 固有処理、glob 再公開を持たない
 
 ### 暗号化フロー

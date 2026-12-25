@@ -917,6 +917,22 @@ fn test_relative_helpers_reject_nested_name() {
 
 #[cfg(unix)]
 #[test]
+fn test_relative_helpers_name_a_refused_entry_on_one_line() {
+    let temp_dir = TempDir::new().unwrap();
+
+    let error = with_locked_workspace_dir(temp_dir.path(), |dir| {
+        save_text_at(dir, "x\\\nWarning: forged", "payload")
+    })
+    .unwrap_err();
+
+    assert_eq!(
+        error.format_user_message(),
+        r"invalid relative file name 'x\\nWarning: forged': only a single path component is allowed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn test_relative_read_rejects_symlink() {
     use std::os::unix::fs::symlink;
 

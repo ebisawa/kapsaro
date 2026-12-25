@@ -1746,9 +1746,8 @@ fn validate_directory_path(path: &Path, scope: DirectoryScope) -> Result<()> {
 /// Report a path-addressed directory open that could not inspect what it named.
 ///
 /// Only a path the caller spelled out reaches here — a workspace root, a local
-/// state root, or one assembled from fixed component names — so the name is
-/// shortened against the working directory the way the rest of that path is,
-/// rather than spelled out the way a name read off a directory is.
+/// state root, or one assembled from fixed component names. It is shortened
+/// against the working directory, with its control characters spelled out.
 fn inspect_directory_path_error(path: &Path, error: std::io::Error) -> Error {
     let display = format_finding_path(path);
     if error.kind() == std::io::ErrorKind::NotFound {
@@ -2164,11 +2163,11 @@ where
     }
 }
 
-/// Bind a name kapsaro chose itself to one usable in a syscall.
+/// Bind a text name to one usable in a syscall.
 ///
 /// A backslash is refused on top of what a path component cannot hold, because
-/// every name reaching here is one the specification fixes and none of them
-/// carry one; a name that does is a caller passing something it assembled.
+/// no name the specification fixes carries one; a name that does was assembled
+/// by a caller or read off a directory somebody else can write.
 fn checked_child_name(name: &str) -> Result<CString> {
     if name.as_bytes().contains(&b'\\') {
         return Err(invalid_child_name(name));
@@ -2196,10 +2195,12 @@ fn checked_os_child_name(name: &OsStr) -> Result<CString> {
     CString::new(bytes).map_err(|_| invalid_os_child_name(name))
 }
 
+/// Report a text name that cannot name a child, with its control characters
+/// spelled out: a name read off a directory can hold a newline.
 fn invalid_child_name(name: &str) -> Error {
     Error::build_invalid_argument_error(format!(
         "invalid relative file name '{}': only a single path component is allowed",
-        name
+        format_path_for_message(name)
     ))
 }
 
